@@ -1,0 +1,56 @@
+name: release
+
+# Push a tag like v1.0.0 and this builds FastLane for linux amd64/arm64 and
+# publishes a GitHub release with the binaries, SHA256SUMS and install.sh.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache-dependency-path: lane/go.sum
+
+      - name: Test
+        working-directory: lane
+        run: go vet ./... && go test ./...
+
+      - name: Build and package
+        working-directory: lane
+        run: |
+          V="${GITHUB_REF_NAME}"
+          mkdir -p out
+          for a in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=linux GOARCH=$a go build -trimpath -ldflags "-s -w" -o out/fastlane ./cmd/fastlane
+            tar -C out -czf "out/fastlane-$V-linux-$a.tar.gz" fastlane
+            rm out/fastlane
+          done
+          cp install.sh out/install.sh
+          (cd out && sha256sum fastlane-*.tar.gz > SHA256SUMS)
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            lane/out/fastlane-*.tar.gz
+            lane/out/SHA256SUMS
+            lane/out/install.sh
+          generate_release_notes: true
+          body: |
+            Install (Linux amd64/arm64, root):
+
+            ```
+            curl -fsSL https://github.com/${{ github.repository }}/releases/latest/download/install.sh | sudo sh
+            sudo fastlane
+            ```
+
+            Verified only in a local netns + nftables filter simulator, not on real Iranian networks.
+            Use `fastlane probe --invite ...` from inside Iran to measure real behavior.

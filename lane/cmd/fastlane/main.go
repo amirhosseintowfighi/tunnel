@@ -17,10 +17,12 @@ import (
 	"os/signal"
 	"strings"
 
+	"crypto/tls"
 	"github.com/flynn/noise"
 
 	"lane/internal/facade"
 	"lane/internal/link"
+	"lane/internal/rakhsh"
 	"lane/internal/secure"
 	"lane/internal/tun"
 )
@@ -28,6 +30,17 @@ import (
 func main() {
 	if len(os.Args) < 2 {
 		log.Fatal("usage: fastlane genkey|server|client")
+	}
+	if os.Args[1] == "gencert" { // fastlane gencert PREFIX  -> PREFIX.crt/.key, prints pin
+		if len(os.Args) < 3 {
+			log.Fatal("usage: fastlane gencert PREFIX")
+		}
+		pin, err := rakhsh.GenCert(os.Args[2])
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println("pin", pin)
+		return
 	}
 	if os.Args[1] == "genkey" {
 		k, _ := secure.GenerateKey()
@@ -43,8 +56,18 @@ func main() {
 	fac := fs.String("facade", "dns,udp", "facades in preference order: dns,udp")
 	tname := fs.String("tun", "fl0", "tun device name")
 	pad := fs.Int("pad", 32, "max random padding")
+	proto := fs.String("proto", "rakhsh", "rakhsh (UDP+DTLS+KCP+FEC+TUN) | facade (Noise + DNS/UDP facades)")
+	certp := fs.String("cert", "", "rakhsh: path prefix of PREFIX.crt/.key")
+	peerPin := fs.String("peer-pin", "", "rakhsh: peer cert pin(s), comma separated")
 	fs.Parse(os.Args[2:])
+	if *proto == "rakhsh" {
+		runRakhsh(os.Args[1], *listen, *remote, *certp, *peerPin, *tname)
+		return
+	}
 
+	if *key == "" && *proto != "facade" {
+		log.Fatal("unknown -proto")
+	}
 	priv, err := hex.DecodeString(*key)
 	if err != nil || len(priv) != 32 {
 		log.Fatal("bad -key")
@@ -98,4 +121,33 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	log.Println(link.New(cfg).Run(ctx))
+}
+
+func runRakhsh(mode, listen, remote, certp, peerPin, tname string) {
+	cert, err := tls.LoadX509KeyPair(certp+".crt", certp+".key")
+	if err != nil {
+		log.Fatal("cert: ", err)
+	}
+	dev, err := tun.Open(tname)
+	if err != nil {
+		log.Fatal("tun: ", err)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	switch mode {
+	case "server":
+		la, err := net.ResolveUDPAddr("udp", listen)
+		if err != nil {
+			log.Fatal(err)
+		}
+		log.Println(rakhsh.RunServer(ctx, la, cert, strings.Split(peerPin, ","), dev, log.Printf))
+	case "client":
+		ra, err := net.ResolveUDPAddr("udp", remote)
+		if err != nil {
+			log.Fatal(err)
+		}
+		log.Println(rakhsh.RunClient(ctx, ra, cert, peerPin, dev, log.Printf))
+	default:
+		log.Fatal("unknown mode")
+	}
 }

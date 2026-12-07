@@ -75,8 +75,8 @@ func NewCert(host string) (tls.Certificate, string, error) {
 	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: k}, hex.EncodeToString(sum[:]), nil
 }
 
-// pump moves length-prefixed IP packets between the stream and the device.
-func pump(ctx context.Context, c net.Conn, br *bufio.Reader, dev tun.Device) error {
+// Pump moves length-prefixed IP packets between the stream and the device.
+func Pump(ctx context.Context, c net.Conn, br *bufio.Reader, dev tun.Device) error {
 	errc := make(chan error, 2)
 	go func() {
 		buf := make([]byte, 65536)
@@ -150,7 +150,7 @@ func Serve(ctx context.Context, l net.Listener, cert tls.Certificate, secret []b
 			c.SetDeadline(time.Time{})
 			fmt.Fprint(c, "HTTP/1.1 200 OK\r\nServer: nginx\r\nContent-Type: application/octet-stream\r\nConnection: close\r\n\r\n")
 			logf("web session from %s", c.RemoteAddr())
-			pump(ctx, c, br, dev)
+			Pump(ctx, c, br, dev)
 		}()
 	}
 }
@@ -190,5 +190,5 @@ func Dial(ctx context.Context, addr, sni, pin string, secret []byte, dev tun.Dev
 		uc.Close()
 		return errors.New("server returned decoy (bad secret?)")
 	}
-	return pump(ctx, uc, br, dev)
+	return Pump(ctx, uc, br, dev)
 }

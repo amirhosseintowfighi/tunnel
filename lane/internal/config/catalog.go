@@ -29,7 +29,7 @@ var Catalog = []Template{
 	{Name: "web-tls", Short: "web", Proto: "web", Port: 443, Recommended: true,
 		Desc: "TLS/443, Chrome fingerprint, pinned cert, nginx decoy (TCP)"},
 	{Name: "lightway", Short: "lw", Proto: "lightway", Wire: "udp", Port: 27690, NeedsBinary: "lightway-server / lightway-client",
-		Desc: "Lightway + wolfSSL (ExpressVPN's open-source protocol, DTLS)"},
+		Desc: "Lightway + wolfSSL (ExpressVPN open-source protocol, DTLS)"},
 	{Name: "khaymali", Short: "kh", Proto: "khaymali", Port: 4443, NeedsBinary: "khaymali",
 		Desc: "khaymali L3 TUN mode (Noise IK over TCP/camouflage)"},
 	{Name: "golden-gre", Short: "gg", Proto: "golden-gre", Wire: "icmp", NeedsEntryIP: true, NeedsBinary: "golden-gre-relay",

@@ -1,9 +1,10 @@
 #!/bin/bash
 # Build a FastLane release tarball for the machine's own architecture:
 #   scripts/build-release.sh v1.2.3   ->  out/fastlane-v1.2.3-linux-<arch>.tar.gz
-# The tarball holds the fastlane binary plus the bundled Golden-GRE and khaymali
-# (static builds from third_party/, see their LICENSE files).
-# Needs: go, gcc (static glibc), cargo/rustup, musl-tools, initialised submodules.
+# The tarball holds the fastlane binary plus the bundled Golden-GRE, khaymali and
+# Lightway (static builds from third_party/, see their LICENSE files).
+# Needs: go, gcc (static glibc), rustup, musl-tools, cmake, autoconf, automake,
+# libtool, clang, initialised submodules.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 V=${1:?usage: build-release.sh VERSION}
@@ -12,8 +13,8 @@ case "$(uname -m)" in
   aarch64) A=arm64; RT=aarch64-unknown-linux-musl ;;
   *) echo "unsupported arch $(uname -m)"; exit 1 ;;
 esac
-GG=third_party/golden-gre; KM=third_party/khaymali
-[ -f $GG/relay/golden-gre-relay.c ] && [ -f $KM/Cargo.toml ] || { echo "run: git submodule update --init"; exit 1; }
+GG=third_party/golden-gre; KM=third_party/khaymali; LW=third_party/lightway
+[ -f $GG/relay/golden-gre-relay.c ] && [ -f $KM/Cargo.toml ] && [ -f $LW/Cargo.toml ] || { echo "run: git submodule update --init"; exit 1; }
 
 S=$(mktemp -d); trap 'rm -rf "$S"' EXIT
 mkdir -p "$S/lib" "$S/LICENSES" out
@@ -34,9 +35,23 @@ rustup toolchain install "$TC" --profile minimal --target "$RT" >/dev/null
 install -m 0755 $KM/target/$RT/release/khaymali "$S/lib/khaymali"
 cp $KM/LICENSE "$S/LICENSES/khaymali.LICENSE"
 
+echo "==> lightway"
+TC=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' $LW/rust-toolchain.toml)
+rustup toolchain install "$TC" --profile minimal --target "$RT" >/dev/null
+(cd $LW && cargo +"$TC" build --release --locked --target "$RT" -p lightway-client -p lightway-server)
+for b in lightway-client lightway-server; do
+  install -m 0755 $LW/target/$RT/release/$b "$S/lib/$b"
+  strip "$S/lib/$b"
+done
+cp $LW/LICENSE "$S/LICENSES/lightway.LICENSE"
+
 cat > "$S/LICENSES/README" <<EOF
 lib/golden-gre-*  Golden-GRE  $(git -C $GG rev-parse HEAD)  https://github.com/LivingG0D/Golden-GRE  (Apache-2.0)
 lib/khaymali      khaymali    $(git -C $KM rev-parse HEAD)  https://github.com/DevSorena/khaymali    (MIT)
+lib/lightway-*    Lightway    $(git -C $LW rev-parse HEAD)  https://github.com/expressvpn/lightway   (AGPL-3.0)
+
+Lightway is AGPL-3.0. Its complete source for this exact build is the commit
+above, also included in the FastLane repository as lane/third_party/lightway.
 EOF
 tar -C "$S" -czf "out/fastlane-$V-linux-$A.tar.gz" fastlane lib LICENSES
 echo "==> out/fastlane-$V-linux-$A.tar.gz"

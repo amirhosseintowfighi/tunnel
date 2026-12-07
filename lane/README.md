@@ -21,7 +21,7 @@ git clone --recursive https://github.com/amirhosseintowfighi/tunnel && cd tunnel
 go build -o fastlane ./cmd/fastlane                  # just FastLane
 scripts/build-release.sh v1.0.0                      # full bundle incl. Golden-GRE and khaymali
 ```
-The bundle build needs gcc, musl-tools and rustup.
+The bundle build needs gcc, musl-tools, rustup, cmake, autoconf, automake, libtool and clang.
 
 ## Tunnels (carriers)
 | # | name | what it is | wire |
@@ -34,22 +34,25 @@ The bundle build needs gcc, musl-tools and rustup.
 | 6 | `noise-dns` | Noise_IK + AEAD frames | UDP/53 |
 | 7 | `noise-icmp` | Noise_IK | ICMP echo |
 | 8 | `web-tls` | TLS 1.3 with a Chrome uTLS hello, pinned cert, HMAC cookie; unauthenticated visitors get an nginx decoy page | TCP/443 |
-| 9 | `lightway` | **Lightway + wolfSSL** (ExpressVPN's open-source protocol, external binary) | UDP (27690) |
-| 10 | `khaymali` | external `khaymali` binary in TUN mode | per khaymali |
-| 11 | `golden-gre` | external Golden-GRE (GRE over FOU with DNS/ICMP shaping) | ICMP/UDP |
+| 9 | `lightway` | **Lightway + wolfSSL** (ExpressVPN's open-source protocol, bundled) | UDP (27690) |
+| 10 | `khaymali` | khaymali (bundled) in TUN mode | per khaymali |
+| 11 | `golden-gre` | Golden-GRE (bundled): GRE over FOU with DNS/ICMP shaping | ICMP/UDP |
 | 12 | `vxlan` | kernel VXLAN (no encryption, for clean paths / inside another tunnel) | UDP 4789 |
 | 13 | `gre` | kernel GRE (no encryption) | IP proto 47 |
 
 All UDP/53 carriers share one socket on the exit; the first byte of each datagram decides which
 carrier gets it. Carriers 11-13 need the entry's public IP during exit setup.
 
-**Bundled tunnels.** The release tarball includes **Golden-GRE** (relay plus scripts) and **khaymali**.
-They are built statically from the pinned submodules in `third_party/`. `install.sh` puts them in
-`/usr/local/lib/fastlane/bin/` and their licenses (Apache-2.0, MIT) in `/usr/local/share/doc/fastlane/LICENSES/`.
+**Bundled tunnels.** The release tarball includes **Golden-GRE** (relay plus scripts), **khaymali** and
+**Lightway** (`lightway-client`/`lightway-server`). They are built statically from the pinned submodules in
+`third_party/`. `install.sh` puts them in `/usr/local/lib/fastlane/bin/` and their licenses in
+`/usr/local/share/doc/fastlane/LICENSES/`:
+* Golden-GRE: Apache-2.0;
+* khaymali: MIT;
+* Lightway: AGPL-3.0. Its full source for the bundled build is `third_party/lightway` at the pinned commit.
+  FastLane only runs it as a separate program.
+
 Golden-GRE also needs the `ip_gre` and `fou` kernel modules, which normal VPS kernels have.
-Lightway is not bundled. Build it from <https://github.com/expressvpn/lightway> (`cargo build --release`)
-and put `lightway-client`/`lightway-server` in that same folder. The wizard marks carriers whose program
-is missing with `[needs ...]`.
 
 ## Workflow
 1. **Exit (foreign VPS):** `sudo fastlane` → *Exit server*. Pick carriers and an exit number (tunnel IPs
@@ -121,7 +124,7 @@ To expose it only to yourself, set `listen` to `127.0.0.1:2244` and use an SSH t
   | fastlane-icmp | 69 |
 
   These numbers only show that the CPU is not the limit; they say nothing about Iranian links.
-* The bundled static khaymali passes the same E2E test (about 190 Mbit/s over veth).
+* The bundled static khaymali (about 190 Mbit/s over veth) and Lightway (about 730–980 Mbit/s) pass the same E2E test.
   The bundled Golden-GRE relay builds and starts.
 * **Not tested:**
   * `golden-gre` and `gre` end to end: the test kernel has no GRE/FOU modules;

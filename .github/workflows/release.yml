@@ -1,7 +1,7 @@
 name: release
 
-# Push a tag like v1.0.0 and this builds FastLane (with the bundled Golden-GRE
-# and khaymali) for linux amd64/arm64 and publishes a GitHub release with the
+# Push a tag like v1.0.0 and this builds FastLane (with the bundled Golden-GRE,
+# khaymali and Lightway) for linux amd64/arm64 and publishes a GitHub release with the
 # tarballs, SHA256SUMS and install.sh.
 on:
   push:
@@ -33,7 +33,7 @@ jobs:
       - name: Tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y musl-tools gcc
+          sudo apt-get install -y musl-tools gcc cmake autoconf automake libtool clang
           command -v rustup || curl --proto '=https' -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
@@ -81,6 +81,6 @@ jobs:
             sudo fastlane
             ```
 
-            Includes Golden-GRE (Apache-2.0) and khaymali (MIT); their licenses are in `LICENSES/`.
+            Includes Golden-GRE (Apache-2.0), khaymali (MIT) and Lightway (AGPL-3.0, source: `lane/third_party/lightway` at the pinned commit); their licenses are in `LICENSES/`.
             Verified only in a local netns + nftables filter simulator, not on real Iranian networks.
             Use `fastlane probe --invite ...` from inside Iran to measure real behavior.

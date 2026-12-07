@@ -4,3 +4,6 @@
 [submodule "lane/third_party/khaymali"]
 	path = lane/third_party/khaymali
 	url = https://github.com/DevSorena/khaymali
+[submodule "lane/third_party/lightway"]
+	path = lane/third_party/lightway
+	url = https://github.com/expressvpn/lightway

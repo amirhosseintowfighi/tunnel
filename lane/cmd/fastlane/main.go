@@ -18,6 +18,9 @@ import (
 	"lane/internal/ui"
 )
 
+// version is set at release build time (-X main.version=...).
+var version = "dev"
+
 const defaultConfig = "/etc/fastlane/config.json"
 const statusDir = "/run/fastlane"
 
@@ -31,6 +34,7 @@ func usage() {
   fastlane invite NAME [-c config]      (exit) add another client, print its invite
   fastlane service [-c config]          install + start the systemd unit
   fastlane panel-passwd [-c config]     (entry) set / reset the web panel password
+  fastlane version
 `)
 }
 
@@ -56,6 +60,8 @@ func main() {
 		cmdPanelPasswd(args)
 	case "service":
 		cmdService(args)
+	case "version", "--version":
+		fmt.Println("fastlane", version)
 	case "help", "-h", "--help":
 		usage()
 	default:

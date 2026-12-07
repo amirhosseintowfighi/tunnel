@@ -1,0 +1,42 @@
+#!/bin/bash
+# Build a FastLane release tarball for the machine's own architecture:
+#   scripts/build-release.sh v1.2.3   ->  out/fastlane-v1.2.3-linux-<arch>.tar.gz
+# The tarball holds the fastlane binary plus the bundled Golden-GRE and khaymali
+# (static builds from third_party/, see their LICENSE files).
+# Needs: go, gcc (static glibc), cargo/rustup, musl-tools, initialised submodules.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+V=${1:?usage: build-release.sh VERSION}
+case "$(uname -m)" in
+  x86_64) A=amd64; RT=x86_64-unknown-linux-musl ;;
+  aarch64) A=arm64; RT=aarch64-unknown-linux-musl ;;
+  *) echo "unsupported arch $(uname -m)"; exit 1 ;;
+esac
+GG=third_party/golden-gre; KM=third_party/khaymali
+[ -f $GG/relay/golden-gre-relay.c ] && [ -f $KM/Cargo.toml ] || { echo "run: git submodule update --init"; exit 1; }
+
+S=$(mktemp -d); trap 'rm -rf "$S"' EXIT
+mkdir -p "$S/lib" "$S/LICENSES" out
+
+echo "==> fastlane ($A)"
+CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$V" -o "$S/fastlane" ./cmd/fastlane
+
+echo "==> golden-gre relay"
+gcc -O2 -static -pthread -o "$S/lib/golden-gre-relay" $GG/relay/golden-gre-relay.c $GG/relay/monocypher.c
+strip "$S/lib/golden-gre-relay"
+for f in up down relay check; do install -m 0755 $GG/scripts/golden-gre-$f.sh "$S/lib/"; done
+cp $GG/LICENSE "$S/LICENSES/golden-gre.LICENSE"
+
+echo "==> khaymali"
+TC=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' $KM/rust-toolchain.toml)
+rustup toolchain install "$TC" --profile minimal --target "$RT" >/dev/null
+(cd $KM && cargo +"$TC" build --release --locked --target "$RT")
+install -m 0755 $KM/target/$RT/release/khaymali "$S/lib/khaymali"
+cp $KM/LICENSE "$S/LICENSES/khaymali.LICENSE"
+
+cat > "$S/LICENSES/README" <<EOF
+lib/golden-gre-*  Golden-GRE  $(git -C $GG rev-parse HEAD)  https://github.com/LivingG0D/Golden-GRE  (Apache-2.0)
+lib/khaymali      khaymali    $(git -C $KM rev-parse HEAD)  https://github.com/DevSorena/khaymali    (MIT)
+EOF
+tar -C "$S" -czf "out/fastlane-$V-linux-$A.tar.gz" fastlane lib LICENSES
+echo "==> out/fastlane-$V-linux-$A.tar.gz"

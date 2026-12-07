@@ -43,7 +43,7 @@ func do(c *http.Client, method, url string, body any, csrf bool) *http.Response 
 }
 
 func TestPanelAuthAndCSRF(t *testing.T) {
-	ts, c, _ := setup(t)
+	ts, c, m := setup(t)
 	defer ts.Close()
 	if r := do(c, "GET", ts.URL+"/api/state", nil, false); r.StatusCode != 401 {
 		t.Fatalf("state without login: %d", r.StatusCode)
@@ -65,9 +65,16 @@ func TestPanelAuthAndCSRF(t *testing.T) {
 	if r := do(c, "POST", ts.URL+"/api/settings", bad, true); r.StatusCode != 400 {
 		t.Fatalf("invalid settings accepted: %d", r.StatusCode)
 	}
-	good := map[string]any{"check_every": "10s", "speed_every": "1m", "speed_bytes": 2 << 20, "hysteresis": 1.2, "strategy": "fastest"}
+	noBudget := map[string]any{"check_every": "10s", "speed_every": "1m", "speed_bytes": 2 << 20, "speed_budget_gb": 0, "hysteresis": 1.2, "strategy": "fastest"}
+	if r := do(c, "POST", ts.URL+"/api/settings", noBudget, true); r.StatusCode != 400 {
+		t.Fatalf("zero budget accepted: %d", r.StatusCode)
+	}
+	good := map[string]any{"check_every": "10s", "speed_test": false, "speed_every": "1m", "speed_bytes": 2 << 20, "speed_budget_gb": 10, "hysteresis": 1.2, "strategy": "fastest"}
 	if r := do(c, "POST", ts.URL+"/api/settings", good, true); r.StatusCode != 200 {
 		t.Fatalf("valid settings refused: %d", r.StatusCode)
+	}
+	if cl := m.Client(); cl.SpeedTest == nil || *cl.SpeedTest || cl.SpeedBudget != 10 {
+		t.Fatalf("settings not stored: speed_test=%v budget=%v", cl.SpeedTest, cl.SpeedBudget)
 	}
 	if r := do(c, "POST", ts.URL+"/api/exits", map[string]string{"invite": "garbage"}, true); r.StatusCode != 400 {
 		t.Fatalf("bad invite accepted: %d", r.StatusCode)

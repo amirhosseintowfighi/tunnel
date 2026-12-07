@@ -317,13 +317,17 @@ func khaymaliServer(ctx context.Context, sc config.ServerCarrier, bind, dev, srv
 func goldenGRE(ctx context.Context, name, dev, local, remote, tunCIDR, facade string, greKey int, secret string, lg Logf) error {
 	up, err := FindBin("golden-gre-up.sh")
 	if err != nil {
-		return errors.New("Golden-GRE is not installed (install it from github.com/LivingG0D/Golden-GRE on both servers)")
+		return errors.New("Golden-GRE is not installed (it ships in the FastLane release; reinstall with install.sh)")
 	}
 	relay, err := FindBin("golden-gre-relay.sh")
 	if err != nil {
 		return err
 	}
 	down, _ := FindBin("golden-gre-down.sh")
+	relayBin, err := FindBin("golden-gre-relay")
+	if err != nil {
+		return err
+	}
 	if local, err = ipv4(local); err != nil {
 		return fmt.Errorf("golden-gre local address: %w", err)
 	}
@@ -357,7 +361,7 @@ func goldenGRE(ctx context.Context, name, dev, local, remote, tunCIDR, facade st
 			exec.Command(down, name).Run()
 		}
 	}
-	go supervise(ctx, lg, nil, pre, post, relay, name)
+	go supervise(ctx, lg, []string{"GOLDEN_GRE_RELAY=" + relayBin}, pre, post, relay, name)
 	return nil
 }
 

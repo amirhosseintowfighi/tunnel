@@ -19,5 +19,11 @@ curl -fsSL -o "$T/SHA256SUMS" "$B/SHA256SUMS"
 ( cd "$T" && grep " $F\$" SHA256SUMS | sha256sum -c - ) || { echo "checksum mismatch, aborting"; exit 1; }
 tar -xzf "$T/$F" -C "$T"
 install -m 0755 "$T/fastlane" /usr/local/bin/fastlane
-echo "Installed /usr/local/bin/fastlane"
+# bundled tunnels (Golden-GRE, khaymali) and their licenses
+if [ -d "$T/lib" ]; then
+  mkdir -p /usr/local/lib/fastlane/bin /usr/local/share/doc/fastlane
+  for f in "$T"/lib/*; do install -m 0755 "$f" /usr/local/lib/fastlane/bin/; done
+  cp -r "$T/LICENSES" /usr/local/share/doc/fastlane/
+fi
+echo "Installed /usr/local/bin/fastlane (+ Golden-GRE, khaymali in /usr/local/lib/fastlane/bin)"
 echo "Next: sudo fastlane      (interactive setup wizard)"

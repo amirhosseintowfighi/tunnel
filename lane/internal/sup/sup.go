@@ -1,7 +1,7 @@
 // Package sup is FastLane's failover supervisor ("flavor"). For every exit it
 // keeps all carriers up as hot standby, probes them every few seconds,
-// speed-tests the live ones every minute and routes traffic through the
-// fastest. If the active carrier dies, traffic moves at once to the best live
+// speed-tests the live ones (within a daily traffic budget) and routes traffic
+// through the fastest. If the active carrier dies, traffic moves at once to the best live
 // one. Carriers that die are restarted in the background.
 package sup
 
@@ -57,6 +57,18 @@ type State struct {
 	Events    []Event   `json:"events,omitempty"`
 	Sources   []string  `json:"sources,omitempty"`
 	Dests     []string  `json:"dests,omitempty"`
+	Speed     SpeedInfo `json:"speed"`
+}
+
+// SpeedInfo reports the automatic speed tests and their traffic budget.
+type SpeedInfo struct {
+	On       bool      `json:"on"`
+	Used     int64     `json:"used_bytes"`   // speed-test traffic in the last 24h
+	Budget   int64     `json:"budget_bytes"` // allowed per 24h for this exit
+	Interval string    `json:"interval"`     // time between automatic rounds
+	PerRound int       `json:"per_round"`    // carriers tested per round
+	Next     time.Time `json:"next,omitempty"`
+	Note     string    `json:"note,omitempty"`
 }
 
 // Settings can be changed at runtime (panel).
@@ -64,16 +76,33 @@ type Settings struct {
 	Check      time.Duration
 	Speed      time.Duration
 	SpeedBytes int64
+	SpeedOn    bool
+	Budget     int64 // speed-test bytes per 24h for this exit
 	Hysteresis float64
 	Ordered    bool
 }
 
+// DefaultBudgetGB is the default daily speed-test traffic of an entry.
+const DefaultBudgetGB = 10
+
+// overhead accounts for tunnel, TCP/IP and FEC bytes on top of the payload
+// when charging a speed test against the budget.
+const overhead = 1.3
+
+// SettingsFrom derives runtime settings; the daily budget is shared equally by
+// the exits.
 func SettingsFrom(c config.Client) Settings {
 	s := Settings{Check: dur(c.CheckEvery, 10*time.Second), Speed: dur(c.SpeedEvery, time.Minute),
-		SpeedBytes: int64(c.SpeedBytes), Hysteresis: c.Hysteresis, Ordered: c.Strategy == "ordered"}
+		SpeedBytes: int64(c.SpeedBytes), Hysteresis: c.Hysteresis, Ordered: c.Strategy == "ordered",
+		SpeedOn: c.SpeedTest == nil || *c.SpeedTest}
 	if s.SpeedBytes <= 0 {
 		s.SpeedBytes = 2 << 20
 	}
+	gb := c.SpeedBudget
+	if gb <= 0 {
+		gb = DefaultBudgetGB
+	}
+	s.Budget = int64(gb*1e9) / int64(max(1, len(c.Exits)))
 	if s.Hysteresis <= 1 {
 		s.Hysteresis = 1.2
 	}
@@ -93,17 +122,28 @@ type Sup struct {
 	logf carrier.Logf
 	dir  string
 
-	mu     sync.Mutex
-	set    Settings
-	st     State
-	slots  []*slot
-	active *slot
-	table  int
-	kick   chan struct{}
+	mu      sync.Mutex
+	set     Settings
+	st      State
+	slots   []*slot
+	active  *slot
+	table   int
+	kick    chan struct{} // re-evaluate the choice (pin, carrier restarted)
+	testNow chan struct{} // speed-test every live carrier now (panel)
+	used    []use         // speed-test traffic, last 24h
+	rr      int           // rotation position for challengers
+	plan    SpeedInfo
+	capLog  time.Time
+}
+
+type use struct {
+	T time.Time `json:"t"`
+	N int64     `json:"n"`
 }
 
 func New(cfg config.Client, e config.Exit, statusDir string, logf carrier.Logf) *Sup {
-	s := &Sup{exit: e, dir: statusDir, table: 100 + e.Index, set: SettingsFrom(cfg), kick: make(chan struct{}, 1),
+	s := &Sup{exit: e, dir: statusDir, table: 100 + e.Index, set: SettingsFrom(cfg),
+		kick: make(chan struct{}, 1), testNow: make(chan struct{}, 1),
 		st: State{Exit: e.Name, Host: e.Host, Sources: e.Sources, Dests: e.Dests}}
 	s.logf = func(f string, a ...any) {
 		msg := fmt.Sprintf(f, a...)
@@ -152,6 +192,8 @@ func (s *Sup) Snapshot() State {
 		st.Carriers = append(st.Carriers, sl.st)
 	}
 	st.Events = append([]Event(nil), s.st.Events...)
+	st.Speed = s.plan
+	st.Speed.On, st.Speed.Budget, st.Speed.Used = s.set.SpeedOn, s.set.Budget, s.usedLocked()
 	return st
 }
 
@@ -174,9 +216,18 @@ func (s *Sup) Pin(name string) error {
 	return nil
 }
 
+// Kick makes the supervisor re-evaluate which carrier to use.
 func (s *Sup) Kick() {
 	select {
 	case s.kick <- struct{}{}:
+	default:
+	}
+}
+
+// TestNow speed-tests every live carrier now (still within the daily budget).
+func (s *Sup) TestNow() {
+	select {
+	case s.testNow <- struct{}{}:
 	default:
 	}
 }
@@ -231,21 +282,31 @@ func Bring(ctx context.Context, e config.Exit, c config.Carrier, logf carrier.Lo
 }
 
 // Rate measures latency, loss and throughput of a carrier that Bring found up.
-func Rate(h *carrier.Handle, st CState) CState { return rate(h, st, 0, true) }
+func Rate(h *carrier.Handle, st CState) CState { st, _ = rate(h, st, 0, true); return st }
 
-func rate(h *carrier.Handle, st CState, capBytes int64, upload bool) CState {
+// rate measures one carrier. With capBytes > 0 the download stops after that
+// many bytes; it returns the bytes the test moved.
+func rate(h *carrier.Handle, st CState, capBytes int64, upload bool) (CState, int64) {
 	if h == nil || !st.Up {
-		return st
+		return st, 0
 	}
 	st.LossPct, st.RTTms = speed.Probe(h.Local, h.Peer, 4)
 	if st.LossPct >= 100 {
 		st.Up = false
 		st.Note = "probe failed"
 		st.Score = 0
-		return st
+		return st, 0
 	}
 	addr := net.JoinHostPort(h.Peer, fmt.Sprint(speed.Port))
-	if v, err := speed.MeasureCap(addr, 3, 'D', capBytes); err == nil {
+	var moved int64
+	var v float64
+	var err error
+	if capBytes > 0 {
+		v, moved, err = speed.Download(addr, 3, capBytes)
+	} else {
+		v, err = speed.MeasureCap(addr, 3, 'D', 0)
+	}
+	if err == nil {
 		st.DownMbps, st.Note = v, ""
 	} else {
 		st.Note = "speed test failed: " + err.Error()
@@ -257,7 +318,7 @@ func rate(h *carrier.Handle, st CState, capBytes int64, upload bool) CState {
 	}
 	st.Score = score(st)
 	st.CheckedAt, st.SpeedAt = time.Now(), time.Now()
-	return st
+	return st, moved
 }
 
 // Measure = Bring + Rate; the carrier is left running for the caller to stop.
@@ -314,28 +375,50 @@ func (s *Sup) Run(ctx context.Context) {
 		go func() { defer wg.Done(); s.startSlot(ctx, sl) }()
 	}
 	wg.Wait()
-	s.speedRound(ctx)
+	s.loadUsage()
+	if s.Settings().SpeedOn {
+		s.speedRound(ctx, s.liveSlots())
+	}
 	s.choose("initial selection")
 	s.publish()
 
 	check := time.NewTimer(0)
-	nextSpeed := time.Now().Add(s.Settings().Speed)
+	var nextSpeed time.Time
+	s.mu.Lock()
+	s.planRound(s.set) // fills s.plan for the status page
+	s.mu.Unlock()
+	nextSpeed = time.Now().Add(s.planInterval())
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-s.kick:
-			s.speedRound(ctx)
-			nextSpeed = time.Now().Add(s.Settings().Speed)
-			s.choose("manual request")
+			s.choose("")
+			s.publish()
+			continue
+		case <-s.testNow:
+			s.speedRound(ctx, s.liveSlots())
+			s.choose("")
+			s.publish()
+			continue
 		case <-check.C:
 		}
 		set := s.Settings()
 		s.healthRound(ctx)
-		if time.Now().After(nextSpeed) {
-			s.speedRound(ctx)
-			nextSpeed = time.Now().Add(set.Speed)
+		if set.SpeedOn && !time.Now().Before(nextSpeed) {
+			s.mu.Lock()
+			list := s.planRound(set)
+			s.mu.Unlock()
+			s.speedRound(ctx, list)
+			nextSpeed = time.Now().Add(s.planInterval())
 		}
+		s.mu.Lock()
+		if set.SpeedOn {
+			s.plan.Next = nextSpeed
+		} else {
+			s.plan.Next = time.Time{}
+		}
+		s.mu.Unlock()
 		s.choose("")
 		s.publish()
 		check.Reset(set.Check)
@@ -421,32 +504,160 @@ func (s *Sup) maybeRestart(ctx context.Context, sl *slot) {
 	}()
 }
 
-// speedRound measures every live carrier, one after the other so the tests do
-// not compete for the same link.
-func (s *Sup) speedRound(ctx context.Context) {
-	set := s.Settings()
+// liveSlots lists the carriers that are up.
+func (s *Sup) liveSlots() []*slot {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []*slot
 	for _, sl := range s.slots {
+		if sl.h != nil && sl.st.Up {
+			out = append(out, sl)
+		}
+	}
+	return out
+}
+
+// planRound picks the carriers for the next automatic speed round so that the
+// tests stay within the daily budget: the active carrier plus as many
+// challengers (in rotation) as the budget allows at the configured interval.
+// If not even two tests fit, the interval is stretched instead. Called with mu held.
+func (s *Sup) planRound(set Settings) []*slot {
+	var live []int
+	for i, sl := range s.slots {
+		if sl.h != nil && sl.st.Up {
+			live = append(live, i)
+		}
+	}
+	cost := float64(set.SpeedBytes) * overhead
+	perRound := float64(set.Budget) * set.Speed.Seconds() / 86400
+	fit := int(perRound / cost)
+	want := min(len(live), max(fit, min(2, len(live))))
+	interval := set.Speed
+	if want > 0 && fit < want && set.Budget > 0 {
+		interval = time.Duration(float64(want) * cost / float64(set.Budget) * 86400 * float64(time.Second)).Round(time.Second)
+	}
+	s.plan.Interval, s.plan.PerRound = interval.String(), want
+	if want == 0 {
+		return nil
+	}
+	var out []*slot
+	if s.active != nil && s.active.h != nil && s.active.st.Up {
+		out = append(out, s.active)
+	}
+	for n := 0; n < len(s.slots) && len(out) < want; n++ {
+		i := (s.rr + n) % len(s.slots)
+		sl := s.slots[i]
+		if sl == s.active || sl.h == nil || !sl.st.Up {
+			continue
+		}
+		out = append(out, sl)
+		s.rr = i + 1
+	}
+	return out
+}
+
+func (s *Sup) planInterval() time.Duration {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return dur(s.plan.Interval, s.set.Speed)
+}
+
+// speedRound measures the given carriers one after the other, so the tests do
+// not compete for the same link. Every test is charged against the budget;
+// when the budget for the last 24h is spent, testing stops.
+func (s *Sup) speedRound(ctx context.Context, list []*slot) {
+	set := s.Settings()
+	for _, sl := range list {
 		if ctx.Err() != nil {
 			return
 		}
 		s.mu.Lock()
 		h, st := sl.h, sl.st
+		over := float64(s.usedLocked())+float64(set.SpeedBytes)*overhead > float64(set.Budget)
+		if over {
+			s.plan.Note = "daily speed-test budget reached; testing resumes as it frees up"
+			logIt := time.Since(s.capLog) > time.Hour
+			if logIt {
+				s.capLog = time.Now()
+			}
+			s.mu.Unlock()
+			if logIt {
+				s.logf("speed tests paused: %s of %s used in the last 24h", gb(s.Snapshot().Speed.Used), gb(set.Budget))
+			}
+			return
+		}
+		s.plan.Note = ""
 		s.mu.Unlock()
 		if h == nil || !st.Up {
 			continue
 		}
-		st = rate(h, st, set.SpeedBytes, false)
+		st, moved := rate(h, st, set.SpeedBytes, false)
 		s.mu.Lock()
 		st.Restarts = sl.st.Restarts
 		sl.st = st
+		s.used = append(s.used, use{time.Now(), int64(float64(moved) * overhead)})
 		s.mu.Unlock()
 	}
+	s.saveUsage()
+}
+
+func gb(n int64) string { return fmt.Sprintf("%.2f GB", float64(n)/1e9) }
+
+// usedLocked returns the speed-test bytes of the last 24h. Called with mu held.
+func (s *Sup) usedLocked() int64 {
+	cut := time.Now().Add(-24 * time.Hour)
+	i := 0
+	for i < len(s.used) && s.used[i].T.Before(cut) {
+		i++
+	}
+	s.used = s.used[i:]
+	var n int64
+	for _, u := range s.used {
+		n += u.N
+	}
+	return n
+}
+
+// The usage log survives service restarts (it lives next to the status file).
+func (s *Sup) usageFile() string { return filepath.Join(s.dir, s.exit.Name+".usage") }
+
+func (s *Sup) loadUsage() {
+	if s.dir == "" {
+		return
+	}
+	b, err := os.ReadFile(s.usageFile())
+	if err != nil {
+		return
+	}
+	var u []use
+	if json.Unmarshal(b, &u) == nil {
+		s.mu.Lock()
+		s.used = u
+		s.mu.Unlock()
+	}
+}
+
+func (s *Sup) saveUsage() {
+	if s.dir == "" {
+		return
+	}
+	s.mu.Lock()
+	s.usedLocked()
+	b, _ := json.Marshal(s.used)
+	s.mu.Unlock()
+	os.MkdirAll(s.dir, 0o755)
+	os.WriteFile(s.usageFile(), b, 0o644)
 }
 
 // choose points the routes at the best carrier.
 func (s *Sup) choose(reason string) {
 	s.mu.Lock()
 	set := s.set
+	pinned := s.st.Pinned
+	val := func(sl *slot) float64 { return sl.st.Score }
+	if !set.SpeedOn { // no speed data: prefer the lowest latency
+		val = func(sl *slot) float64 { return latencyScore(sl.st) }
+	}
 	var best *slot
 	for i, sl := range s.slots {
 		if !sl.st.Up || sl.h == nil {
@@ -462,7 +673,7 @@ func (s *Sup) choose(reason string) {
 			}
 			continue
 		}
-		if best == nil || sl.st.Score > best.st.Score {
+		if best == nil || val(sl) > val(best) {
 			best = sl
 		}
 	}
@@ -478,7 +689,7 @@ func (s *Sup) choose(reason string) {
 	case best == cur:
 		s.mu.Unlock()
 		return
-	case curOK && s.st.Pinned != best.c.Name && !set.Ordered && best.st.Score < cur.st.Score*set.Hysteresis:
+	case curOK && s.st.Pinned != best.c.Name && !set.Ordered && val(best) < val(cur)*set.Hysteresis:
 		s.mu.Unlock() // not enough better to be worth a switch
 		return
 	}
@@ -489,13 +700,25 @@ func (s *Sup) choose(reason string) {
 	}
 	why := reason
 	if why == "" {
-		if !curOK && cur != nil {
+		if pinned == best.c.Name {
+			why = "pinned from the panel"
+		} else if !curOK && cur != nil {
 			why = cur.c.Name + " is down"
+		} else if !set.SpeedOn {
+			why = fmt.Sprintf("lower latency (%.0f ms)", best.st.RTTms)
 		} else {
 			why = fmt.Sprintf("faster (%.1f vs %.1f Mbit/s)", best.st.DownMbps, scoreOrZero(cur))
 		}
 	}
 	s.logf("ACTIVE carrier: %s (%s) - %s", best.c.Name, best.h.Dev, why)
+}
+
+// latencyScore is higher for lower RTT and loss.
+func latencyScore(c CState) float64 {
+	if !c.Up {
+		return 0
+	}
+	return 1000 / (c.RTTms + 1) * (1 - c.LossPct/100)
 }
 
 func scoreOrZero(sl *slot) float64 {

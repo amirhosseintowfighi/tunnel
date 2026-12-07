@@ -32,7 +32,7 @@ var Catalog = []Template{
 		Desc: "Lightway + wolfSSL (ExpressVPN's open-source protocol, DTLS)"},
 	{Name: "khaymali", Short: "kh", Proto: "khaymali", Port: 4443, NeedsBinary: "khaymali",
 		Desc: "khaymali L3 TUN mode (Noise IK over TCP/camouflage)"},
-	{Name: "golden-gre", Short: "gg", Proto: "golden-gre", Wire: "icmp", NeedsEntryIP: true, NeedsBinary: "golden-gre",
+	{Name: "golden-gre", Short: "gg", Proto: "golden-gre", Wire: "icmp", NeedsEntryIP: true, NeedsBinary: "golden-gre-relay",
 		Desc: "Golden-GRE: GRE-in-FOU through its ICMP relay (needs GRE+FOU kernel modules)"},
 	{Name: "vxlan", Short: "vx", Proto: "vxlan", Port: 4789, NeedsEntryIP: true,
 		Desc: "plain VXLAN (kernel, no encryption) - fast where nothing is filtered"},

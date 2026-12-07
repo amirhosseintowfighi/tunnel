@@ -17,6 +17,8 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
+	"lane/internal/sup"
+
 	"lane/internal/config"
 )
 
@@ -138,6 +140,7 @@ func (s *Server) Handler() http.Handler {
 		jsonOut(w, 200, map[string]any{
 			"exits": s.M.States(),
 			"settings": SettingsReq{CheckEvery: or(c.CheckEvery, "10s"), SpeedEvery: or(c.SpeedEvery, "1m"),
+				SpeedTest: c.SpeedTest == nil || *c.SpeedTest, BudgetGB: orF(c.SpeedBudget, sup.DefaultBudgetGB),
 				SpeedBytes: orInt(c.SpeedBytes, 2<<20), Hysteresis: orF(c.Hysteresis, 1.2), Strategy: or(c.Strategy, "fastest")},
 			"now": time.Now(),
 		})
@@ -164,7 +167,7 @@ func (s *Server) Handler() http.Handler {
 			errOut(w, 404, err)
 			return
 		}
-		sp.Kick()
+		sp.TestNow()
 		jsonOut(w, 200, map[string]bool{"ok": true})
 	})
 	api.HandleFunc("POST /api/exits/{name}/routing", func(w http.ResponseWriter, r *http.Request) {

@@ -1,7 +1,8 @@
 name: release
 
-# Push a tag like v1.0.0 and this builds FastLane for linux amd64/arm64 and
-# publishes a GitHub release with the binaries, SHA256SUMS and install.sh.
+# Push a tag like v1.0.0 and this builds FastLane (with the bundled Golden-GRE
+# and khaymali) for linux amd64/arm64 and publishes a GitHub release with the
+# tarballs, SHA256SUMS and install.sh.
 on:
   push:
     tags: ['v*']
@@ -10,39 +11,67 @@ permissions:
   contents: write
 
 jobs:
-  release:
-    runs-on: ubuntu-latest
+  build:
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
       - uses: actions/setup-go@v5
         with:
           go-version-file: lane/go.mod
           cache-dependency-path: lane/go.sum
 
+      - name: Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools gcc
+          command -v rustup || curl --proto '=https' -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
       - name: Test
         working-directory: lane
         run: go vet ./... && go test ./...
 
-      - name: Build and package
+      - name: Build
         working-directory: lane
+        run: scripts/build-release.sh "${GITHUB_REF_NAME}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fastlane-${{ matrix.arch }}
+          path: lane/out/fastlane-*.tar.gz
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
         run: |
-          V="${GITHUB_REF_NAME}"
-          mkdir -p out
-          for a in amd64 arm64; do
-            CGO_ENABLED=0 GOOS=linux GOARCH=$a go build -trimpath -ldflags "-s -w" -o out/fastlane ./cmd/fastlane
-            tar -C out -czf "out/fastlane-$V-linux-$a.tar.gz" fastlane
-            rm out/fastlane
-          done
-          cp install.sh out/install.sh
-          (cd out && sha256sum fastlane-*.tar.gz > SHA256SUMS)
+          cp lane/install.sh dist/install.sh
+          (cd dist && sha256sum fastlane-*.tar.gz > SHA256SUMS)
 
       - uses: softprops/action-gh-release@v2
         with:
           files: |
-            lane/out/fastlane-*.tar.gz
-            lane/out/SHA256SUMS
-            lane/out/install.sh
+            dist/fastlane-*.tar.gz
+            dist/SHA256SUMS
+            dist/install.sh
           generate_release_notes: true
           body: |
             Install (Linux amd64/arm64, root):
@@ -52,5 +81,6 @@ jobs:
             sudo fastlane
             ```
 
+            Includes Golden-GRE (Apache-2.0) and khaymali (MIT); their licenses are in `LICENSES/`.
             Verified only in a local netns + nftables filter simulator, not on real Iranian networks.
             Use `fastlane probe --invite ...` from inside Iran to measure real behavior.

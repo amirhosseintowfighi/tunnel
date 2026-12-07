@@ -19,6 +19,7 @@ import (
 	"lane/internal/rakhsh"
 	"lane/internal/sayeh"
 	"lane/internal/secure"
+	"lane/internal/sup"
 	"lane/internal/ui"
 )
 
@@ -101,7 +102,7 @@ func wizardExit(path string, existing *config.File) {
 			def = append(def, i)
 		}
 		if t.NeedsBinary != "" {
-			if _, err := carrier.FindBin(strings.Fields(t.NeedsBinary)[0]); err != nil && t.Proto != "golden-gre" {
+			if _, err := carrier.FindBin(strings.Fields(t.NeedsBinary)[0]); err != nil {
 				tag += ui.Yel + " [needs " + t.NeedsBinary + "]" + ui.Reset
 			}
 		}
@@ -291,7 +292,7 @@ func wizardEntry(path string, existing *config.File) {
 	const total = 6
 	f := existing
 	if f == nil || f.Role != "entry" {
-		f = &config.File{Role: "entry", Client: &config.Client{Strategy: "fastest", CheckEvery: "10s", SpeedEvery: "1m", SpeedBytes: 2 << 20, Hysteresis: 1.2}}
+		f = &config.File{Role: "entry", Client: &config.Client{Strategy: "fastest", CheckEvery: "10s", SpeedEvery: "1m", SpeedBytes: 2 << 20, SpeedBudget: sup.DefaultBudgetGB, Hysteresis: 1.2}}
 	}
 	c := f.Client
 
@@ -341,15 +342,23 @@ func wizardEntry(path string, existing *config.File) {
 	} else {
 		c.Strategy = "fastest"
 	}
-	if c.SpeedEvery == "" {
-		c.SpeedEvery = "1m"
+	on := ui.Confirm("Speed-test the carriers automatically and use the fastest? (off = choose by latency)", c.SpeedTest == nil || *c.SpeedTest)
+	c.SpeedTest = &on
+	if on {
+		if c.SpeedEvery == "" {
+			c.SpeedEvery = "1m"
+		}
+		c.SpeedEvery = ui.Ask("Speed-test every", c.SpeedEvery)
+		if c.SpeedBudget <= 0 {
+			c.SpeedBudget = sup.DefaultBudgetGB
+		}
+		c.SpeedBudget = float64(ui.AskInt("Max speed-test traffic per day, GB (all exits together)", int(c.SpeedBudget), 1, 10000))
+		ui.Info("Each round tests the active carrier plus as many others as the budget allows; you can change this or turn tests off in the panel.")
 	}
-	c.SpeedEvery = ui.Ask("Speed-test all carriers every", c.SpeedEvery)
-	ui.Info("Each round downloads up to %d MB through every live carrier.", max(c.SpeedBytes, 2<<20)>>20)
 
 	ui.Step(4, total, "Web panel")
 	if c.Panel == nil && ui.Confirm("Enable the web panel to manage tunnels from a browser?", true) {
-		p, pass, err := newPanel(ui.Ask("Panel address (IP:port)", "0.0.0.0:8443"))
+		p, pass, err := newPanel(ui.Ask("Panel address (IP:port)", "0.0.0.0:2244"))
 		if err != nil {
 			die("%v", err)
 		}
@@ -484,7 +493,7 @@ func cmdPanelPasswd(args []string) {
 		die("needs an entry config: %v", err)
 	}
 	if f.Client.Panel == nil {
-		p, _, err := newPanel(ui.Ask("Panel address (IP:port)", "0.0.0.0:8443"))
+		p, _, err := newPanel(ui.Ask("Panel address (IP:port)", "0.0.0.0:2244"))
 		if err != nil {
 			die("%v", err)
 		}

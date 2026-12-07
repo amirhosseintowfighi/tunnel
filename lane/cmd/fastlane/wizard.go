@@ -1,18 +1,23 @@
 package main
 
 import (
+	"net"
+
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"golang.org/x/crypto/bcrypt"
 	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 
+	"lane/internal/carrier"
 	"lane/internal/config"
 	"lane/internal/ops"
 	"lane/internal/rakhsh"
+	"lane/internal/sayeh"
 	"lane/internal/secure"
 	"lane/internal/ui"
 )
@@ -54,8 +59,9 @@ func newIdentity(name string) (config.Identity, error) {
 	if err != nil {
 		return config.Identity{}, err
 	}
+	sp, spub := sayeh.GenKey()
 	return config.Identity{Name: name, CertPEM: string(c), KeyPEM: string(k), RakhshPin: pin,
-		NoisePriv: hex.EncodeToString(nk.Private), NoisePub: hex.EncodeToString(nk.Public)}, nil
+		NoisePriv: hex.EncodeToString(nk.Private), NoisePub: hex.EncodeToString(nk.Public), SayehPriv: sp, SayehPub: spub}, nil
 }
 
 func subnetFor(index, slot int) string {
@@ -81,11 +87,11 @@ func detectIP() string {
 func wizardExit(path string, existing *config.File) {
 	const total = 6
 	ui.Step(1, total, "Identity of this exit")
-	host := ui.Ask("Public IP or hostname clients will connect to", detectIP())
-	idx := ui.AskInt("Exit number (1-99). Tunnel IPs become 10.77.<number>.x; each exit you add to one entry needs its own number", 1, 1, 99)
+	host := ui.Ask("Public IPv4 or hostname clients will connect to", detectIP())
+	idx := ui.AskInt("Exit number (1-99). Tunnel IPs become 10.77.<number>.x; every exit used by one entry needs its own number", 1, 1, 99)
 
-	ui.Step(2, total, "Carriers (transports) to offer")
-	ui.Info("Offer several: the entry measures them and switches by itself when one gets blocked.")
+	ui.Step(2, total, "Carriers (tunnel types) to offer")
+	ui.Info("Offer several: the entry keeps all of them up, measures them every minute and uses the fastest.")
 	var items []string
 	var def []int
 	for i, t := range config.Catalog {
@@ -94,57 +100,33 @@ func wizardExit(path string, existing *config.File) {
 			tag = ui.Green + " (recommended)" + ui.Reset
 			def = append(def, i)
 		}
-		items = append(items, fmt.Sprintf("%s%-12s%s %s%s", ui.Bold, t.Name, ui.Reset, t.Desc, tag))
+		if t.NeedsBinary != "" {
+			if _, err := carrier.FindBin(strings.Fields(t.NeedsBinary)[0]); err != nil && t.Proto != "golden-gre" {
+				tag += ui.Yel + " [needs " + t.NeedsBinary + "]" + ui.Reset
+			}
+		}
+		items = append(items, fmt.Sprintf("%s%-14s%s %s%s", ui.Bold, t.Name, ui.Reset, t.Desc, tag))
 	}
-	items = append(items, ui.Bold+"custom"+ui.Reset+"       your own L3 tunnel (Golden-GRE, WireGuard, ...) started by command")
 	sel := ui.MultiChoose("Carriers", items, def)
 
 	s := &config.Server{Host: host, Index: idx, Bind: "0.0.0.0", NAT: true}
-	slot := 0
-	for _, i := range sel {
-		if i == len(config.Catalog) {
-			c := ui.Ask("custom carrier name", "gre-golden")
-			cc := config.ServerCarrier{Carrier: config.Carrier{Name: c, Proto: "exec", Short: "cx" + fmt.Sprint(slot), Subnet: subnetFor(idx, slot)}}
-			ui.Info("placeholders: {dev} {server} {peer} {local}. The tool must create a layer-3 device.")
-			cc.ServerCmd = ui.Ask("command to run on THIS exit (empty if you start it yourself)", "")
-			cc.ClientCmd = ui.Ask("command the ENTRY runs", "")
-			cc.Dev = ui.Ask("device name the tool creates on the entry", "gre-fl"+fmt.Sprint(idx))
-			cc.PeerIP = ui.Ask("exit-side tunnel IP the entry can ping/speed-test", "")
-			s.Carriers = append(s.Carriers, cc)
-			slot++
-			continue
-		}
+	needEntryIP := false
+	for slot, i := range sel {
 		t := config.Catalog[i]
 		c := config.ServerCarrier{Carrier: config.Carrier{Name: t.Name, Short: t.Short, Proto: t.Proto, Wire: t.Wire, Port: t.Port, Subnet: subnetFor(idx, slot)}}
-		if t.Wire == "udp" || t.Proto == "web" {
+		if t.Port != 0 && t.Wire != "dns" {
 			c.Port = ui.AskInt(t.Name+" port", t.Port, 1, 65535)
 		}
-		switch t.Proto {
-		case "rakhsh":
-			crt, key, pin, err := rakhsh.CertPEM("cdn-" + host)
-			if err != nil {
-				die("%v", err)
-			}
-			c.CertPEM, c.KeyPEM, c.ServerPin = string(crt), string(key), pin
-		case "noise":
-			k, err := secure.GenerateKey()
-			if err != nil {
-				die("%v", err)
-			}
-			c.NoisePriv, c.ServerPub = hex.EncodeToString(k.Private), hex.EncodeToString(k.Public)
-		case "web":
-			sni := ui.Ask("SNI / site name shown to scanners", "www.example.com")
-			crt, key, pin, err := rakhsh.CertPEM(sni)
-			if err != nil {
-				die("%v", err)
-			}
-			c.CertPEM, c.KeyPEM, c.ServerPin, c.SNI, c.Secret = string(crt), string(key), pin, sni, randHex(16)
+		if t.NeedsEntryIP {
+			needEntryIP = true
+		}
+		if err := fillCarrierSecrets(&c, host, idx); err != nil {
+			die("%s: %v", t.Name, err)
 		}
 		if t.Wire == "icmp" {
-			c.ICMPID = uint16(0x5200 + len(s.Carriers))
+			c.ICMPID = uint16(0x5200 + slot)
 		}
 		s.Carriers = append(s.Carriers, c)
-		slot++
 	}
 	ui.OK("%d carriers configured", len(s.Carriers))
 
@@ -160,6 +142,10 @@ func wizardExit(path string, existing *config.File) {
 	if err != nil {
 		die("%v", err)
 	}
+	if needEntryIP {
+		ui.Info("GRE / VXLAN / Golden-GRE are stateless: this exit must know the entry's public IPv4.")
+		id.PublicIP = ui.Ask("Public IPv4 of the entry (Iran) server", "")
+	}
 	s.Clients = append(s.Clients, id)
 
 	ui.Step(5, total, "Saving")
@@ -173,7 +159,7 @@ func wizardExit(path string, existing *config.File) {
 	ui.OK("wrote %s (mode 600)", path)
 	for _, c := range s.Carriers {
 		if c.Wire == "icmp" {
-			ui.Warn("ICMP carrier: this host will stop answering ping (icmp_echo_ignore_all=1 is set when FastLane runs)")
+			ui.Warn("ICMP carriers: this host stops answering ping (icmp_echo_ignore_all=1 while FastLane runs)")
 			break
 		}
 	}
@@ -188,6 +174,50 @@ func wizardExit(path string, existing *config.File) {
 	printInvite(s, id)
 }
 
+// fillCarrierSecrets generates the keys/certificates a carrier needs on the exit.
+func fillCarrierSecrets(c *config.ServerCarrier, host string, idx int) error {
+	switch c.Proto {
+	case "fastlane", "rakhsh":
+		crt, key, pin, err := rakhsh.CertPEM("cdn-" + host)
+		if err != nil {
+			return err
+		}
+		c.CertPEM, c.KeyPEM, c.ServerPin = string(crt), string(key), pin
+	case "noise", "khaymali":
+		k, err := secure.GenerateKey()
+		if err != nil {
+			return err
+		}
+		c.NoisePriv, c.ServerPub = hex.EncodeToString(k.Private), hex.EncodeToString(k.Public)
+	case "sayeh":
+		priv, pub := sayeh.GenKey()
+		p := sayeh.RandomParams()
+		c.SayehPriv, c.ServerPub = priv, pub
+		c.Sayeh = &config.SayehParams{Jc: p.Jc, Jmin: p.Jmin, Jmax: p.Jmax, S1: p.S1, S2: p.S2, H1: p.H1, H2: p.H2, H3: p.H3, H4: p.H4}
+	case "web":
+		sni := ui.Ask("SNI / site name shown to scanners", "www.example.com")
+		crt, key, pin, err := rakhsh.CertPEM(sni)
+		if err != nil {
+			return err
+		}
+		c.CertPEM, c.KeyPEM, c.ServerPin, c.SNI, c.Secret = string(crt), string(key), pin, sni, randHex(16)
+	case "lightway":
+		c.SNI = "lw-" + randHex(4) + ".fastlane"
+		ca, crt, key, err := carrier.LightwayPKI(c.SNI)
+		if err != nil {
+			return err
+		}
+		c.CACert, c.LWCert, c.LWKey, c.LWUser, c.LWPass = ca, crt, key, "fastlane", randHex(16)
+	case "golden-gre":
+		c.Secret, c.GREKey = randHex(32), 41+idx
+	case "vxlan":
+		c.VNI = 4200 + idx
+	case "gre":
+		c.GREKey = 4100 + idx
+	}
+	return nil
+}
+
 func printPorts(s *config.Server) {
 	ui.Info("open these in your firewall / provider panel:")
 	for _, c := range s.Carriers {
@@ -196,8 +226,12 @@ func printPorts(s *config.Server) {
 			ui.Info("  %-12s ICMP echo (no port)", c.Name)
 		case c.Proto == "web":
 			ui.Info("  %-12s TCP %d", c.Name, c.Port)
-		case c.Proto == "exec":
-			ui.Info("  %-12s (whatever your tool uses)", c.Name)
+		case c.Proto == "golden-gre":
+			ui.Info("  %-12s ICMP echo (Golden-GRE relay) + its loopback ports", c.Name)
+		case c.Proto == "gre":
+			ui.Info("  %-12s IP protocol 47", c.Name)
+		case c.Proto == "khaymali", c.Proto == "lightway" && c.Wire == "tcp":
+			ui.Info("  %-12s TCP %d", c.Name, c.Port)
 		default:
 			p := c.Port
 			if c.Wire == "dns" && p == 0 {
@@ -236,6 +270,9 @@ func cmdInvite(args []string) {
 	if err != nil {
 		die("%v", err)
 	}
+	if len(f.Server.Clients) > 0 {
+		id.PublicIP = f.Server.Clients[0].PublicIP
+	}
 	f.Server.Clients = append(f.Server.Clients, id)
 	if err := f.Save(*cp); err != nil {
 		die("%v", err)
@@ -251,10 +288,10 @@ func cmdInvite(args []string) {
 // ---- entry ------------------------------------------------------------------
 
 func wizardEntry(path string, existing *config.File) {
-	const total = 5
+	const total = 6
 	f := existing
 	if f == nil || f.Role != "entry" {
-		f = &config.File{Role: "entry", Client: &config.Client{Strategy: "fastest", CheckEvery: "10s", ReevalEvery: "3h", Hysteresis: 1.3}}
+		f = &config.File{Role: "entry", Client: &config.Client{Strategy: "fastest", CheckEvery: "10s", SpeedEvery: "1m", SpeedBytes: 2 << 20, Hysteresis: 1.2}}
 	}
 	c := f.Client
 
@@ -304,9 +341,23 @@ func wizardEntry(path string, existing *config.File) {
 	} else {
 		c.Strategy = "fastest"
 	}
-	c.ReevalEvery = ui.Ask("Re-test all carriers every", c.ReevalEvery)
+	if c.SpeedEvery == "" {
+		c.SpeedEvery = "1m"
+	}
+	c.SpeedEvery = ui.Ask("Speed-test all carriers every", c.SpeedEvery)
+	ui.Info("Each round downloads up to %d MB through every live carrier.", max(c.SpeedBytes, 2<<20)>>20)
 
-	ui.Step(4, total, "Saving")
+	ui.Step(4, total, "Web panel")
+	if c.Panel == nil && ui.Confirm("Enable the web panel to manage tunnels from a browser?", true) {
+		p, pass, err := newPanel(ui.Ask("Panel address (IP:port)", "0.0.0.0:8443"))
+		if err != nil {
+			die("%v", err)
+		}
+		c.Panel = p
+		panelPass = pass
+	}
+
+	ui.Step(5, total, "Saving")
 	c.Exits = append(c.Exits, e)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		die("%v", err)
@@ -316,7 +367,12 @@ func wizardEntry(path string, existing *config.File) {
 	}
 	ui.OK("wrote %s", path)
 
-	ui.Step(5, total, "Test and start")
+	if panelPass != "" {
+		fmt.Printf("\n  %sPanel:%s https://%s   user %s%s%s   password %s%s%s\n  %s(self-signed certificate: the browser will warn once; change the password with: fastlane panel-passwd)%s\n",
+			ui.Bold, ui.Reset, panelHost(c.Panel.Listen), ui.Bold, c.Panel.User, ui.Reset, ui.Bold, panelPass, ui.Reset, ui.Dim, ui.Reset)
+	}
+
+	ui.Step(6, total, "Test and start")
 	if ui.Confirm("Measure all carriers right now?", true) {
 		cmdProbe([]string{"-c", path, "-exit", e.Name, "-out", "/tmp/fastlane-report.json"})
 	}
@@ -390,4 +446,65 @@ WantedBy=multi-user.target
 		}
 	}
 	ui.OK("fastlane.service installed and started (journalctl -u fastlane -f)")
+}
+
+var panelPass string
+
+func newPanel(listen string) (*config.Panel, string, error) {
+	pass := randHex(8)
+	h, err := bcrypt.GenerateFromPassword([]byte(pass), 12)
+	if err != nil {
+		return nil, "", err
+	}
+	host, _, _ := net.SplitHostPort(listen)
+	if host == "" || host == "0.0.0.0" {
+		host = detectIP()
+	}
+	crt, key, _, err := rakhsh.CertPEM(host)
+	if err != nil {
+		return nil, "", err
+	}
+	return &config.Panel{Listen: listen, User: "admin", PassHash: string(h), CertPEM: string(crt), KeyPEM: string(key)}, pass, nil
+}
+
+func panelHost(listen string) string {
+	host, port, _ := net.SplitHostPort(listen)
+	if host == "" || host == "0.0.0.0" {
+		host = detectIP()
+	}
+	return net.JoinHostPort(host, port)
+}
+
+// cmdPanelPasswd sets a new panel password (and enables the panel if needed).
+func cmdPanelPasswd(args []string) {
+	fs, cp := cfgFlag("panel-passwd", args)
+	fs.Parse(args)
+	f, err := config.Load(*cp)
+	if err != nil || f.Client == nil {
+		die("needs an entry config: %v", err)
+	}
+	if f.Client.Panel == nil {
+		p, _, err := newPanel(ui.Ask("Panel address (IP:port)", "0.0.0.0:8443"))
+		if err != nil {
+			die("%v", err)
+		}
+		f.Client.Panel = p
+	}
+	pass := ui.Ask("New password (empty = generate one)", "")
+	if pass == "" {
+		pass = randHex(8)
+	}
+	if len(pass) < 8 {
+		die("use at least 8 characters")
+	}
+	h, err := bcrypt.GenerateFromPassword([]byte(pass), 12)
+	if err != nil {
+		die("%v", err)
+	}
+	f.Client.Panel.PassHash = string(h)
+	if err := f.Save(*cp); err != nil {
+		die("%v", err)
+	}
+	ui.OK("panel: https://%s  user %s  password %s", panelHost(f.Client.Panel.Listen), f.Client.Panel.User, pass)
+	ui.Info("restart to apply: systemctl restart fastlane")
 }

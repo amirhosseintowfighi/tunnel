@@ -47,7 +47,10 @@ func Serve(ctx context.Context, addr string) error {
 }
 
 // Measure returns download Mbit/s (client pulls from the server) over secs seconds.
-func Measure(dst string, secs int, mode byte) (float64, error) {
+func Measure(dst string, secs int, mode byte) (float64, error) { return MeasureCap(dst, secs, mode, 0) }
+
+// MeasureCap is Measure that stops after maxBytes (0 = no cap).
+func MeasureCap(dst string, secs int, mode byte, maxBytes int64) (float64, error) {
 	c, err := net.DialTimeout("tcp", dst, 5*time.Second)
 	if err != nil {
 		return 0, err
@@ -60,10 +63,14 @@ func Measure(dst string, secs int, mode byte) (float64, error) {
 	start := time.Now()
 	var n int64
 	if mode == 'D' {
-		n, _ = io.Copy(io.Discard, c)
+		var r io.Reader = c
+		if maxBytes > 0 {
+			r = io.LimitReader(c, maxBytes)
+		}
+		n, _ = io.Copy(io.Discard, r)
 	} else {
 		buf := make([]byte, 32<<10)
-		for time.Since(start) < time.Duration(secs)*time.Second {
+		for time.Since(start) < time.Duration(secs)*time.Second && (maxBytes == 0 || n < maxBytes) {
 			m, err := c.Write(buf)
 			n += int64(m)
 			if err != nil {
@@ -101,4 +108,18 @@ func Probe(local, peer string, n int) (lossPct, avgMs float64) {
 		return 100, 0
 	}
 	return 100 * float64(n-ok) / float64(n), float64(tot.Microseconds()) / 1000 / float64(ok)
+}
+
+// ServeWhenReady keeps trying to listen until the address exists (devices
+// created later by external programs) and then serves until ctx ends.
+func ServeWhenReady(ctx context.Context, addr string) {
+	for ctx.Err() == nil {
+		if err := Serve(ctx, addr); err == nil || ctx.Err() != nil {
+			return
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(2 * time.Second):
+		}
+	}
 }

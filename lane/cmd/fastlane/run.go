@@ -7,13 +7,13 @@ import (
 	"log"
 	"os"
 	"os/signal"
-	"sync"
 	"syscall"
 	"time"
 
 	"lane/internal/carrier"
 	"lane/internal/config"
 	"lane/internal/ops"
+	"lane/internal/panel"
 	"lane/internal/sup"
 	"lane/internal/ui"
 )
@@ -39,7 +39,7 @@ func cmdRun(args []string) {
 	case "exit":
 		runExit(ctx, *cp)
 	case "entry":
-		runEntry(ctx, f)
+		runEntry(ctx, *cp, f)
 	default:
 		die("config has no role")
 	}
@@ -97,22 +97,35 @@ func prepareExit(s *config.Server) {
 	}
 }
 
-func runEntry(ctx context.Context, f *config.File) {
-	c := f.Client
+func runEntry(ctx context.Context, path string, f *config.File) {
 	ops.Sysctl("net.ipv4.ip_forward", "1")
 	ops.Sysctl("net.ipv4.conf.all.rp_filter", "2")
 	if err := ops.Masquerade("fastlane_entry", "", `oifname "fl*" masquerade`); err != nil {
 		log.Printf("nat: %v", err)
 	}
-	var wg sync.WaitGroup
-	for _, e := range c.Exits {
-		wg.Add(1)
+	ring := panel.NewRing(500)
+	logf := func(f string, a ...any) {
+		msg := fmt.Sprintf(f, a...)
+		log.Print(msg)
+		ring.Add(msg)
+	}
+	m := panel.NewManager(path, statusDir, f, logf)
+	m.Start(ctx)
+	if p := f.Client.Panel; p != nil && p.Listen != "" {
+		ps := &panel.Server{M: m, Logs: ring, Cfg: *p}
 		go func() {
-			defer wg.Done()
-			sup.New(*c, e, statusDir, log.Printf).Run(ctx)
+			scheme := "http"
+			if p.CertPEM != "" {
+				scheme = "https"
+			}
+			logf("web panel on %s://%s", scheme, p.Listen)
+			if err := ps.Serve(ctx); err != nil {
+				logf("panel: %v", err)
+			}
 		}()
 	}
-	wg.Wait()
+	<-ctx.Done()
+	m.Wait()
 }
 
 func cmdStatus() {
@@ -130,6 +143,9 @@ func cmdStatus() {
 			}
 			if c.Name == s.Active {
 				state += " *"
+			}
+			if c.Name == s.Pinned {
+				state += " (pinned)"
 			}
 			rows = append(rows, []string{c.Name, state, fmt.Sprintf("%.0fms", c.RTTms), fmt.Sprintf("%.0f%%", c.LossPct),
 				fmt.Sprintf("%.1f", c.DownMbps), fmt.Sprintf("%.1f", c.UpMbps), c.CheckedAt.Format("15:04:05"), c.Note})

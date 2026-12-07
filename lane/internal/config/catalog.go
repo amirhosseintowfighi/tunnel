@@ -6,15 +6,36 @@ type Template struct {
 	Port                     int
 	Desc                     string
 	Recommended              bool
+	NeedsEntryIP             bool   // exit must know the entry's public IP (stateless L2/L3 encapsulations)
+	NeedsBinary              string // external program that must be installed on both ends
 }
 
-// Catalog lists the built-in carriers. Order = default preference ("ordered" strategy).
+// Catalog lists the built-in carriers, in default preference order.
 var Catalog = []Template{
-	{"noise-dns", "nsdns", "noise", "dns", 53, "Noise IK in valid DNS (UDP/53) - light, passes the 'DNS on :53' rule", true},
-	{"rakhsh-dns", "rkdns", "rakhsh", "dns", 53, "UDP+DTLS+KCP+FEC inside valid DNS (UDP/53) - Rakhsh stack, shares :53 with noise-dns", true},
-	{"noise-icmp", "nsicmp", "noise", "icmp", 0, "Noise IK in ICMP echo - for paths where only ping passes", true},
-	{"rakhsh-icmp", "rkicmp", "rakhsh", "icmp", 0, "UDP-less Rakhsh stack in ICMP echo", false},
-	{"rakhsh-udp", "rkudp", "rakhsh", "udp", 5353, "plain Rakhsh: UDP+DTLS+KCP+FEC+TUN (fast, easily cut on strict paths)", true},
-	{"noise-udp", "nsudp", "noise", "udp", 5354, "Noise IK over raw UDP", false},
-	{"web-tls", "web", "web", "", 443, "TLS/443 with Chrome fingerprint, nginx decoy (TCP; cut quickly on strict paths)", true},
+	{Name: "fastlane", Short: "fl", Proto: "fastlane", Wire: "udp", Port: 5353, Recommended: true,
+		Desc: "FastLane: UDP + DTLS + KCP + FEC + TUN"},
+	{Name: "fastlane-dns", Short: "fldns", Proto: "fastlane", Wire: "dns", Port: 53, Recommended: true,
+		Desc: "FastLane stack, every datagram a valid DNS message on UDP/53"},
+	{Name: "fastlane-icmp", Short: "flicmp", Proto: "fastlane", Wire: "icmp", Recommended: false,
+		Desc: "FastLane stack inside ICMP echo"},
+	{Name: "sayeh", Short: "sy", Proto: "sayeh", Wire: "udp", Port: 51820, Recommended: true,
+		Desc: "Sayeh: WireGuard + junk packets + header/size obfuscation (AmneziaWG-style, userspace)"},
+	{Name: "sayeh-dns", Short: "sydns", Proto: "sayeh", Wire: "dns", Port: 53, Recommended: false,
+		Desc: "Sayeh inside valid DNS on UDP/53"},
+	{Name: "noise-dns", Short: "nsdns", Proto: "noise", Wire: "dns", Port: 53, Recommended: true,
+		Desc: "Noise IK in valid DNS (UDP/53), lightest DNS carrier"},
+	{Name: "noise-icmp", Short: "nsicmp", Proto: "noise", Wire: "icmp", Recommended: true,
+		Desc: "Noise IK in ICMP echo, for paths where only ping passes"},
+	{Name: "web-tls", Short: "web", Proto: "web", Port: 443, Recommended: true,
+		Desc: "TLS/443, Chrome fingerprint, pinned cert, nginx decoy (TCP)"},
+	{Name: "lightway", Short: "lw", Proto: "lightway", Wire: "udp", Port: 27690, NeedsBinary: "lightway-server / lightway-client",
+		Desc: "Lightway + wolfSSL (ExpressVPN's open-source protocol, DTLS)"},
+	{Name: "khaymali", Short: "kh", Proto: "khaymali", Port: 4443, NeedsBinary: "khaymali",
+		Desc: "khaymali L3 TUN mode (Noise IK over TCP/camouflage)"},
+	{Name: "golden-gre", Short: "gg", Proto: "golden-gre", Wire: "icmp", NeedsEntryIP: true, NeedsBinary: "golden-gre",
+		Desc: "Golden-GRE: GRE-in-FOU through its ICMP relay (needs GRE+FOU kernel modules)"},
+	{Name: "vxlan", Short: "vx", Proto: "vxlan", Port: 4789, NeedsEntryIP: true,
+		Desc: "plain VXLAN (kernel, no encryption) - fast where nothing is filtered"},
+	{Name: "gre", Short: "gr", Proto: "gre", NeedsEntryIP: true,
+		Desc: "plain GRE (kernel, no encryption) - IP proto 47, cut on many Iranian paths"},
 }

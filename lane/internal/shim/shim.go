@@ -5,7 +5,6 @@
 package shim
 
 import (
-	"errors"
 	"net"
 	"sync"
 	"time"
@@ -51,63 +50,88 @@ type pkt struct {
 	a net.Addr
 }
 
-type part struct {
-	s  *splitter
-	in chan pkt
+// Part is one branch of a split socket. Closing a part only detaches that
+// branch; the shared socket is closed by its owner.
+type Part struct {
+	s    *splitter
+	in   chan pkt
+	done chan struct{}
+	once sync.Once
 }
 
 type splitter struct {
 	net.PacketConn
-	pred func(first byte) bool
-	a, b *part
-	once sync.Once
+	parts []*Part
 }
 
-// Split routes incoming packets to a (pred true) or b (pred false). Writes
-// go straight to the inner socket; closing either half closes it.
-func Split(pc net.PacketConn, pred func(first byte) bool) (net.PacketConn, net.PacketConn) {
-	s := &splitter{PacketConn: pc, pred: pred}
-	s.a = &part{s, make(chan pkt, 256)}
-	s.b = &part{s, make(chan pkt, 256)}
+// SplitN routes each incoming packet to parts[classify(first byte)]; an
+// out-of-range index drops the packet. Writes go straight to the inner socket.
+func SplitN(pc net.PacketConn, n int, classify func(first byte) int) []*Part {
+	s := &splitter{PacketConn: pc}
+	for i := 0; i < n; i++ {
+		s.parts = append(s.parts, &Part{s: s, in: make(chan pkt, 512), done: make(chan struct{})})
+	}
 	go func() {
 		buf := make([]byte, 65536)
 		for {
-			n, a, err := pc.ReadFrom(buf)
+			k, a, err := pc.ReadFrom(buf)
 			if err != nil {
-				close(s.a.in)
-				close(s.b.in)
+				for _, p := range s.parts {
+					close(p.in)
+				}
 				return
 			}
-			if n == 0 {
+			if k == 0 {
 				continue
 			}
-			p := pkt{append([]byte(nil), buf[:n]...), a}
-			dst := s.b
-			if pred(buf[0]) {
-				dst = s.a
+			i := classify(buf[0])
+			if i < 0 || i >= len(s.parts) {
+				continue
 			}
 			select {
-			case dst.in <- p:
-			default: // drop when a consumer is absent or slow
+			case s.parts[i].in <- pkt{append([]byte(nil), buf[:k]...), a}:
+			default: // consumer absent or slow: drop
 			}
 		}
 	}()
-	return s.a, s.b
+	return s.parts
 }
 
-func (p *part) ReadFrom(b []byte) (int, net.Addr, error) {
-	q, ok := <-p.in
-	if !ok {
+// Split is SplitN with two branches: pred true -> first.
+func Split(pc net.PacketConn, pred func(first byte) bool) (net.PacketConn, net.PacketConn) {
+	p := SplitN(pc, 2, func(b byte) int {
+		if pred(b) {
+			return 0
+		}
+		return 1
+	})
+	return p[0], p[1]
+}
+
+func (p *Part) ReadFrom(b []byte) (int, net.Addr, error) {
+	select {
+	case q, ok := <-p.in:
+		if !ok {
+			return 0, nil, net.ErrClosed
+		}
+		return copy(b, q.b), q.a, nil
+	case <-p.done:
 		return 0, nil, net.ErrClosed
 	}
-	return copy(b, q.b), q.a, nil
 }
-func (p *part) WriteTo(b []byte, a net.Addr) (int, error) { return p.s.PacketConn.WriteTo(b, a) }
-func (p *part) Close() error                              { return p.s.PacketConn.Close() }
-func (p *part) LocalAddr() net.Addr                       { return p.s.PacketConn.LocalAddr() }
-func (p *part) SetDeadline(t time.Time) error             { return nil }
-func (p *part) SetReadDeadline(t time.Time) error         { return nil }
-func (p *part) SetWriteDeadline(t time.Time) error        { return nil }
+func (p *Part) WriteTo(b []byte, a net.Addr) (int, error) {
+	select {
+	case <-p.done:
+		return 0, net.ErrClosed
+	default:
+	}
+	return p.s.PacketConn.WriteTo(b, a)
+}
+func (p *Part) Close() error                       { p.once.Do(func() { close(p.done) }); return nil }
+func (p *Part) LocalAddr() net.Addr                { return p.s.PacketConn.LocalAddr() }
+func (p *Part) SetDeadline(t time.Time) error      { return nil }
+func (p *Part) SetReadDeadline(t time.Time) error  { return nil }
+func (p *Part) SetWriteDeadline(t time.Time) error { return nil }
 
 // ---- per-remote demultiplexer (dtlsnet.PacketListener) ---------------------
 
@@ -137,7 +161,7 @@ func (l *Listener) loop() {
 		l.mu.Lock()
 		v := l.conns[k]
 		if v == nil {
-			v = &vconn{l: l, raddr: a, key: k, in: make(chan []byte, 256)}
+			v = &vconn{l: l, raddr: a, key: k, in: make(chan []byte, 256), dead: make(chan struct{})}
 			l.conns[k] = v
 			select {
 			case l.accept <- v:
@@ -176,18 +200,19 @@ type vconn struct {
 	dead   chan struct{}
 }
 
-var errClosed = errors.New("closed")
-
 func (v *vconn) ReadFrom(b []byte) (int, net.Addr, error) {
 	select {
 	case p := <-v.in:
 		return copy(b, p), v.raddr, nil
+	case <-v.dead:
+		return 0, nil, net.ErrClosed
 	case <-v.l.done:
 		return 0, nil, net.ErrClosed
 	}
 }
 func (v *vconn) WriteTo(b []byte, _ net.Addr) (int, error) { return v.l.pc.WriteTo(b, v.raddr) }
 func (v *vconn) Close() error {
+	v.closed.Do(func() { close(v.dead) })
 	v.l.mu.Lock()
 	if v.l.conns[v.key] == v {
 		delete(v.l.conns, v.key)

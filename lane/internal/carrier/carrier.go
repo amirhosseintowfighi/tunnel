@@ -1,5 +1,5 @@
-// Package carrier turns a config.Carrier into a running client or server
-// transport bound to a TUN device.
+// Package carrier turns a config.Carrier into a running client or exit-side
+// transport bound to a layer-3 device.
 package carrier
 
 import (
@@ -10,8 +10,6 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
-	"os/exec"
-	"strings"
 	"sync"
 	"time"
 
@@ -22,6 +20,7 @@ import (
 	"lane/internal/link"
 	"lane/internal/ops"
 	"lane/internal/rakhsh"
+	"lane/internal/sayeh"
 	"lane/internal/secure"
 	"lane/internal/shim"
 	"lane/internal/speed"
@@ -33,7 +32,7 @@ const MTU = 1200
 
 type Logf = func(string, ...any)
 
-// Addrs returns the server and client tunnel IPs of a /30.
+// Addrs returns the exit and entry tunnel IPs of a /30.
 func Addrs(subnet string) (server, client string, err error) {
 	p, err := netip.ParsePrefix(subnet)
 	if err != nil {
@@ -47,8 +46,23 @@ func DevName(prefix string, idx int, short string) string {
 	return fmt.Sprintf("%s%d%s", prefix, idx, short)
 }
 
+func proto(c config.Carrier) string {
+	if c.Proto == "rakhsh" { // old name of the FastLane stack
+		return "fastlane"
+	}
+	return c.Proto
+}
+
+func sayehParams(p *config.SayehParams) sayeh.Params {
+	if p == nil {
+		return sayeh.Params{}
+	}
+	return sayeh.Params{Jc: p.Jc, Jmin: p.Jmin, Jmax: p.Jmax, S1: p.S1, S2: p.S2, H1: p.H1, H2: p.H2, H3: p.H3, H4: p.H4}
+}
+
 // Handle is a running client carrier.
 type Handle struct {
+	Name   string
 	Dev    string
 	Peer   string // exit-side tunnel IP
 	Local  string // entry-side tunnel IP
@@ -56,9 +70,19 @@ type Handle struct {
 	Done   chan struct{}
 }
 
-func (h *Handle) Stop() { h.cancel(); <-h.Done }
+func (h *Handle) Stop() {
+	h.cancel()
+	select {
+	case <-h.Done:
+	case <-time.After(10 * time.Second):
+	}
+}
 
-func clientWire(c config.Carrier, host string) (func() (net.PacketConn, net.Addr, error), error) {
+// ---- client wires ------------------------------------------------------------
+
+type dialer func() (net.PacketConn, net.Addr, error)
+
+func clientWire(c config.Carrier, host string) (dialer, error) {
 	switch c.Wire {
 	case "udp", "dns":
 		port := c.Port
@@ -102,40 +126,81 @@ func StartClient(parent context.Context, e config.Exit, c config.Carrier, logf L
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(parent)
-	h := &Handle{Peer: srvIP, Local: cliIP, cancel: cancel, Done: make(chan struct{})}
+	h := &Handle{Name: c.Name, Dev: DevName("fl", e.Index, c.Short), Peer: srvIP, Local: cliIP, cancel: cancel, Done: make(chan struct{})}
 	lg := func(f string, a ...any) { logf("["+e.Name+"/"+c.Name+"] "+f, a...) }
+	fail := func(err error) (*Handle, error) { cancel(); return nil, err }
+	finish := func() { go func() { <-ctx.Done(); time.Sleep(200 * time.Millisecond); close(h.Done) }() }
 
-	if c.Proto == "exec" {
-		h.Dev = c.Dev
-		if c.PeerIP != "" {
-			h.Peer = c.PeerIP
+	switch proto(c) {
+	case "lightway":
+		if err := lightwayClient(ctx, e, c, h.Dev, srvIP, cliIP, lg); err != nil {
+			return fail(err)
 		}
-		cmdline := strings.NewReplacer("{dev}", c.Dev, "{server}", e.Host, "{peer}", h.Peer, "{local}", cliIP).Replace(c.ClientCmd)
-		cmd := exec.CommandContext(ctx, "sh", "-c", cmdline)
-		if err := cmd.Start(); err != nil {
-			cancel()
-			return nil, err
+		finish()
+		return h, nil
+	case "khaymali":
+		if err := khaymaliClient(ctx, e, c, h.Dev, srvIP, cliIP, lg); err != nil {
+			return fail(err)
 		}
-		go func() { cmd.Wait(); close(h.Done) }()
+		finish()
+		return h, nil
+	case "golden-gre":
+		h.Dev = fmt.Sprintf("gre%d%d", 50+e.Index%40, c.GREKey%10)
+		local := e.ID.PublicIP
+		if local == "" {
+			local = localSrcFor(e.Host)
+		}
+		if err := goldenGRE(ctx, fmt.Sprintf("fl%d", e.Index), h.Dev, local, e.Host, cliIP+"/30", c.Wire, c.GREKey, c.Secret, lg); err != nil {
+			return fail(err)
+		}
+		finish()
+		return h, nil
+	case "vxlan", "gre":
+		id := c.VNI
+		if proto(c) == "gre" {
+			id = c.GREKey
+		}
+		if err := kernelLink(ctx, proto(c), h.Dev, "", e.Host, c.Port, id, cliIP+"/30", lg); err != nil {
+			return fail(err)
+		}
+		finish()
+		return h, nil
+	case "sayeh":
+		dial, err := clientWire(c, e.Host)
+		if err != nil {
+			return fail(err)
+		}
+		addr, err := endpointFor(c, e.Host)
+		if err != nil {
+			return fail(err)
+		}
+		b := &sayeh.Bind{P: sayehParams(c.Sayeh), Listen: func() (net.PacketConn, error) { pc, _, err := dial(); return pc, err }, ToAddr: toAddr(c.Wire)}
+		d, err := sayeh.Start(h.Dev, MTU, b, e.ID.SayehPriv, []sayeh.Peer{{PublicKey: c.ServerPub, Endpoint: addr, AllowedIP: "0.0.0.0/0", Keepalive: 15}}, lg)
+		if err != nil {
+			return fail(err)
+		}
+		if err := ops.SetupTun(h.Dev, cliIP+"/30", MTU); err != nil {
+			d.Close()
+			return fail(err)
+		}
+		go func() { <-ctx.Done(); d.Close(); close(h.Done) }()
 		return h, nil
 	}
 
-	h.Dev = DevName("fl", e.Index, c.Short)
+	// in-process carriers on our own TUN
 	dev, err := tun.Open(h.Dev)
 	if err != nil {
-		cancel()
-		return nil, err
+		return fail(err)
 	}
 	if err = ops.SetupTun(h.Dev, cliIP+"/30", MTU); err != nil {
-		cancel()
 		dev.Close()
-		return nil, err
+		return fail(err)
 	}
 	go func() {
 		defer close(h.Done)
 		defer dev.Close()
-		switch c.Proto {
-		case "rakhsh":
+		switch proto(c) {
+		case "fastlane":
 			dial, err := clientWire(c, e.Host)
 			if err != nil {
 				lg("%v", err)
@@ -159,56 +224,78 @@ func StartClient(parent context.Context, e config.Exit, c config.Carrier, logf L
 			for ctx.Err() == nil {
 				w, addr, err := dial()
 				if err != nil {
-					time.Sleep(2 * time.Second)
+					sleepCtx(ctx, 2*time.Second)
 					continue
 				}
 				l := link.New(link.Config{Static: noise.DHKey{Private: priv, Public: pub}, PeerPub: spub, Conn: w, Remote: addr,
 					Facades: []facade.Facade{facade.Raw{}}, Dev: dev, MaxPad: 32, MaxFrame: MTU, Logf: lg})
 				runCtx, rc := context.WithCancel(ctx)
 				go func() { <-runCtx.Done(); w.Close() }()
-				// noise Run closes the device on exit; give it a no-close view
-				l2 := l
-				_ = l2
 				err = l.RunNoClose(runCtx)
 				rc()
-				lg("noise link ended: %v", err)
-				time.Sleep(2 * time.Second)
+				if ctx.Err() == nil {
+					lg("noise link ended: %v", err)
+				}
+				sleepCtx(ctx, 2*time.Second)
 			}
 		case "web":
 			for ctx.Err() == nil {
 				err := web.Dial(ctx, net.JoinHostPort(e.Host, fmt.Sprint(c.Port)), c.SNI, c.ServerPin, []byte(c.Secret), dev)
-				lg("web ended: %v", err)
-				select {
-				case <-ctx.Done():
-				case <-time.After(2 * time.Second):
+				if ctx.Err() == nil {
+					lg("web ended: %v", err)
 				}
+				sleepCtx(ctx, 2*time.Second)
 			}
+		default:
+			lg("unknown proto %q", c.Proto)
 		}
 	}()
 	return h, nil
 }
 
-// ---- server ----------------------------------------------------------------
-
-type wires struct {
-	mu sync.Mutex
-	m  map[string]net.PacketConn
+func sleepCtx(ctx context.Context, d time.Duration) {
+	select {
+	case <-ctx.Done():
+	case <-time.After(d):
+	}
 }
 
-func (w *wires) get(key string, mk func() (net.PacketConn, error)) (net.PacketConn, error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if p, ok := w.m[key]; ok {
-		return p, nil
+func toAddr(wire string) func(netip.AddrPort) net.Addr {
+	if wire == "icmp" {
+		return func(ap netip.AddrPort) net.Addr { return &net.IPAddr{IP: ap.Addr().AsSlice()} }
 	}
-	p, err := mk()
-	if err == nil {
-		w.m[key] = p
-	}
-	return p, err
+	return func(ap netip.AddrPort) net.Addr { return net.UDPAddrFromAddrPort(ap) }
 }
 
-// RunServer starts every carrier of the exit and blocks until ctx ends.
+func endpointFor(c config.Carrier, host string) (string, error) {
+	ips, err := net.LookupIP(host)
+	if err != nil || len(ips) == 0 {
+		return "", fmt.Errorf("resolve %s: %v", host, err)
+	}
+	var ip net.IP
+	for _, x := range ips {
+		if x.To4() != nil {
+			ip = x
+			break
+		}
+	}
+	if ip == nil {
+		ip = ips[0]
+	}
+	port := c.Port
+	switch {
+	case c.Wire == "icmp":
+		port = 1
+	case c.Wire == "dns" && port == 0:
+		port = 53
+	}
+	return net.JoinHostPort(ip.String(), fmt.Sprint(port)), nil
+}
+
+// ---- exit server ----------------------------------------------------------------
+
+// RunServer starts every carrier of the exit and blocks until ctx ends or a
+// carrier fails fatally.
 func RunServer(ctx context.Context, s config.Server, logf Logf) error {
 	bind := s.Bind
 	if bind == "" {
@@ -231,89 +318,179 @@ func RunServer(ctx context.Context, s config.Server, logf Logf) error {
 		}
 		return false
 	}
-	// shared sockets: one UDP/53 socket carries both rakhsh-dns and noise-dns
-	type split struct{ noise, dtls net.PacketConn }
-	dnsSplit := map[int]*split{}
-	var wmu sync.Mutex
-	sharedDNS := func(port int) (*split, error) {
-		wmu.Lock()
-		defer wmu.Unlock()
-		if sp, ok := dnsSplit[port]; ok {
+	// One UDP/53 (or other DNS port) socket is shared by the noise, fastlane and
+	// sayeh DNS carriers; the first byte of the unwrapped payload tells them apart.
+	type dnsShare struct{ noise, dtls, sayeh net.PacketConn }
+	shares := map[int]*dnsShare{}
+	var smu sync.Mutex
+	shared := func(port int) (*dnsShare, error) {
+		smu.Lock()
+		defer smu.Unlock()
+		if sp, ok := shares[port]; ok {
 			return sp, nil
 		}
 		pc, err := net.ListenPacket("udp", net.JoinHostPort(bind, fmt.Sprint(port)))
 		if err != nil {
 			return nil, err
 		}
-		n, d := shim.Split(&shim.Conn{PacketConn: pc, F: &facade.DNS{}, Reply: true}, func(b byte) bool { return b < 10 })
-		sp := &split{n, d}
-		dnsSplit[port] = sp
+		go func() { <-ctx.Done(); pc.Close() }()
+		parts := shim.SplitN(&shim.Conn{PacketConn: pc, F: &facade.DNS{}, Reply: true}, 3, func(b byte) int {
+			switch {
+			case b < 10:
+				return 0
+			case b >= 20 && b <= 25:
+				return 1
+			case sayeh.FirstByteIsSayeh(b):
+				return 2
+			}
+			return -1
+		})
+		sp := &dnsShare{parts[0], parts[1], parts[2]}
+		shares[port] = sp
 		return sp, nil
 	}
+	wire := func(sc config.ServerCarrier, which func(*dnsShare) net.PacketConn) (net.PacketConn, error) {
+		switch sc.Wire {
+		case "udp":
+			pc, err := net.ListenPacket("udp", net.JoinHostPort(bind, fmt.Sprint(sc.Port)))
+			if err == nil {
+				go func() { <-ctx.Done(); pc.Close() }()
+			}
+			return pc, err
+		case "dns":
+			port := sc.Port
+			if port == 0 {
+				port = 53
+			}
+			sp, err := shared(port)
+			if err != nil {
+				return nil, err
+			}
+			return which(sp), nil
+		case "icmp":
+			pc, err := net.ListenPacket("ip4:icmp", bind)
+			if err != nil {
+				return nil, err
+			}
+			go func() { <-ctx.Done(); pc.Close() }()
+			return &shim.Conn{PacketConn: pc, F: &facade.ICMP{ID: sc.ICMPID}, Reply: true}, nil
+		}
+		return nil, fmt.Errorf("unknown wire %q", sc.Wire)
+	}
+
 	errc := make(chan error, len(s.Carriers))
 	started := 0
 	for _, sc := range s.Carriers {
-		sc := sc
 		lg := func(f string, a ...any) { logf("[exit/"+sc.Name+"] "+f, a...) }
 		srvIP, cliIP, err := Addrs(sc.Subnet)
 		if err != nil {
 			return err
 		}
-		_ = cliIP
-		if sc.Proto == "exec" {
-			if sc.ServerCmd == "" {
+		devName := "fs" + sc.Short
+		p := proto(sc.Carrier)
+		entryIP := ""
+		if len(s.Clients) > 0 {
+			entryIP = s.Clients[0].PublicIP
+		}
+		external := true
+		switch p {
+		case "lightway":
+			err = lightwayServer(ctx, sc, bind, devName, srvIP, cliIP, lg)
+		case "khaymali":
+			err = khaymaliServer(ctx, sc, bind, devName, srvIP, s.Clients, lg)
+		case "golden-gre":
+			devName = fmt.Sprintf("gre%d%d", 50+s.Index%40, sc.GREKey%10)
+			if entryIP == "" {
+				err = errors.New("golden-gre needs the entry's public IP (set it in the wizard)")
+				break
+			}
+			err = goldenGRE(ctx, fmt.Sprintf("fl%d", s.Index), devName, s.Host, entryIP, srvIP+"/30", sc.Wire, sc.GREKey, sc.Secret, lg)
+		case "vxlan", "gre":
+			if entryIP == "" {
+				err = fmt.Errorf("%s needs the entry's public IP (set it in the wizard)", p)
+				break
+			}
+			id := sc.VNI
+			if p == "gre" {
+				id = sc.GREKey
+			}
+			err = kernelLink(ctx, p, devName, "", entryIP, sc.Port, id, srvIP+"/30", lg)
+		default:
+			external = false
+		}
+		if external {
+			if err != nil {
+				lg("not started: %v", err)
 				continue
 			}
 			started++
-			if sc.PeerIP != "" {
-				go speed.Serve(ctx, net.JoinHostPort(sc.PeerIP, fmt.Sprint(speed.Port)))
-			}
-			go func() { errc <- superviseCmd(ctx, sc.ServerCmd, lg) }()
+			go speed.ServeWhenReady(ctx, net.JoinHostPort(srvIP, fmt.Sprint(speed.Port)))
 			continue
 		}
-		devName := "fs" + sc.Short
+
+		if p == "sayeh" {
+			w, err := wire(sc, func(d *dnsShare) net.PacketConn { return d.sayeh })
+			if err != nil {
+				lg("not started: %v", err)
+				continue
+			}
+			var peers []sayeh.Peer
+			for _, c := range s.Clients {
+				if c.SayehPub != "" {
+					peers = append(peers, sayeh.Peer{PublicKey: c.SayehPub, AllowedIP: cliIP + "/32"})
+				}
+			}
+			once := false
+			b := &sayeh.Bind{P: sayehParams(sc.Sayeh), ToAddr: toAddr(sc.Wire), Listen: func() (net.PacketConn, error) {
+				if once {
+					return nil, errors.New("sayeh exit socket cannot be reopened")
+				}
+				once = true
+				return w, nil
+			}}
+			d, err := sayeh.Start(devName, MTU, b, sc.SayehPriv, peers, lg)
+			if err != nil {
+				lg("not started: %v", err)
+				continue
+			}
+			if err := ops.SetupTun(devName, srvIP+"/30", MTU); err != nil {
+				d.Close()
+				lg("not started: %v", err)
+				continue
+			}
+			go func() { <-ctx.Done(); d.Close() }()
+			go speed.ServeWhenReady(ctx, net.JoinHostPort(srvIP, fmt.Sprint(speed.Port)))
+			started++
+			continue
+		}
+
 		dev, err := tun.Open(devName)
 		if err != nil {
-			return fmt.Errorf("%s: %w", sc.Name, err)
+			lg("not started: %v", err)
+			continue
 		}
 		if err = ops.SetupTun(devName, srvIP+"/30", MTU); err != nil {
-			return err
+			dev.Close()
+			lg("not started: %v", err)
+			continue
 		}
-		go speed.Serve(ctx, net.JoinHostPort(srvIP, fmt.Sprint(speed.Port)))
+		go speed.ServeWhenReady(ctx, net.JoinHostPort(srvIP, fmt.Sprint(speed.Port)))
 		started++
 		go func() {
-			switch sc.Proto {
-			case "rakhsh", "noise":
-				var w net.PacketConn
-				var err error
-				switch sc.Wire {
-				case "udp":
-					w, err = net.ListenPacket("udp", net.JoinHostPort(bind, fmt.Sprint(sc.Port)))
-				case "dns":
-					var sp *split
-					port := sc.Port
-					if port == 0 {
-						port = 53
+			defer dev.Close()
+			switch p {
+			case "fastlane", "noise":
+				w, err := wire(sc, func(d *dnsShare) net.PacketConn {
+					if p == "noise" {
+						return d.noise
 					}
-					if sp, err = sharedDNS(port); err == nil {
-						w = sp.dtls
-						if sc.Proto == "noise" {
-							w = sp.noise
-						}
-					}
-				case "icmp":
-					var pc net.PacketConn
-					if pc, err = net.ListenPacket("ip4:icmp", bind); err == nil {
-						w = &shim.Conn{PacketConn: pc, F: &facade.ICMP{ID: sc.ICMPID}, Reply: true}
-					}
-				default:
-					err = fmt.Errorf("unknown wire %q", sc.Wire)
-				}
+					return d.dtls
+				})
 				if err != nil {
 					errc <- fmt.Errorf("%s: %w", sc.Name, err)
 					return
 				}
-				if sc.Proto == "rakhsh" {
+				if p == "fastlane" {
 					cert, err := tls.X509KeyPair([]byte(sc.CertPEM), []byte(sc.KeyPEM))
 					if err != nil {
 						errc <- err
@@ -345,7 +522,7 @@ func RunServer(ctx context.Context, s config.Server, logf Logf) error {
 		}()
 	}
 	if started == 0 {
-		return errors.New("no carriers configured")
+		return errors.New("no carrier could be started")
 	}
 	select {
 	case <-ctx.Done():
@@ -353,17 +530,4 @@ func RunServer(ctx context.Context, s config.Server, logf Logf) error {
 	case err := <-errc:
 		return err
 	}
-}
-
-func superviseCmd(ctx context.Context, cmdline string, lg Logf) error {
-	for ctx.Err() == nil {
-		cmd := exec.CommandContext(ctx, "sh", "-c", cmdline)
-		err := cmd.Run()
-		lg("external command ended: %v", err)
-		select {
-		case <-ctx.Done():
-		case <-time.After(3 * time.Second):
-		}
-	}
-	return ctx.Err()
 }

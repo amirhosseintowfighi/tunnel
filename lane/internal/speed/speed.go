@@ -1,0 +1,104 @@
+// Package speed is a tiny TCP throughput probe that runs *inside* a tunnel.
+package speed
+
+import (
+	"context"
+	"io"
+	"net"
+	"time"
+)
+
+const Port = 7777
+
+// Serve answers 'D' (download) and 'U' (upload) tests: header = mode, seconds.
+func Serve(ctx context.Context, addr string) error {
+	l, err := net.Listen("tcp", addr)
+	if err != nil {
+		return err
+	}
+	go func() { <-ctx.Done(); l.Close() }()
+	for {
+		c, err := l.Accept()
+		if err != nil {
+			return err
+		}
+		go func() {
+			defer c.Close()
+			var h [2]byte
+			if _, err := io.ReadFull(c, h[:]); err != nil {
+				return
+			}
+			d := time.Duration(h[1]) * time.Second
+			c.SetDeadline(time.Now().Add(d + 5*time.Second))
+			buf := make([]byte, 32<<10)
+			end := time.Now().Add(d)
+			switch h[0] {
+			case 'D':
+				for time.Now().Before(end) {
+					if _, err := c.Write(buf); err != nil {
+						return
+					}
+				}
+			case 'U':
+				io.Copy(io.Discard, c)
+			}
+		}()
+	}
+}
+
+// Measure returns download Mbit/s (client pulls from the server) over secs seconds.
+func Measure(dst string, secs int, mode byte) (float64, error) {
+	c, err := net.DialTimeout("tcp", dst, 5*time.Second)
+	if err != nil {
+		return 0, err
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(time.Duration(secs)*time.Second + 8*time.Second))
+	if _, err = c.Write([]byte{mode, byte(secs)}); err != nil {
+		return 0, err
+	}
+	start := time.Now()
+	var n int64
+	if mode == 'D' {
+		n, _ = io.Copy(io.Discard, c)
+	} else {
+		buf := make([]byte, 32<<10)
+		for time.Since(start) < time.Duration(secs)*time.Second {
+			m, err := c.Write(buf)
+			n += int64(m)
+			if err != nil {
+				break
+			}
+		}
+	}
+	el := time.Since(start).Seconds()
+	if el <= 0 || n == 0 {
+		return 0, io.ErrUnexpectedEOF
+	}
+	return float64(n) * 8 / el / 1e6, nil
+}
+
+// Probe checks reachability through a tunnel without ICMP (ICMP carriers need
+// the exit kernel to ignore echo requests). It makes n TCP connects from the
+// local tunnel address to peer:Port and reports loss % and mean connect time.
+func Probe(local, peer string, n int) (lossPct, avgMs float64) {
+	ok := 0
+	var tot time.Duration
+	for i := 0; i < n; i++ {
+		d := net.Dialer{Timeout: 2 * time.Second, LocalAddr: &net.TCPAddr{IP: net.ParseIP(local)}}
+		t0 := time.Now()
+		c, err := d.Dial("tcp", net.JoinHostPort(peer, "7777"))
+		if err == nil {
+			tot += time.Since(t0)
+			ok++
+			c.Close()
+		}
+		if i < n-1 {
+			time.Sleep(150 * time.Millisecond)
+		}
+	}
+	if ok == 0 {
+		return 100, 0
+	}
+	return 100 * float64(n-ok) / float64(n), float64(tot.Microseconds()) / 1000 / float64(ok)
+}

@@ -8,6 +8,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// Packeter is implemented by devices with a persistent reader goroutine, so a
+// session that ends does not leave a Read call that swallows the next packet.
+type Packeter interface{ Packets() <-chan []byte }
+
 type Device interface {
 	Read(p []byte) (int, error)
 	Write(p []byte) (int, error)
@@ -32,5 +36,36 @@ func Open(name string) (Device, error) {
 		unix.Close(fd)
 		return nil, e
 	}
-	return os.NewFile(uintptr(fd), "/dev/net/tun"), nil
+	// non-blocking so Close() interrupts a pending Read and the device really goes away
+	if err := unix.SetNonblock(fd, true); err != nil {
+		unix.Close(fd)
+		return nil, err
+	}
+	return newDev(os.NewFile(uintptr(fd), "/dev/net/tun")), nil
 }
+
+type dev struct {
+	*os.File
+	ch chan []byte
+}
+
+func newDev(f *os.File) *dev {
+	d := &dev{File: f, ch: make(chan []byte, 512)}
+	go func() {
+		buf := make([]byte, 65536)
+		for {
+			n, err := f.Read(buf)
+			if err != nil {
+				close(d.ch)
+				return
+			}
+			select {
+			case d.ch <- append([]byte(nil), buf[:n]...):
+			default: // queue full: drop, like a congested NIC
+			}
+		}
+	}()
+	return d
+}
+
+func (d *dev) Packets() <-chan []byte { return d.ch }

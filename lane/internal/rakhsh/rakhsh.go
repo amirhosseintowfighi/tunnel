@@ -1,9 +1,10 @@
 // Package rakhsh is the PXCloud-Rakhsh-style transport stack:
 //
-//	TUN <-> length-framed IP packets <-> KCP (stream mode) + Reed-Solomon FEC <-> DTLS 1.2 (pion) <-> UDP
+//	TUN <-> length-framed IP packets <-> KCP (stream mode) + Reed-Solomon FEC <-> DTLS 1.2 (pion) <-> datagram socket
 //
-// Both ends authenticate with self-signed ECDSA certificates and pin each
-// other's SHA-256 certificate fingerprint (no CA, no lease/licence logic).
+// The datagram socket is any net.PacketConn, so the same stack runs over raw
+// UDP, a DNS facade or ICMP echo (see internal/shim). Both ends authenticate
+// with self-signed ECDSA certificates and pin the peer's SHA-256 fingerprint.
 package rakhsh
 
 import (
@@ -27,6 +28,7 @@ import (
 	"github.com/pion/dtls/v3"
 	"github.com/xtaci/kcp-go/v5"
 
+	"lane/internal/shim"
 	"lane/internal/tun"
 	"lane/internal/web"
 )
@@ -34,31 +36,40 @@ import (
 const (
 	DataShards   = 10
 	ParityShards = 3
-	KCPMTU       = 1200 // + 8 FEC + DTLS record overhead stays under 1500
+	KCPMTU       = 1150 // + FEC 8 + DTLS ~40 + facade (<=~110) stays under 1500
 )
 
-// GenCert writes <prefix>.crt / <prefix>.key and returns the pin.
-func GenCert(prefix string) (string, error) {
+var popts = web.PumpOpts{Keepalive: 5 * time.Second, Idle: 25 * time.Second}
+
+// CertPEM generates a self-signed identity and returns PEM cert, PEM key and pin.
+func CertPEM(cn string) (crt, key []byte, pin string, err error) {
 	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
-		return "", err
+		return
 	}
-	t := &x509.Certificate{SerialNumber: big.NewInt(time.Now().UnixNano()), Subject: pkix.Name{CommonName: "rakhsh"},
-		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().AddDate(5, 0, 0), KeyUsage: x509.KeyUsageDigitalSignature,
+	t := &x509.Certificate{SerialNumber: big.NewInt(time.Now().UnixNano()), Subject: pkix.Name{CommonName: cn}, DNSNames: []string{cn},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().AddDate(10, 0, 0), KeyUsage: x509.KeyUsageDigitalSignature,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth}}
 	der, err := x509.CreateCertificate(rand.Reader, t, t, &k.PublicKey, k)
 	if err != nil {
-		return "", err
+		return
 	}
 	kb, _ := x509.MarshalECPrivateKey(k)
-	if err = os.WriteFile(prefix+".crt", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o644); err != nil {
-		return "", err
-	}
-	if err = os.WriteFile(prefix+".key", pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: kb}), 0o600); err != nil {
-		return "", err
-	}
 	s := sha256.Sum256(der)
-	return hex.EncodeToString(s[:]), nil
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
+		pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: kb}), hex.EncodeToString(s[:]), nil
+}
+
+// GenCert writes <prefix>.crt / <prefix>.key and returns the pin.
+func GenCert(prefix string) (string, error) {
+	c, k, pin, err := CertPEM("rakhsh")
+	if err != nil {
+		return "", err
+	}
+	if err = os.WriteFile(prefix+".crt", c, 0o644); err != nil {
+		return "", err
+	}
+	return pin, os.WriteFile(prefix+".key", k, 0o600)
 }
 
 func Pin(c tls.Certificate) string {
@@ -66,13 +77,13 @@ func Pin(c tls.Certificate) string {
 	return hex.EncodeToString(s[:])
 }
 
-func pinCheck(allowed map[string]bool) func([][]byte, [][]*x509.Certificate) error {
+func pinCheck(ok func(pin string) bool) func([][]byte, [][]*x509.Certificate) error {
 	return func(raw [][]byte, _ [][]*x509.Certificate) error {
 		if len(raw) == 0 {
 			return errors.New("no certificate")
 		}
 		s := sha256.Sum256(raw[0])
-		if !allowed[hex.EncodeToString(s[:])] {
+		if !ok(hex.EncodeToString(s[:])) {
 			return errors.New("certificate pin not allowed")
 		}
 		return nil
@@ -91,6 +102,10 @@ func (p pc) ReadFrom(b []byte) (int, net.Addr, error) {
 }
 func (p pc) WriteTo(b []byte, _ net.Addr) (int, error) { return p.Conn.Write(b) }
 
+type noClose struct{ net.PacketConn }
+
+func (noClose) Close() error { return nil }
+
 func tune(s *kcp.UDPSession) {
 	s.SetStreamMode(true)
 	s.SetNoDelay(1, 20, 2, 1) // turbo: nodelay, 20 ms tick, fast resend after 2 dupacks, no congestion window
@@ -100,30 +115,50 @@ func tune(s *kcp.UDPSession) {
 	s.SetACKNoDelay(true)
 }
 
+type ClientOpts struct {
+	Cert      tls.Certificate
+	ServerPin string
+	// Dial returns a fresh datagram socket and the server address for each (re)connect.
+	Dial func() (net.PacketConn, net.Addr, error)
+	Dev  tun.Device
+	Logf func(string, ...any)
+}
+
 // RunClient connects (and reconnects) until ctx ends.
-func RunClient(ctx context.Context, server *net.UDPAddr, cert tls.Certificate, serverPin string, dev tun.Device, logf func(string, ...any)) error {
+func RunClient(ctx context.Context, o ClientOpts) error {
 	cfg := &dtls.Config{
-		Certificates: []tls.Certificate{cert}, InsecureSkipVerify: true,
-		VerifyPeerCertificate: pinCheck(map[string]bool{serverPin: true}),
+		Certificates: []tls.Certificate{o.Cert}, InsecureSkipVerify: true,
+		VerifyPeerCertificate: pinCheck(func(p string) bool { return p == o.ServerPin }),
 		ExtendedMasterSecret:  dtls.RequireExtendedMasterSecret,
 	}
 	for ctx.Err() == nil {
 		err := func() error {
-			dc, err := dtls.Dial("udp", server, cfg)
+			w, addr, err := o.Dial()
+			if err != nil {
+				return err
+			}
+			defer w.Close()
+			dc, err := dtls.Client(w, addr, cfg)
 			if err != nil {
 				return err
 			}
 			defer dc.Close()
-			ks, err := kcp.NewConn3(1, server, nil, DataShards, ParityShards, pc{dc, server})
+			hctx, hc := context.WithTimeout(ctx, 15*time.Second)
+			err = dc.HandshakeContext(hctx)
+			hc()
+			if err != nil {
+				return err
+			}
+			ks, err := kcp.NewConn3(1, addr, nil, DataShards, ParityShards, pc{dc, addr})
 			if err != nil {
 				return err
 			}
 			defer ks.Close()
 			tune(ks)
-			logf("rakhsh session up (DTLS+KCP+FEC %d/%d)", DataShards, ParityShards)
-			return web.Pump(ctx, ks, newReader(ks), dev)
+			o.Logf("rakhsh session up (DTLS+KCP+FEC %d/%d)", DataShards, ParityShards)
+			return web.Pump(ctx, ks, newReader(ks), o.Dev, popts)
 		}()
-		logf("session ended: %v", err)
+		o.Logf("session ended: %v", err)
 		select {
 		case <-ctx.Done():
 		case <-time.After(2 * time.Second):
@@ -132,30 +167,49 @@ func RunClient(ctx context.Context, server *net.UDPAddr, cert tls.Certificate, s
 	return ctx.Err()
 }
 
-// RunServer accepts DTLS peers whose cert pin is in allowed; the latest peer wins.
-func RunServer(ctx context.Context, laddr *net.UDPAddr, cert tls.Certificate, allowed []string, dev tun.Device, logf func(string, ...any)) error {
-	m := map[string]bool{}
-	for _, a := range allowed {
-		m[a] = true
-	}
-	l, err := dtls.Listen("udp", laddr, &dtls.Config{
-		Certificates: []tls.Certificate{cert}, ClientAuth: dtls.RequireAnyClientCert,
-		VerifyPeerCertificate: pinCheck(m), ExtendedMasterSecret: dtls.RequireExtendedMasterSecret,
+type ServerOpts struct {
+	Cert  tls.Certificate
+	Allow func(pin string) bool
+	Conn  net.PacketConn
+	Dev   tun.Device
+	Logf  func(string, ...any)
+	OnUp  func()
+}
+
+// RunServer accepts DTLS peers whose cert pin Allow approves; the latest peer wins.
+func RunServer(ctx context.Context, o ServerOpts) error {
+	l, err := dtls.NewListener(shim.NewListener(o.Conn), &dtls.Config{
+		Certificates: []tls.Certificate{o.Cert}, ClientAuth: dtls.RequireAnyClientCert,
+		VerifyPeerCertificate: pinCheck(o.Allow), ExtendedMasterSecret: dtls.RequireExtendedMasterSecret,
 	})
 	if err != nil {
 		return err
 	}
 	go func() { <-ctx.Done(); l.Close() }()
-	var mu sync.Mutex
 	var cancelPrev context.CancelFunc
+	var mu sync.Mutex
 	for {
 		c, err := l.Accept()
 		if err != nil {
-			return err
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			// a failed handshake from a stranger is not fatal
+			if errors.Is(err, net.ErrClosed) {
+				return err
+			}
+			continue
 		}
 		go func() {
 			ra := c.RemoteAddr()
-			kl, err := kcp.ServeConn(nil, DataShards, ParityShards, pc{c, ra})
+			hctx, hc := context.WithTimeout(ctx, 15*time.Second)
+			err := c.(*dtls.Conn).HandshakeContext(hctx)
+			hc()
+			if err != nil {
+				c.Close()
+				return
+			}
+			kl, err := kcp.ServeConn(nil, DataShards, ParityShards, noClose{pc{c, ra}})
 			if err != nil {
 				c.Close()
 				return
@@ -173,9 +227,12 @@ func RunServer(ctx context.Context, laddr *net.UDPAddr, cert tls.Certificate, al
 			}
 			cancelPrev = cancel
 			mu.Unlock()
-			logf("rakhsh session up from %s", ra)
-			err = web.Pump(cctx, ks, newReader(ks), dev)
-			logf("session ended: %v", err)
+			o.Logf("rakhsh session up from %s", ra)
+			if o.OnUp != nil {
+				o.OnUp()
+			}
+			err = web.Pump(cctx, ks, newReader(ks), o.Dev, popts)
+			o.Logf("session ended: %v", err)
 			ks.Close()
 			kl.Close()
 			c.Close()

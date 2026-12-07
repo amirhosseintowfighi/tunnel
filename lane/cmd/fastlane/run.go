@@ -1,0 +1,139 @@
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"log"
+	"os"
+	"os/signal"
+	"sync"
+	"syscall"
+	"time"
+
+	"lane/internal/carrier"
+	"lane/internal/config"
+	"lane/internal/ops"
+	"lane/internal/sup"
+	"lane/internal/ui"
+)
+
+func cfgFlag(name string, args []string) (*flag.FlagSet, *string) {
+	fs := flag.NewFlagSet(name, flag.ExitOnError)
+	return fs, fs.String("c", defaultConfig, "config file")
+}
+
+func cmdRun(args []string) {
+	fs, cp := cfgFlag("run", args)
+	fs.Parse(args)
+	if !ops.IsRoot() {
+		die("fastlane run needs root (TUN devices, routes)")
+	}
+	f, err := config.Load(*cp)
+	if err != nil {
+		die("cannot read %s: %v (run `fastlane setup` first)", *cp, err)
+	}
+	ctx, stop := sigctx()
+	defer stop()
+	switch f.Role {
+	case "exit":
+		runExit(ctx, *cp)
+	case "entry":
+		runEntry(ctx, f)
+	default:
+		die("config has no role")
+	}
+}
+
+// runExit restarts the server on SIGHUP so new invites take effect.
+func runExit(ctx context.Context, path string) {
+	hup := make(chan os.Signal, 1)
+	signal.Notify(hup, syscall.SIGHUP)
+	for ctx.Err() == nil {
+		f, err := config.Load(path)
+		if err != nil {
+			die("%v", err)
+		}
+		s := f.Server
+		prepareExit(s)
+		sctx, cancel := context.WithCancel(ctx)
+		done := make(chan error, 1)
+		go func() { done <- carrier.RunServer(sctx, *s, log.Printf) }()
+		select {
+		case <-hup:
+			log.Printf("SIGHUP: reloading configuration")
+			cancel()
+			<-done
+			time.Sleep(500 * time.Millisecond)
+		case err := <-done:
+			cancel()
+			if ctx.Err() == nil {
+				log.Printf("server stopped: %v; restarting in 5s", err)
+				time.Sleep(5 * time.Second)
+			}
+		case <-ctx.Done():
+			cancel()
+			<-done
+		}
+	}
+}
+
+func prepareExit(s *config.Server) {
+	if s.NAT {
+		ops.Sysctl("net.ipv4.ip_forward", "1")
+		out := s.OutIface
+		if out == "" {
+			out = ops.DefaultIface()
+		}
+		if err := ops.Masquerade("fastlane_exit", "", fmt.Sprintf(`ip saddr 10.77.%d.0/24 oifname != "fs*" masquerade`, s.Index)); err != nil {
+			log.Printf("nat: %v", err)
+		}
+	}
+	for _, c := range s.Carriers {
+		if c.Wire == "icmp" {
+			ops.Sysctl("net.ipv4.icmp_echo_ignore_all", "1")
+			break
+		}
+	}
+}
+
+func runEntry(ctx context.Context, f *config.File) {
+	c := f.Client
+	ops.Sysctl("net.ipv4.ip_forward", "1")
+	ops.Sysctl("net.ipv4.conf.all.rp_filter", "2")
+	if err := ops.Masquerade("fastlane_entry", "", `oifname "fl*" masquerade`); err != nil {
+		log.Printf("nat: %v", err)
+	}
+	var wg sync.WaitGroup
+	for _, e := range c.Exits {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sup.New(*c, e, statusDir, log.Printf).Run(ctx)
+		}()
+	}
+	wg.Wait()
+}
+
+func cmdStatus() {
+	st, err := sup.ReadStatus(statusDir)
+	if err != nil || len(st) == 0 {
+		die("no status in %s (is `fastlane run` active on this host?)", statusDir)
+	}
+	for _, s := range st {
+		fmt.Printf("\n%s%s%s  (%s)   active: %s%s%s  since %s  switches: %d\n", ui.Bold, s.Exit, ui.Reset, s.Host, ui.Green, s.Active, ui.Reset, s.Since.Format("01-02 15:04"), s.Switches)
+		rows := [][]string{{"carrier", "state", "rtt", "loss", "down", "up", "checked", "note"}}
+		for _, c := range s.Carriers {
+			state := ui.Red + "down" + ui.Reset
+			if c.Up {
+				state = ui.Green + "up" + ui.Reset
+			}
+			if c.Name == s.Active {
+				state += " *"
+			}
+			rows = append(rows, []string{c.Name, state, fmt.Sprintf("%.0fms", c.RTTms), fmt.Sprintf("%.0f%%", c.LossPct),
+				fmt.Sprintf("%.1f", c.DownMbps), fmt.Sprintf("%.1f", c.UpMbps), c.CheckedAt.Format("15:04:05"), c.Note})
+		}
+		ui.Table(rows)
+	}
+}

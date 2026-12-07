@@ -8,6 +8,9 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"lane/internal/facade"
+	"lane/internal/shim"
 )
 
 type dev struct{ in, out chan []byte }
@@ -33,6 +36,21 @@ func pkt(n int, b byte) []byte {
 	return p
 }
 
+// wire is overridden per test to run the same stack over different carriers.
+var wire = func(c net.PacketConn) net.PacketConn { return c }
+
+func TestOverDNSFacade(t *testing.T) {
+	old := wire
+	defer func() { wire = old }()
+	// client sockets use a client-side DNS facade; the server side gets its own
+	n := 0
+	wire = func(c net.PacketConn) net.PacketConn {
+		n++
+		return &shim.Conn{PacketConn: c, F: &facade.DNS{}, Reply: n == 1} // first wrap call is the server socket
+	}
+	TestDTLSKCPFECEndToEnd(t)
+}
+
 func TestDTLSKCPFECEndToEnd(t *testing.T) {
 	d := t.TempDir()
 	sp, err := GenCert(filepath.Join(d, "s"))
@@ -42,15 +60,16 @@ func TestDTLSKCPFECEndToEnd(t *testing.T) {
 	cp, _ := GenCert(filepath.Join(d, "c"))
 	sc, _ := tls.LoadX509KeyPair(filepath.Join(d, "s.crt"), filepath.Join(d, "s.key"))
 	cc, _ := tls.LoadX509KeyPair(filepath.Join(d, "c.crt"), filepath.Join(d, "c.key"))
-	pc, _ := net.ListenPacket("udp", "127.0.0.1:0")
-	addr := pc.LocalAddr().(*net.UDPAddr)
-	pc.Close()
+	sw, _ := net.ListenPacket("udp", "127.0.0.1:0")
+	addr := sw.LocalAddr()
 	sd, cd := nd(), nd()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	go RunServer(ctx, addr, sc, []string{cp}, sd, t.Logf)
-	time.Sleep(300 * time.Millisecond)
-	go RunClient(ctx, addr, cc, sp, cd, t.Logf)
+	go RunServer(ctx, ServerOpts{Cert: sc, Allow: func(p string) bool { return p == cp }, Conn: wire(sw), Dev: sd, Logf: t.Logf})
+	go RunClient(ctx, ClientOpts{Cert: cc, ServerPin: sp, Dev: cd, Logf: t.Logf, Dial: func() (net.PacketConn, net.Addr, error) {
+		c, err := net.ListenPacket("udp", "127.0.0.1:0")
+		return wire(c), addr, err
+	}})
 	for i := 0; i < 50; i++ { // 50 packets, mixed sizes, both directions
 		w := pkt(100+i*20, byte(i))
 		cd.in <- w
@@ -80,16 +99,16 @@ func TestWrongPinRejected(t *testing.T) {
 	GenCert(filepath.Join(d, "c"))
 	sc, _ := tls.LoadX509KeyPair(filepath.Join(d, "s.crt"), filepath.Join(d, "s.key"))
 	cc, _ := tls.LoadX509KeyPair(filepath.Join(d, "c.crt"), filepath.Join(d, "c.key"))
-	pc, _ := net.ListenPacket("udp", "127.0.0.1:0")
-	addr := pc.LocalAddr().(*net.UDPAddr)
-	pc.Close()
+	sw, _ := net.ListenPacket("udp", "127.0.0.1:0")
+	addr := sw.LocalAddr()
 	sd, cd := nd(), nd()
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	_ = sp
-	go RunServer(ctx, addr, sc, []string{"00"}, sd, t.Logf) // client pin not allowed
-	time.Sleep(300 * time.Millisecond)
-	go RunClient(ctx, addr, cc, sp, cd, t.Logf)
+	go RunServer(ctx, ServerOpts{Cert: sc, Allow: func(string) bool { return false }, Conn: wire(sw), Dev: sd, Logf: t.Logf})
+	go RunClient(ctx, ClientOpts{Cert: cc, ServerPin: sp, Dev: cd, Logf: t.Logf, Dial: func() (net.PacketConn, net.Addr, error) {
+		c, err := net.ListenPacket("udp", "127.0.0.1:0")
+		return wire(c), addr, err
+	}})
 	cd.in <- pkt(50, 1)
 	select {
 	case <-sd.out:

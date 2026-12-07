@@ -155,3 +155,54 @@ func (d *DNS) Unwrap(pkt []byte) ([]byte, bool) {
 }
 
 var ErrTooBig = errors.New("payload too large for facade")
+
+// ---- ICMP echo -----------------------------------------------------------
+
+// ICMP carries payloads in echo request (client->server) / echo reply
+// (server->client) messages. Only messages whose identifier equals ID are ours.
+// The server host must set net.ipv4.icmp_echo_ignore_all=1 so the kernel does
+// not answer the requests itself.
+type ICMP struct {
+	ID  uint16
+	seq uint32
+	mu  sync.Mutex
+}
+
+func (*ICMP) Name() string { return "icmp" }
+
+func icmpSum(b []byte) uint16 {
+	var s uint32
+	for i := 0; i+1 < len(b); i += 2 {
+		s += uint32(b[i])<<8 | uint32(b[i+1])
+	}
+	if len(b)%2 == 1 {
+		s += uint32(b[len(b)-1]) << 8
+	}
+	for s>>16 != 0 {
+		s = s&0xffff + s>>16
+	}
+	return ^uint16(s)
+}
+
+func (c *ICMP) Wrap(p []byte, reply bool) ([]byte, error) {
+	c.mu.Lock()
+	c.seq++
+	seq := uint16(c.seq)
+	c.mu.Unlock()
+	m := make([]byte, 8+len(p))
+	if !reply {
+		m[0] = 8
+	}
+	binary.BigEndian.PutUint16(m[4:], c.ID)
+	binary.BigEndian.PutUint16(m[6:], seq)
+	copy(m[8:], p)
+	binary.BigEndian.PutUint16(m[2:], icmpSum(m))
+	return m, nil
+}
+
+func (c *ICMP) Unwrap(m []byte) ([]byte, bool) {
+	if len(m) < 9 || (m[0] != 8 && m[0] != 0) || m[1] != 0 || binary.BigEndian.Uint16(m[4:]) != c.ID {
+		return nil, false
+	}
+	return m[8:], true
+}

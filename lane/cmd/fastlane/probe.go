@@ -1,0 +1,96 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"log"
+	"os"
+	"sync"
+	"time"
+
+	"lane/internal/carrier"
+	"lane/internal/config"
+	"lane/internal/ops"
+	"lane/internal/sup"
+	"lane/internal/ui"
+)
+
+type report struct {
+	Time    time.Time    `json:"time"`
+	ISP     string       `json:"isp,omitempty"`
+	Exit    string       `json:"exit"`
+	Host    string       `json:"host"`
+	Results []sup.CState `json:"results"`
+}
+
+// cmdProbe measures every carrier once. It is what the tester inside Iran runs.
+func cmdProbe(args []string) {
+	fs, cp := cfgFlag("probe", args)
+	inv := fs.String("invite", "", "FL1:... invite (no config needed)")
+	isp := fs.String("isp", "", "your ISP / city, for the report")
+	out := fs.String("out", "fastlane-report.json", "report file")
+	only := fs.String("exit", "", "only this exit (entry config)")
+	fs.Parse(args)
+	if !ops.IsRoot() {
+		die("probe needs root (creates TUN devices)")
+	}
+	var exits []config.Exit
+	if *inv != "" {
+		e, err := config.DecodeInvite(*inv)
+		if err != nil {
+			die("%v", err)
+		}
+		exits = []config.Exit{e}
+	} else {
+		f, err := config.Load(*cp)
+		if err != nil || f.Client == nil {
+			die("need --invite or an entry config: %v", err)
+		}
+		for _, e := range f.Client.Exits {
+			if *only == "" || *only == e.Name {
+				exits = append(exits, e)
+			}
+		}
+	}
+	ctx, stop := sigctx()
+	defer stop()
+	quiet := func(string, ...any) {}
+	if os.Getenv("FASTLANE_DEBUG") != "" {
+		quiet = log.Printf
+	}
+	for _, e := range exits {
+		ui.Banner()
+		fmt.Printf("  Probing exit %s%s%s (%s): %d carriers, this takes about %d seconds\n\n", ui.Bold, e.Name, ui.Reset, e.Host, len(e.Carriers), 25+len(e.Carriers)*5)
+		rep := report{Time: time.Now(), ISP: *isp, Exit: e.Name, Host: e.Host}
+		type r struct {
+			h  *carrier.Handle
+			st sup.CState
+		}
+		res := make([]r, len(e.Carriers))
+		var wg sync.WaitGroup
+		fmt.Printf("  %sbringing up %d carriers in parallel…%s\n", ui.Dim, len(e.Carriers), ui.Reset)
+		for i, c := range e.Carriers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				res[i].h, res[i].st = sup.Bring(ctx, e, c, quiet)
+			}()
+		}
+		wg.Wait()
+		for i, c := range e.Carriers {
+			st := sup.Rate(res[i].h, res[i].st)
+			if res[i].h != nil {
+				res[i].h.Stop()
+			}
+			rep.Results = append(rep.Results, st)
+			if st.Up {
+				fmt.Printf("  %s✔%s %-12s rtt %.0f ms  loss %.0f%%  down %.1f Mbit/s  up %.1f Mbit/s\n", ui.Green, ui.Reset, c.Name, st.RTTms, st.LossPct, st.DownMbps, st.UpMbps)
+			} else {
+				fmt.Printf("  %s✘%s %-12s %s\n", ui.Red, ui.Reset, c.Name, st.Note)
+			}
+		}
+		b, _ := json.MarshalIndent(rep, "", "  ")
+		os.WriteFile(*out, b, 0o644)
+		fmt.Printf("\n  Report written to %s%s%s (contains measurements only, no keys) - please send it back.\n\n", ui.Bold, *out, ui.Reset)
+	}
+}

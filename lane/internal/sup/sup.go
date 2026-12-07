@@ -1,6 +1,8 @@
-// Package sup is FastLane's "flavor" supervisor. For every exit it keeps the
-// best working carrier up, fails over when the active one dies, and
-// periodically re-measures the alternatives.
+// Package sup is FastLane's failover supervisor ("flavor"). For every exit it
+// keeps all carriers up as hot standby, probes them every few seconds,
+// speed-tests the live ones every minute and routes traffic through the
+// fastest. If the active carrier dies, traffic moves at once to the best live
+// one. Carriers that die are restarted in the background.
 package sup
 
 import (
@@ -24,6 +26,7 @@ type CState struct {
 	Name      string    `json:"name"`
 	Proto     string    `json:"proto"`
 	Wire      string    `json:"wire,omitempty"`
+	Dev       string    `json:"dev,omitempty"`
 	Up        bool      `json:"up"`
 	LossPct   float64   `json:"loss_pct"`
 	RTTms     float64   `json:"rtt_ms"`
@@ -31,35 +34,91 @@ type CState struct {
 	UpMbps    float64   `json:"up_mbps"`
 	Score     float64   `json:"score"`
 	Note      string    `json:"note,omitempty"`
+	Restarts  int       `json:"restarts"`
 	CheckedAt time.Time `json:"checked_at"`
+	SpeedAt   time.Time `json:"speed_at"`
+}
+
+type Event struct {
+	At   time.Time `json:"at"`
+	Text string    `json:"text"`
 }
 
 type State struct {
 	Exit      string    `json:"exit"`
 	Host      string    `json:"host"`
 	Active    string    `json:"active"`
+	Pinned    string    `json:"pinned,omitempty"`
 	Since     time.Time `json:"since"`
 	Switches  int       `json:"switches"`
 	Updated   time.Time `json:"updated"`
 	Carriers  []CState  `json:"carriers"`
 	LastCheck string    `json:"last_check,omitempty"`
+	Events    []Event   `json:"events,omitempty"`
+	Sources   []string  `json:"sources,omitempty"`
+	Dests     []string  `json:"dests,omitempty"`
+}
+
+// Settings can be changed at runtime (panel).
+type Settings struct {
+	Check      time.Duration
+	Speed      time.Duration
+	SpeedBytes int64
+	Hysteresis float64
+	Ordered    bool
+}
+
+func SettingsFrom(c config.Client) Settings {
+	s := Settings{Check: dur(c.CheckEvery, 10*time.Second), Speed: dur(c.SpeedEvery, time.Minute),
+		SpeedBytes: int64(c.SpeedBytes), Hysteresis: c.Hysteresis, Ordered: c.Strategy == "ordered"}
+	if s.SpeedBytes <= 0 {
+		s.SpeedBytes = 2 << 20
+	}
+	if s.Hysteresis <= 1 {
+		s.Hysteresis = 1.2
+	}
+	return s
+}
+
+type slot struct {
+	c      config.Carrier
+	h      *carrier.Handle
+	st     CState
+	fails  int
+	nextUp time.Time
 }
 
 type Sup struct {
-	cfg  config.Client
 	exit config.Exit
 	logf carrier.Logf
 	dir  string
 
 	mu     sync.Mutex
+	set    Settings
 	st     State
-	active *carrier.Handle
+	slots  []*slot
+	active *slot
 	table  int
+	kick   chan struct{}
 }
 
 func New(cfg config.Client, e config.Exit, statusDir string, logf carrier.Logf) *Sup {
-	return &Sup{cfg: cfg, exit: e, logf: func(f string, a ...any) { logf("[%s] "+f, append([]any{e.Name}, a...)...) },
-		dir: statusDir, table: 100 + e.Index, st: State{Exit: e.Name, Host: e.Host}}
+	s := &Sup{exit: e, dir: statusDir, table: 100 + e.Index, set: SettingsFrom(cfg), kick: make(chan struct{}, 1),
+		st: State{Exit: e.Name, Host: e.Host, Sources: e.Sources, Dests: e.Dests}}
+	s.logf = func(f string, a ...any) {
+		msg := fmt.Sprintf(f, a...)
+		logf("[%s] %s", e.Name, msg)
+		s.mu.Lock()
+		s.st.Events = append(s.st.Events, Event{time.Now(), msg})
+		if len(s.st.Events) > 50 {
+			s.st.Events = s.st.Events[len(s.st.Events)-50:]
+		}
+		s.mu.Unlock()
+	}
+	for _, c := range e.Carriers {
+		s.slots = append(s.slots, &slot{c: c, st: CState{Name: c.Name, Proto: c.Proto, Wire: c.Wire}})
+	}
+	return s
 }
 
 func dur(s string, d time.Duration) time.Duration {
@@ -75,10 +134,75 @@ func score(c CState) float64 {
 	}
 	s := c.DownMbps * (1 - c.LossPct/100)
 	if s <= 0 {
-		s = 0.01 // reachable but no throughput measured
+		s = 0.01 // reachable but no throughput measured yet
 	}
 	return s
 }
+
+// ---- controls used by the panel --------------------------------------------------
+
+func (s *Sup) Name() string { return s.exit.Name }
+
+func (s *Sup) Snapshot() State {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.st
+	st.Carriers = nil
+	for _, sl := range s.slots {
+		st.Carriers = append(st.Carriers, sl.st)
+	}
+	st.Events = append([]Event(nil), s.st.Events...)
+	return st
+}
+
+// Pin forces a carrier ("" = automatic). A pinned carrier that dies still
+// fails over, and traffic returns to it when it is back.
+func (s *Sup) Pin(name string) error {
+	s.mu.Lock()
+	if name != "" && s.slotByName(name) == nil {
+		s.mu.Unlock()
+		return fmt.Errorf("no carrier %q", name)
+	}
+	s.st.Pinned = name
+	s.mu.Unlock()
+	if name == "" {
+		s.logf("automatic carrier selection")
+	} else {
+		s.logf("carrier pinned to %s", name)
+	}
+	s.Kick()
+	return nil
+}
+
+func (s *Sup) Kick() {
+	select {
+	case s.kick <- struct{}{}:
+	default:
+	}
+}
+
+func (s *Sup) SetSettings(f func(*Settings)) {
+	s.mu.Lock()
+	f(&s.set)
+	s.mu.Unlock()
+}
+
+func (s *Sup) Settings() Settings {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.set
+}
+
+func (s *Sup) slotByName(n string) *slot {
+	for _, sl := range s.slots {
+		if sl.c.Name == n {
+			return sl
+		}
+	}
+	return nil
+}
+
+// ---- measurement ----------------------------------------------------------------
 
 // Bring starts a carrier and waits (max 20s) until traffic passes through it.
 func Bring(ctx context.Context, e config.Exit, c config.Carrier, logf carrier.Logf) (*carrier.Handle, CState) {
@@ -88,6 +212,7 @@ func Bring(ctx context.Context, e config.Exit, c config.Carrier, logf carrier.Lo
 		st.Note = err.Error()
 		return nil, st
 	}
+	st.Dev = h.Dev
 	deadline := time.Now().Add(20 * time.Second)
 	for time.Now().Before(deadline) && ctx.Err() == nil {
 		if loss, _ := speed.Probe(h.Local, h.Peer, 1); loss < 100 {
@@ -106,22 +231,32 @@ func Bring(ctx context.Context, e config.Exit, c config.Carrier, logf carrier.Lo
 }
 
 // Rate measures latency, loss and throughput of a carrier that Bring found up.
-func Rate(h *carrier.Handle, st CState) CState {
-	if !st.Up {
+func Rate(h *carrier.Handle, st CState) CState { return rate(h, st, 0, true) }
+
+func rate(h *carrier.Handle, st CState, capBytes int64, upload bool) CState {
+	if h == nil || !st.Up {
 		return st
 	}
-	st.LossPct, st.RTTms = speed.Probe(h.Local, h.Peer, 6)
+	st.LossPct, st.RTTms = speed.Probe(h.Local, h.Peer, 4)
+	if st.LossPct >= 100 {
+		st.Up = false
+		st.Note = "probe failed"
+		st.Score = 0
+		return st
+	}
 	addr := net.JoinHostPort(h.Peer, fmt.Sprint(speed.Port))
-	if v, err := speed.Measure(addr, 3, 'D'); err == nil {
-		st.DownMbps = v
+	if v, err := speed.MeasureCap(addr, 3, 'D', capBytes); err == nil {
+		st.DownMbps, st.Note = v, ""
 	} else {
 		st.Note = "speed test failed: " + err.Error()
 	}
-	if v, err := speed.Measure(addr, 2, 'U'); err == nil {
-		st.UpMbps = v
+	if upload {
+		if v, err := speed.MeasureCap(addr, 2, 'U', capBytes); err == nil {
+			st.UpMbps = v
+		}
 	}
 	st.Score = score(st)
-	st.CheckedAt = time.Now()
+	st.CheckedAt, st.SpeedAt = time.Now(), time.Now()
 	return st
 }
 
@@ -131,265 +266,259 @@ func Measure(ctx context.Context, e config.Exit, c config.Carrier, logf carrier.
 	return h, Rate(h, st)
 }
 
+// ---- main loop ------------------------------------------------------------------
+
 func (s *Sup) publish() {
-	s.st.Updated = time.Now()
+	st := s.Snapshot()
+	st.Updated = time.Now()
 	if s.dir == "" {
 		return
 	}
 	os.MkdirAll(s.dir, 0o755)
-	b, _ := json.MarshalIndent(s.st, "", "  ")
+	b, _ := json.MarshalIndent(st, "", "  ")
 	os.WriteFile(filepath.Join(s.dir, s.exit.Name+".json"), b, 0o644)
 }
 
-func (s *Sup) setCarrier(c CState) {
-	for i := range s.st.Carriers {
-		if s.st.Carriers[i].Name == c.Name {
-			s.st.Carriers[i] = c
-			return
-		}
-	}
-	s.st.Carriers = append(s.st.Carriers, c)
-}
-
-// bakeoff measures every carrier except skip and returns the winner (handle kept
-// running) with all other handles stopped.
-func (s *Sup) bakeoff(ctx context.Context, skip string) (*carrier.Handle, *config.Carrier) {
-	type res struct {
-		h  *carrier.Handle
-		st CState
-		c  config.Carrier
-	}
-	var cs []config.Carrier
-	for _, c := range s.exit.Carriers {
-		if c.Name != skip {
-			cs = append(cs, c)
-		}
-	}
-	out := make([]res, len(cs))
-	var wg sync.WaitGroup
-	s.logf("probing %d carriers in parallel", len(cs))
-	for i, c := range cs {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			h, st := Bring(ctx, s.exit, c, s.logf)
-			out[i] = res{h, st, c}
-		}()
-	}
-	wg.Wait()
-	for i := range out { // throughput tests run one at a time so they do not disturb each other
-		if ctx.Err() != nil {
-			break
-		}
-		out[i].st = Rate(out[i].h, out[i].st)
-		st, c := out[i].st, out[i].c
-		s.mu.Lock()
-		s.setCarrier(st)
-		s.publish()
-		s.mu.Unlock()
-		s.logf("  %s: up=%v rtt=%.0fms loss=%.0f%% down=%.1f up=%.1f Mbit/s %s", c.Name, st.Up, st.RTTms, st.LossPct, st.DownMbps, st.UpMbps, st.Note)
-	}
-	best := -1
-	for i, r := range out {
-		if !r.st.Up {
-			continue
-		}
-		if s.cfg.Strategy == "ordered" { // first working one in config order
-			best = i
-			break
-		}
-		if best < 0 || r.st.Score > out[best].st.Score {
-			best = i
-		}
-	}
-	for i, r := range out {
-		if i != best && r.h != nil {
-			r.h.Stop()
-		}
-	}
-	if best < 0 {
-		return nil, nil
-	}
-	c := out[best].c
-	return out[best].h, &c
-}
-
-func (s *Sup) activate(h *carrier.Handle, c config.Carrier) {
+func (s *Sup) startSlot(ctx context.Context, sl *slot) {
+	h, st := Bring(ctx, s.exit, sl.c, s.logf)
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	old := s.active
-	if len(s.exit.Sources)+len(s.exit.Dests) > 0 {
-		if err := ops.PolicyRoute(s.table, h.Dev, s.exit.Sources, s.exit.Dests); err != nil {
-			s.logf("routing: %v", err)
-		}
+	sl.h = h
+	st.Restarts = sl.st.Restarts
+	st.DownMbps, st.UpMbps, st.SpeedAt = sl.st.DownMbps, sl.st.UpMbps, sl.st.SpeedAt
+	st.Score = score(st)
+	sl.st = st
+	sl.fails = 0
+	s.mu.Unlock()
+	if st.Up {
+		s.logf("carrier %s is up (%s)", sl.c.Name, st.Dev)
+	} else {
+		s.logf("carrier %s did not come up: %s", sl.c.Name, st.Note)
 	}
-	if s.st.Active != c.Name {
-		if s.st.Active != "" {
-			s.st.Switches++
-		}
-		s.st.Active, s.st.Since = c.Name, time.Now()
-	}
-	s.active = h
-	s.publish()
-	if old != nil && old != h {
-		go old.Stop()
-	}
-	s.logf("ACTIVE carrier: %s (%s)", c.Name, h.Dev)
-}
-
-func (s *Sup) carrierByName(n string) config.Carrier {
-	for _, c := range s.exit.Carriers {
-		if c.Name == n {
-			return c
-		}
-	}
-	return config.Carrier{}
 }
 
 // Run blocks until ctx ends.
 func (s *Sup) Run(ctx context.Context) {
-	check := dur(s.cfg.CheckEvery, 10*time.Second)
-	reeval := dur(s.cfg.ReevalEvery, 3*time.Hour)
-	hyst := s.cfg.Hysteresis
-	if hyst <= 1 {
-		hyst = 1.3
-	}
-	for ctx.Err() == nil {
-		h, c := s.bakeoff(ctx, "")
-		if h == nil {
-			s.logf("no carrier works right now; retrying in 30s")
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(30 * time.Second):
+	defer func() {
+		for _, sl := range s.slots {
+			if sl.h != nil {
+				sl.h.Stop()
 			}
-			continue
 		}
-		s.activate(h, *c)
-		s.monitor(ctx, check, reeval, hyst)
+		ops.ClearPolicy(s.table)
+		os.Remove(filepath.Join(s.dir, s.exit.Name+".json"))
+	}()
+	s.logf("starting %d carriers as hot standby", len(s.slots))
+	var wg sync.WaitGroup
+	for _, sl := range s.slots {
+		wg.Add(1)
+		go func() { defer wg.Done(); s.startSlot(ctx, sl) }()
 	}
-	s.mu.Lock()
-	if s.active != nil {
-		s.active.Stop()
-	}
-	s.mu.Unlock()
-	ops.ClearPolicy(s.table)
-}
+	wg.Wait()
+	s.speedRound(ctx)
+	s.choose("initial selection")
+	s.publish()
 
-// monitor returns when the active carrier must be replaced.
-func (s *Sup) monitor(ctx context.Context, check, reeval time.Duration, hyst float64) {
-	tick := time.NewTicker(check)
-	defer tick.Stop()
-	nextEval := time.Now().Add(reeval)
-	fails := 0
+	check := time.NewTimer(0)
+	nextSpeed := time.Now().Add(s.Settings().Speed)
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-tick.C:
+		case <-s.kick:
+			s.speedRound(ctx)
+			nextSpeed = time.Now().Add(s.Settings().Speed)
+			s.choose("manual request")
+		case <-check.C:
 		}
-		s.mu.Lock()
-		h, name := s.active, s.st.Active
-		s.mu.Unlock()
-		loss, rtt := speed.Probe(h.Local, h.Peer, 3)
-		recv := 3
-		if loss >= 100 {
-			recv = 0
+		set := s.Settings()
+		s.healthRound(ctx)
+		if time.Now().After(nextSpeed) {
+			s.speedRound(ctx)
+			nextSpeed = time.Now().Add(set.Speed)
 		}
-		s.mu.Lock()
-		for i := range s.st.Carriers {
-			if s.st.Carriers[i].Name == name {
-				s.st.Carriers[i].LossPct, s.st.Carriers[i].RTTms = loss, rtt
-				s.st.Carriers[i].Up = recv > 0
-				s.st.Carriers[i].CheckedAt = time.Now()
-			}
-		}
-		s.st.LastCheck = time.Now().Format(time.RFC3339)
+		s.choose("")
 		s.publish()
+		check.Reset(set.Check)
+	}
+}
+
+// healthRound probes every carrier; dead ones are restarted in the background.
+func (s *Sup) healthRound(ctx context.Context) {
+	var wg sync.WaitGroup
+	for _, sl := range s.slots {
+		s.mu.Lock()
+		h := sl.h
 		s.mu.Unlock()
-		select {
-		case <-h.Done:
-			fails = 3
-		default:
+		if h == nil {
+			s.maybeRestart(ctx, sl)
+			continue
 		}
-		if recv == 0 {
-			fails++
-		} else {
-			fails = 0
-		}
-		if fails >= 3 {
-			s.logf("carrier %s is dead (3 failed checks) -> failing over", name)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			exited := false
+			select {
+			case <-h.Done:
+				exited = true
+			default:
+			}
+			loss, rtt := 100.0, 0.0
+			if !exited {
+				loss, rtt = speed.Probe(h.Local, h.Peer, 2)
+			}
 			s.mu.Lock()
-			s.active = nil
+			sl.st.CheckedAt = time.Now()
+			if loss < 100 {
+				sl.fails = 0
+				sl.st.Up, sl.st.LossPct, sl.st.RTTms = true, loss, rtt
+				sl.st.Score = score(sl.st)
+			} else {
+				sl.fails++
+				if sl.fails >= 2 || exited {
+					if sl.st.Up {
+						s.mu.Unlock()
+						s.logf("carrier %s stopped answering", sl.c.Name)
+						s.mu.Lock()
+					}
+					sl.st.Up, sl.st.Score = false, 0
+				}
+			}
 			s.mu.Unlock()
-			h.Stop()
-			// try the others first, the dead one last
-			alt, ac := s.bakeoff(ctx, name)
-			if alt == nil {
-				alt, ac = s.bakeoff(ctx, "")
-			}
-			if alt != nil {
-				s.activate(alt, *ac)
-				fails = 0
-				nextEval = time.Now().Add(reeval)
-				continue
-			}
-			return // Run() loops and retries
-		}
-		if time.Now().After(nextEval) {
-			nextEval = time.Now().Add(reeval)
-			s.logf("periodic re-evaluation of all carriers")
-			cur := s.measureActive(h, name)
-			alt, ac := s.bakeoff(ctx, name)
-			if alt != nil && (s.cfg.Strategy == "ordered" && s.index(ac.Name) < s.index(name) || s.cfg.Strategy != "ordered" && s.scoreOf(ac.Name) > cur*hyst) {
-				s.logf("switching %s -> %s", name, ac.Name)
-				s.activate(alt, *ac)
-			} else if alt != nil {
-				alt.Stop()
-			}
-		}
+		}()
 	}
-}
-
-func (s *Sup) index(n string) int {
-	for i, c := range s.exit.Carriers {
-		if c.Name == n {
-			return i
-		}
-	}
-	return 1 << 20
-}
-
-func (s *Sup) scoreOf(n string) float64 {
+	wg.Wait()
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, c := range s.st.Carriers {
-		if c.Name == n {
-			return c.Score
-		}
-	}
-	return 0
-}
-
-func (s *Sup) measureActive(h *carrier.Handle, name string) float64 {
-	addr := net.JoinHostPort(h.Peer, fmt.Sprint(speed.Port))
-	st := CState{Name: name, Up: true, CheckedAt: time.Now()}
-	c := s.carrierByName(name)
-	st.Proto, st.Wire = c.Proto, c.Wire
-	st.LossPct, st.RTTms = speed.Probe(h.Local, h.Peer, 5)
-	st.Up = st.LossPct < 100
-	if v, err := speed.Measure(addr, 3, 'D'); err == nil {
-		st.DownMbps = v
-	}
-	if v, err := speed.Measure(addr, 2, 'U'); err == nil {
-		st.UpMbps = v
-	}
-	st.Score = score(st)
-	s.mu.Lock()
-	s.setCarrier(st)
-	s.publish()
+	s.st.LastCheck = time.Now().Format(time.RFC3339)
 	s.mu.Unlock()
-	return st.Score
+	for _, sl := range s.slots {
+		s.mu.Lock()
+		dead := sl.h != nil && !sl.st.Up && sl.fails >= 6 // ~1 min down: restart it
+		s.mu.Unlock()
+		if dead {
+			s.maybeRestart(ctx, sl)
+		}
+	}
+}
+
+func (s *Sup) maybeRestart(ctx context.Context, sl *slot) {
+	s.mu.Lock()
+	if time.Now().Before(sl.nextUp) || s.active == sl {
+		s.mu.Unlock()
+		return
+	}
+	backoff := time.Duration(1<<min(sl.st.Restarts, 5)) * 15 * time.Second // 15s .. 8min
+	sl.nextUp = time.Now().Add(backoff)
+	h := sl.h
+	sl.h = nil
+	sl.st.Restarts++
+	s.mu.Unlock()
+	go func() {
+		if h != nil {
+			h.Stop()
+		}
+		s.startSlot(ctx, sl)
+		s.Kick()
+	}()
+}
+
+// speedRound measures every live carrier, one after the other so the tests do
+// not compete for the same link.
+func (s *Sup) speedRound(ctx context.Context) {
+	set := s.Settings()
+	for _, sl := range s.slots {
+		if ctx.Err() != nil {
+			return
+		}
+		s.mu.Lock()
+		h, st := sl.h, sl.st
+		s.mu.Unlock()
+		if h == nil || !st.Up {
+			continue
+		}
+		st = rate(h, st, set.SpeedBytes, false)
+		s.mu.Lock()
+		st.Restarts = sl.st.Restarts
+		sl.st = st
+		s.mu.Unlock()
+	}
+}
+
+// choose points the routes at the best carrier.
+func (s *Sup) choose(reason string) {
+	s.mu.Lock()
+	set := s.set
+	var best *slot
+	for i, sl := range s.slots {
+		if !sl.st.Up || sl.h == nil {
+			continue
+		}
+		if s.st.Pinned == sl.c.Name {
+			best = sl
+			break
+		}
+		if set.Ordered {
+			if best == nil {
+				best = s.slots[i]
+			}
+			continue
+		}
+		if best == nil || sl.st.Score > best.st.Score {
+			best = sl
+		}
+	}
+	cur := s.active
+	curOK := cur != nil && cur.st.Up && cur.h != nil
+	switch {
+	case best == nil:
+		s.mu.Unlock()
+		if cur != nil {
+			s.logf("no carrier is working; keeping routes on %s and retrying", cur.c.Name)
+		}
+		return
+	case best == cur:
+		s.mu.Unlock()
+		return
+	case curOK && s.st.Pinned != best.c.Name && !set.Ordered && best.st.Score < cur.st.Score*set.Hysteresis:
+		s.mu.Unlock() // not enough better to be worth a switch
+		return
+	}
+	s.mu.Unlock()
+	if err := s.activate(best); err != nil {
+		s.logf("routing to %s failed: %v", best.c.Name, err)
+		return
+	}
+	why := reason
+	if why == "" {
+		if !curOK && cur != nil {
+			why = cur.c.Name + " is down"
+		} else {
+			why = fmt.Sprintf("faster (%.1f vs %.1f Mbit/s)", best.st.DownMbps, scoreOrZero(cur))
+		}
+	}
+	s.logf("ACTIVE carrier: %s (%s) - %s", best.c.Name, best.h.Dev, why)
+}
+
+func scoreOrZero(sl *slot) float64 {
+	if sl == nil {
+		return 0
+	}
+	return sl.st.DownMbps
+}
+
+func (s *Sup) activate(sl *slot) error {
+	if len(s.exit.Sources)+len(s.exit.Dests) > 0 {
+		if err := ops.PolicyRoute(s.table, sl.h.Dev, s.exit.Sources, s.exit.Dests); err != nil {
+			return err
+		}
+	}
+	s.mu.Lock()
+	if s.active != nil {
+		s.st.Switches++
+	}
+	s.active = sl
+	s.st.Active, s.st.Since = sl.c.Name, time.Now()
+	s.mu.Unlock()
+	return nil
 }
 
 // ReadStatus loads every status file in dir.

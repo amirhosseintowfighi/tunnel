@@ -1,0 +1,389 @@
+package carrier
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/hex"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"math/big"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"golang.org/x/crypto/bcrypt"
+
+	"lane/internal/config"
+	"lane/internal/ops"
+)
+
+// RunDir holds generated configs for external programs.
+var RunDir = "/run/fastlane"
+
+// BinDirs are searched (in addition to PATH) for external programs.
+var BinDirs = []string{"/usr/local/lib/fastlane/bin", "/usr/local/bin", "/usr/local/sbin"}
+
+func FindBin(name string) (string, error) {
+	if p, err := exec.LookPath(name); err == nil {
+		return p, nil
+	}
+	for _, d := range BinDirs {
+		p := filepath.Join(d, name)
+		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+			return p, nil
+		}
+	}
+	return "", fmt.Errorf("%s is not installed (looked in PATH and %s)", name, strings.Join(BinDirs, ", "))
+}
+
+// supervise runs argv until ctx ends, restarting it if it exits. pre/post run
+// around every start (post also on shutdown). It returns when ctx ends.
+func supervise(ctx context.Context, lg Logf, env []string, pre, post func(), argv ...string) {
+	for ctx.Err() == nil {
+		if pre != nil {
+			pre()
+		}
+		cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+		cmd.Env = append(os.Environ(), env...)
+		var tail tailBuf
+		cmd.Stdout, cmd.Stderr = &tail, &tail
+		cmd.WaitDelay = 3 * time.Second
+		err := cmd.Run()
+		if post != nil {
+			post()
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		lg("%s exited: %v %s", filepath.Base(argv[0]), err, tail.String())
+		select {
+		case <-ctx.Done():
+		case <-time.After(3 * time.Second):
+		}
+	}
+}
+
+type tailBuf struct{ b []byte }
+
+func (t *tailBuf) Write(p []byte) (int, error) {
+	t.b = append(t.b, p...)
+	if len(t.b) > 600 {
+		t.b = t.b[len(t.b)-600:]
+	}
+	return len(p), nil
+}
+func (t *tailBuf) String() string { return strings.TrimSpace(string(t.b)) }
+
+func writeFile(path, data string, mode os.FileMode) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(path, []byte(data), mode)
+}
+
+func localSrcFor(host string) string {
+	out, err := ops.Run("ip", "-4", "route", "get", host)
+	if err != nil {
+		return ""
+	}
+	f := strings.Fields(out)
+	for i, w := range f {
+		if w == "src" && i+1 < len(f) {
+			return f[i+1]
+		}
+	}
+	return ""
+}
+
+func ipv4(s string) (string, error) {
+	ip := net.ParseIP(s)
+	if ip == nil || ip.To4() == nil {
+		return "", fmt.Errorf("%q is not an IPv4 address", s)
+	}
+	return ip.String(), nil
+}
+
+// ---- lightway ------------------------------------------------------------
+
+// LightwayPKI makes a CA and a server certificate for name; returns PEMs.
+func LightwayPKI(name string) (caPEM, certPEM, keyPEM string, err error) {
+	ck, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return
+	}
+	ca := &x509.Certificate{SerialNumber: big.NewInt(time.Now().UnixNano()), Subject: pkix.Name{CommonName: name + " CA"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().AddDate(10, 0, 0), IsCA: true, BasicConstraintsValid: true,
+		KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature}
+	caDER, err := x509.CreateCertificate(rand.Reader, ca, ca, &ck.PublicKey, ck)
+	if err != nil {
+		return
+	}
+	caCert, _ := x509.ParseCertificate(caDER)
+	sk, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return
+	}
+	srv := &x509.Certificate{SerialNumber: big.NewInt(time.Now().UnixNano() + 1), Subject: pkix.Name{CommonName: name}, DNSNames: []string{name},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().AddDate(10, 0, 0), KeyUsage: x509.KeyUsageDigitalSignature,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+	sDER, err := x509.CreateCertificate(rand.Reader, srv, caCert, &sk.PublicKey, ck)
+	if err != nil {
+		return
+	}
+	kb, _ := x509.MarshalECPrivateKey(sk)
+	// lightway (wolfSSL) reads PKCS#8 or SEC1; use PKCS#8 for portability
+	k8, err := x509.MarshalPKCS8PrivateKey(sk)
+	if err == nil {
+		kb = k8
+	}
+	typ := "PRIVATE KEY"
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER})),
+		string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: sDER})),
+		string(pem.EncodeToMemory(&pem.Block{Type: typ, Bytes: kb})), nil
+}
+
+func pinOfPEM(p string) string {
+	b, _ := pem.Decode([]byte(p))
+	if b == nil {
+		return ""
+	}
+	s := sha256.Sum256(b.Bytes)
+	return hex.EncodeToString(s[:])
+}
+
+func lightwayClient(ctx context.Context, e config.Exit, c config.Carrier, dev, srvIP, cliIP string, lg Logf) error {
+	bin, err := FindBin("lightway-client")
+	if err != nil {
+		return err
+	}
+	dir := filepath.Join(RunDir, dev)
+	ca := filepath.Join(dir, "ca.crt")
+	cfg := filepath.Join(dir, "client.yaml")
+	mode := "udp"
+	if c.Wire == "tcp" {
+		mode = "tcp"
+	}
+	if err := writeFile(ca, c.CACert, 0o600); err != nil {
+		return err
+	}
+	y := fmt.Sprintf(`server: %q
+mode: %s
+ca_cert: %q
+tun_name: %s
+tun_local_ip: %s
+tun_peer_ip: %s
+tun_dns_ip: %s
+server_dn: %s
+user: %s
+password: %q
+outside_mtu: 1500
+cipher: aes256
+keepalive_interval: 10s
+keepalive_timeout: 30s
+keepalive_continuous: true
+enable_pmtud: false
+route_mode: noexec
+dns_config_mode: noexec
+log_level: warn
+`, net.JoinHostPort(e.Host, fmt.Sprint(c.Port)), mode, ca, dev, cliIP, srvIP, srvIP, c.SNI, c.LWUser, c.LWPass)
+	if err := writeFile(cfg, y, 0o600); err != nil {
+		return err
+	}
+	go supervise(ctx, lg, nil, nil, nil, bin, "-c", cfg)
+	go keepMTU(ctx, dev, 1200)
+	return nil
+}
+
+// keepMTU sets dev's MTU whenever an external program (re)creates it.
+func keepMTU(ctx context.Context, dev string, mtu int) {
+	for ctx.Err() == nil {
+		if out, err := ops.Run("ip", "-o", "link", "show", "dev", dev); err == nil && !strings.Contains(out, fmt.Sprintf(" mtu %d ", mtu)) {
+			ops.Run("ip", "link", "set", dev, "mtu", fmt.Sprint(mtu))
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(2 * time.Second):
+		}
+	}
+}
+
+func lightwayServer(ctx context.Context, sc config.ServerCarrier, bind, dev, srvIP, cliIP string, lg Logf) error {
+	bin, err := FindBin("lightway-server")
+	if err != nil {
+		return err
+	}
+	dir := filepath.Join(RunDir, dev)
+	crt, key, db := filepath.Join(dir, "server.crt"), filepath.Join(dir, "server.key"), filepath.Join(dir, "lwpasswd")
+	h, err := bcrypt.GenerateFromPassword([]byte(sc.LWPass), 10)
+	if err != nil {
+		return err
+	}
+	for p, d := range map[string]string{crt: sc.LWCert, key: sc.LWKey, db: sc.LWUser + ":" + string(h) + "\n"} {
+		if err := writeFile(p, d, 0o600); err != nil {
+			return err
+		}
+	}
+	mode := "udp"
+	if sc.Wire == "tcp" {
+		mode = "tcp"
+	}
+	// Lightway allocates client addresses from its own pool and translates them;
+	// the /30 addresses are what the client sees. The exit-side /30 address is
+	// added to the device so the speed/probe service is reachable.
+	p3 := strings.Split(strings.Split(sc.Subnet, "/")[0], ".")
+	pool := fmt.Sprintf("10.178.%s.0/24", p3[2])
+	poolGW := fmt.Sprintf("10.178.%s.1", p3[2])
+	go func() {
+		for ctx.Err() == nil {
+			if out, err := ops.Run("ip", "-4", "-o", "addr", "show", "dev", dev); err == nil {
+				if !strings.Contains(out, " "+srvIP+"/") {
+					ops.Run("ip", "addr", "add", srvIP+"/32", "dev", dev)
+				}
+				if !strings.Contains(out, " "+poolGW+"/") {
+					ops.Run("ip", "addr", "add", poolGW+"/24", "dev", dev)
+					ops.Run("ip", "link", "set", dev, "mtu", "1200", "up")
+				}
+			}
+			select {
+			case <-ctx.Done():
+			case <-time.After(2 * time.Second):
+			}
+		}
+	}()
+	y := fmt.Sprintf(`bind_address: %s
+mode: %s
+server_cert: %q
+server_key: %q
+tun_name: %s
+ip_pool: %s
+tun_ip: %s
+lightway_server_ip: %s
+lightway_client_ip: %s
+lightway_dns_ip: %s
+log_level: warn
+enable_pqc: false
+enable_expresslane: false
+key_update_interval: 15m
+user_db: %q
+udp_buffer_size: 15 MiB
+`, net.JoinHostPort(bind, fmt.Sprint(sc.Port)), mode, crt, key, dev, pool, poolGW, srvIP, cliIP, srvIP, db)
+	cfg := filepath.Join(dir, "server.yaml")
+	if err := writeFile(cfg, y, 0o600); err != nil {
+		return err
+	}
+	go supervise(ctx, lg, nil, nil, nil, bin, "-c", cfg)
+	return nil
+}
+
+// ---- khaymali ------------------------------------------------------------
+
+func khaymaliClient(ctx context.Context, e config.Exit, c config.Carrier, dev, srvIP, cliIP string, lg Logf) error {
+	bin, err := FindBin("khaymali")
+	if err != nil {
+		return err
+	}
+	go supervise(ctx, lg, []string{"KHAYMALI_KEY=" + e.ID.NoisePriv}, nil, nil, bin, "tun",
+		"--exit", net.JoinHostPort(e.Host, fmt.Sprint(c.Port)), "--exit-pub", c.ServerPub,
+		"--tun", dev, "--cidr", cliIP+"/30", "--peer-ip", srvIP, "--allow-private")
+	return nil
+}
+
+func khaymaliServer(ctx context.Context, sc config.ServerCarrier, bind, dev, srvIP string, clients []config.Identity, lg Logf) error {
+	bin, err := FindBin("khaymali")
+	if err != nil {
+		return err
+	}
+	args := []string{bin, "exit", "--listen", net.JoinHostPort(bind, fmt.Sprint(sc.Port)), "--tun", dev, "--tun-cidr", srvIP + "/30", "--allow-private"}
+	for _, c := range clients {
+		args = append(args, "--allow", c.NoisePub)
+	}
+	go supervise(ctx, lg, []string{"KHAYMALI_KEY=" + sc.NoisePriv}, nil, nil, args...)
+	return nil
+}
+
+// ---- golden-gre ------------------------------------------------------------
+
+// Golden-GRE is configured through its own files and scripts
+// (/etc/golden-gre/<name>.conf, golden-gre-up.sh / -relay.sh / -down.sh).
+func goldenGRE(ctx context.Context, name, dev, local, remote, tunCIDR, facade string, greKey int, secret string, lg Logf) error {
+	up, err := FindBin("golden-gre-up.sh")
+	if err != nil {
+		return errors.New("Golden-GRE is not installed (install it from github.com/LivingG0D/Golden-GRE on both servers)")
+	}
+	relay, err := FindBin("golden-gre-relay.sh")
+	if err != nil {
+		return err
+	}
+	down, _ := FindBin("golden-gre-down.sh")
+	if local, err = ipv4(local); err != nil {
+		return fmt.Errorf("golden-gre local address: %w", err)
+	}
+	if remote, err = ipv4(remote); err != nil {
+		return fmt.Errorf("golden-gre remote address: %w", err)
+	}
+	keyfile := "/etc/golden-gre/" + name + ".key"
+	k, err := hex.DecodeString(secret)
+	if err != nil || len(k) != 32 {
+		return errors.New("golden-gre: bad shared key")
+	}
+	if err := writeFile(keyfile, string(k), 0o600); err != nil {
+		return err
+	}
+	icmpType := ""
+	if facade == "icmp" {
+		icmpType = "ICMP_TYPE=8\n"
+	}
+	conf := fmt.Sprintf("# generated by FastLane\nDEV=%s\nLOCAL_PUB=%s\nREMOTE_PUB=%s\nTUN_ADDR=%s\nFACADE=%s\n%sDNS_PORT=5300\nGRE_KEY=%d\nRELAY_PORT=%d\nFOU_PORT=%d\nKEYFILE=%s\nMTU=1380\n",
+		dev, local, remote, tunCIDR, facade, icmpType, greKey, 5600+greKey%300, 5900+greKey%300, keyfile)
+	if err := writeFile("/etc/golden-gre/"+name+".conf", conf, 0o600); err != nil {
+		return err
+	}
+	pre := func() {
+		if out, err := exec.Command(up, name).CombinedOutput(); err != nil {
+			lg("golden-gre-up: %v %s", err, strings.TrimSpace(string(out)))
+		}
+	}
+	post := func() {
+		if down != "" {
+			exec.Command(down, name).Run()
+		}
+	}
+	go supervise(ctx, lg, nil, pre, post, relay, name)
+	return nil
+}
+
+// ---- kernel vxlan / gre ------------------------------------------------------
+
+func kernelLink(ctx context.Context, proto, dev, local, remote string, port, id int, cidr string, lg Logf) error {
+	var err error
+	if remote, err = ipv4(remote); err != nil {
+		return err
+	}
+	if local == "" {
+		local = localSrcFor(remote)
+	}
+	ops.Run("ip", "link", "del", dev)
+	switch proto {
+	case "vxlan":
+		_, err = ops.Run("ip", "link", "add", dev, "type", "vxlan", "id", fmt.Sprint(id), "remote", remote, "local", local, "dstport", fmt.Sprint(port), "nolearning")
+	case "gre":
+		_, err = ops.Run("ip", "link", "add", dev, "type", "gre", "remote", remote, "local", local, "key", fmt.Sprint(id), "ttl", "64")
+	}
+	if err != nil {
+		return fmt.Errorf("%s: %w", proto, err)
+	}
+	if err = ops.SetupTun(dev, cidr, 1400); err != nil {
+		return err
+	}
+	go func() { <-ctx.Done(); ops.Run("ip", "link", "del", dev) }()
+	return nil
+}

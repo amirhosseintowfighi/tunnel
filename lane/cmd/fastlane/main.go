@@ -30,6 +30,7 @@ func usage() {
   fastlane status                       show active carrier, speeds, switches
   fastlane invite NAME [-c config]      (exit) add another client, print its invite
   fastlane service [-c config]          install + start the systemd unit
+  fastlane panel-passwd [-c config]     (entry) set / reset the web panel password
 `)
 }
 
@@ -51,6 +52,8 @@ func main() {
 		cmdStatus()
 	case "invite":
 		cmdInvite(args)
+	case "panel-passwd":
+		cmdPanelPasswd(args)
 	case "service":
 		cmdService(args)
 	case "help", "-h", "--help":

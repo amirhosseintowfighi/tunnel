@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FastLane</title>
+<style>
+:root{--bg:#0f1218;--card:#171b23;--line:#262c38;--text:#e6e9ef;--mute:#8a93a6;--acc:#4f8cff;--ok:#2fbf71;--bad:#e5534b;--warn:#d29922}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+header{display:flex;align-items:center;gap:12px;padding:14px 24px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:2}
+header h1{font-size:17px;margin:0;letter-spacing:.3px}
+header .dot{width:9px;height:9px;border-radius:50%;background:var(--ok)}
+header .sp{flex:1}
+main{max-width:1180px;margin:0 auto;padding:20px 24px 60px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px;margin-bottom:18px}
+.card h2{font-size:15px;margin:0 0 10px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.muted{color:var(--mute)}
+.badge{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;border:1px solid var(--line)}
+.badge.ok{background:rgba(47,191,113,.12);color:var(--ok);border-color:rgba(47,191,113,.35)}
+.badge.bad{background:rgba(229,83,75,.12);color:var(--bad);border-color:rgba(229,83,75,.35)}
+.badge.acc{background:rgba(79,140,255,.12);color:var(--acc);border-color:rgba(79,140,255,.35)}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:8px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+th{color:var(--mute);font-weight:500;font-size:12px;text-transform:uppercase;letter-spacing:.4px}
+td.num{font-variant-numeric:tabular-nums}
+tr.active td{background:rgba(79,140,255,.07)}
+.bar{height:6px;border-radius:3px;background:var(--line);overflow:hidden;width:110px;display:inline-block;vertical-align:middle;margin-left:8px}
+.bar>i{display:block;height:100%;background:var(--acc)}
+button{background:#232a36;color:var(--text);border:1px solid var(--line);border-radius:7px;padding:6px 12px;cursor:pointer;font:inherit}
+button:hover{border-color:var(--acc)}
+button.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+button.danger:hover{border-color:var(--bad);color:var(--bad)}
+input,select,textarea{background:#0f1218;color:var(--text);border:1px solid var(--line);border-radius:7px;padding:7px 9px;font:inherit;width:100%}
+textarea{min-height:70px;font-family:ui-monospace,Menlo,monospace;font-size:12px}
+label{display:block;font-size:12px;color:var(--mute);margin:8px 0 4px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.events{max-height:170px;overflow:auto;font-size:12.5px}
+.events div{padding:3px 0;border-bottom:1px dashed var(--line)}
+pre.logs{max-height:320px;overflow:auto;font-size:12px;background:#0b0e13;border:1px solid var(--line);border-radius:8px;padding:10px;margin:0;white-space:pre-wrap}
+#login{max-width:340px;margin:12vh auto}
+.msg{margin-top:10px;font-size:13px}
+.msg.err{color:var(--bad)} .msg.ok{color:var(--ok)}
+.tabs{display:flex;gap:6px;margin-bottom:16px}
+.tabs button.on{border-color:var(--acc);color:var(--acc)}
+.hide{display:none}
+@media(max-width:700px){main{padding:14px}th:nth-child(4),td:nth-child(4),th:nth-child(7),td:nth-child(7){display:none}}
+</style>
+</head>
+<body>
+<div id="login" class="card hide">
+  <h2>FastLane panel</h2>
+  <label>Username</label><input id="lu" autocomplete="username">
+  <label>Password</label><input id="lp" type="password" autocomplete="current-password">
+  <div class="row" style="margin-top:14px"><button class="pri" id="lb">Sign in</button></div>
+  <div id="lm" class="msg err"></div>
+</div>
+
+<div id="app" class="hide">
+<header>
+  <span class="dot" id="hdot"></span><h1>FastLane</h1><span class="muted" id="hsum"></span>
+  <span class="sp"></span><span class="muted" id="hupd"></span><button id="logout">Sign out</button>
+</header>
+<main>
+  <div class="tabs">
+    <button data-t="dash" class="on">Dashboard</button>
+    <button data-t="exits">Exits &amp; routing</button>
+    <button data-t="set">Settings</button>
+    <button data-t="logs">Logs</button>
+  </div>
+
+  <section id="t-dash"></section>
+
+  <section id="t-exits" class="hide">
+    <div class="card">
+      <h2>Add an exit (location)</h2>
+      <label>Invite from the exit server (FL1:...)</label><textarea id="ai"></textarea>
+      <div class="grid">
+        <div><label>Name (e.g. de, nl)</label><input id="an"></div>
+        <div><label>Route traffic FROM (CIDRs)</label><input id="as" placeholder="10.8.1.0/24"></div>
+        <div><label>Route traffic TO (CIDRs)</label><input id="ad" placeholder=""></div>
+      </div>
+      <div class="row" style="margin-top:12px"><button class="pri" id="ab">Add exit</button></div>
+      <div id="am" class="msg"></div>
+    </div>
+    <div id="routing"></div>
+  </section>
+
+  <section id="t-set" class="hide">
+    <div class="card">
+      <h2>Failover &amp; speed selection</h2>
+      <div class="grid">
+        <div><label>Liveness check every</label><input id="sc"></div>
+        <div><label>Speed test every</label><input id="ss"></div>
+        <div><label>Speed test size (bytes per carrier)</label><input id="sb" type="number"></div>
+        <div><label>Switch only if faster by (x)</label><input id="sh" type="number" step="0.05"></div>
+        <div><label>Strategy</label><select id="st"><option value="fastest">fastest</option><option value="ordered">ordered (first working)</option></select></div>
+      </div>
+      <p class="muted" id="cost"></p>
+      <div class="row"><button class="pri" id="sv">Save</button></div>
+      <div id="sm" class="msg"></div>
+    </div>
+  </section>
+
+  <section id="t-logs" class="hide">
+    <div class="card"><h2>Logs <button id="lr">Refresh</button></h2><pre class="logs" id="lg"></pre></div>
+  </section>
+</main>
+</div>
+
+<script>
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let state=null, tab='dash', timer=null;
+
+async function api(path,opt={}){
+  opt.headers=Object.assign({'X-FastLane':'1','Content-Type':'application/json'},opt.headers||{});
+  const r=await fetch(path,opt);
+  let j={}; try{j=await r.json()}catch(e){}
+  if(r.status===401&&path!=='/api/login'){showLogin();throw new Error('login required')}
+  if(!r.ok) throw new Error(j.error||r.statusText);
+  return j;
+}
+function showLogin(){ $('#app').classList.add('hide'); $('#login').classList.remove('hide'); clearInterval(timer); }
+function showApp(){ $('#login').classList.add('hide'); $('#app').classList.remove('hide'); refresh(); clearInterval(timer); timer=setInterval(refresh,3000); }
+
+$('#lb').onclick=async()=>{ $('#lm').textContent='';
+  try{ await api('/api/login',{method:'POST',body:JSON.stringify({user:$('#lu').value,pass:$('#lp').value})}); showApp(); }
+  catch(e){ $('#lm').textContent=e.message } };
+$('#lp').addEventListener('keydown',e=>{ if(e.key==='Enter') $('#lb').click() });
+$('#logout').onclick=async()=>{ try{await api('/api/logout',{method:'POST'})}catch(e){} showLogin() };
+
+document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{
+  tab=b.dataset.t; document.querySelectorAll('.tabs button').forEach(x=>x.classList.toggle('on',x===b));
+  ['dash','exits','set','logs'].forEach(t=>$('#t-'+t).classList.toggle('hide',t!==tab));
+  if(tab==='logs') loadLogs(); if(tab==='set') fillSettings(true);
+});
+
+function ago(t){ if(!t||t.startsWith('0001')) return '—'; const s=(Date.now()-new Date(t))/1000; if(s<60) return Math.round(s)+'s ago'; if(s<3600) return Math.round(s/60)+'m ago'; return Math.round(s/3600)+'h ago'; }
+function mb(v){ return v>0? v.toFixed(1):'—' }
+
+function render(){
+  const ex=state.exits||[];
+  const up=ex.filter(e=>e.active && (e.carriers||[]).some(c=>c.name===e.active&&c.up)).length;
+  $('#hdot').style.background= ex.length&&up===ex.length?'var(--ok)':(up?'var(--warn)':'var(--bad)');
+  $('#hsum').textContent=`${up}/${ex.length} exits connected`;
+  $('#hupd').textContent='updated '+new Date().toLocaleTimeString();
+  let h='';
+  if(!ex.length) h='<div class="card muted">No exits yet. Add one in “Exits &amp; routing”.</div>';
+  for(const e of ex){
+    const max=Math.max(1,...(e.carriers||[]).map(c=>c.down_mbps||0));
+    h+=`<div class="card"><h2>${esc(e.exit)} <span class="muted">${esc(e.host)}</span>
+      ${e.active?`<span class="badge acc">active: ${esc(e.active)}</span>`:'<span class="badge bad">no active carrier</span>'}
+      ${e.pinned?`<span class="badge">pinned: ${esc(e.pinned)}</span>`:'<span class="badge">automatic</span>'}
+      <span class="muted">switches: ${e.switches}</span><span class="sp" style="flex:1"></span>
+      <button data-test="${esc(e.exit)}">Test now</button>
+      ${e.pinned?`<button data-pin="${esc(e.exit)}" data-c="">Back to automatic</button>`:''}</h2>
+      <table><tr><th>carrier</th><th>state</th><th>download</th><th>upload</th><th>rtt</th><th>loss</th><th>speed test</th><th></th></tr>`;
+    for(const c of e.carriers||[]){
+      const act=c.name===e.active;
+      h+=`<tr class="${act?'active':''}"><td><b>${esc(c.name)}</b> <span class="muted">${esc(c.proto)}${c.wire?'/'+esc(c.wire):''}</span></td>
+        <td>${c.up?'<span class="badge ok">up</span>':'<span class="badge bad">down</span>'}${act?' <span class="badge acc">in use</span>':''}</td>
+        <td class="num">${mb(c.down_mbps)} Mbit/s<span class="bar"><i style="width:${Math.round(100*(c.down_mbps||0)/max)}%"></i></span></td>
+        <td class="num">${mb(c.up_mbps)}</td><td class="num">${c.up? (c.rtt_ms||0).toFixed(0)+' ms':'—'}</td>
+        <td class="num">${c.up? (c.loss_pct||0).toFixed(0)+'%':'—'}</td><td class="muted">${ago(c.speed_at)}</td>
+        <td>${e.pinned===c.name?'':`<button data-pin="${esc(e.exit)}" data-c="${esc(c.name)}" ${c.up?'':'disabled'}>Use</button>`}</td></tr>
+        ${c.note?`<tr><td colspan="8" class="muted" style="font-size:12px;padding-top:0">${esc(c.note)}</td></tr>`:''}`;
+    }
+    h+=`</table><div style="margin-top:12px" class="events">${(e.events||[]).slice().reverse().map(v=>`<div><span class="muted">${new Date(v.at).toLocaleTimeString()}</span> ${esc(v.text)}</div>`).join('')}</div></div>`;
+  }
+  $('#t-dash').innerHTML=h;
+  $('#t-dash').querySelectorAll('[data-test]').forEach(b=>b.onclick=()=>act(`/api/exits/${encodeURIComponent(b.dataset.test)}/test`,{}));
+  $('#t-dash').querySelectorAll('[data-pin]').forEach(b=>b.onclick=()=>act(`/api/exits/${encodeURIComponent(b.dataset.pin)}/pin`,{carrier:b.dataset.c}));
+  if(tab!=='exits'||!document.activeElement||!$('#routing').contains(document.activeElement)) renderRouting(ex);
+  fillSettings(false);
+}
+
+function renderRouting(ex){
+  let h='';
+  for(const e of ex){
+    h+=`<div class="card"><h2>${esc(e.exit)} <span class="muted">${esc(e.host)}</span><span style="flex:1"></span>
+      <button class="danger" data-del="${esc(e.exit)}">Remove exit</button></h2>
+      <div class="grid"><div><label>Route traffic FROM (CIDRs)</label><input data-src="${esc(e.exit)}" value="${esc((e.sources||[]).join(', '))}"></div>
+      <div><label>Route traffic TO (CIDRs)</label><input data-dst="${esc(e.exit)}" value="${esc((e.dests||[]).join(', '))}"></div></div>
+      <div class="row" style="margin-top:10px"><button data-route="${esc(e.exit)}">Save routing</button></div></div>`;
+  }
+  $('#routing').innerHTML=h;
+  $('#routing').querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{
+    if(!confirm('Remove exit '+b.dataset.del+'?')) return;
+    try{ await api('/api/exits/'+encodeURIComponent(b.dataset.del),{method:'DELETE'}); refresh() }catch(e){ alert(e.message) } });
+  $('#routing').querySelectorAll('[data-route]').forEach(b=>b.onclick=async()=>{
+    const n=b.dataset.route;
+    try{ await api(`/api/exits/${encodeURIComponent(n)}/routing`,{method:'POST',body:JSON.stringify({
+      sources:document.querySelector(`[data-src="${CSS.escape(n)}"]`).value, dests:document.querySelector(`[data-dst="${CSS.escape(n)}"]`).value})});
+      b.textContent='Saved ✓'; setTimeout(()=>b.textContent='Save routing',1500) }catch(e){ alert(e.message) } });
+}
+
+let filled=false;
+function fillSettings(force){
+  if(!state||(filled&&!force)) return; const s=state.settings; filled=true;
+  $('#sc').value=s.check_every; $('#ss').value=s.speed_every; $('#sb').value=s.speed_bytes; $('#sh').value=s.hysteresis; $('#st').value=s.strategy; cost();
+}
+function cost(){
+  const n=(state?.exits||[]).reduce((a,e)=>a+(e.carriers||[]).length,0);
+  const per=parseInt($('#sb').value||0); const every=$('#ss').value; let sec=60;
+  const m=every.match(/^(\d+)(s|m|h)$/); if(m) sec=+m[1]*({s:1,m:60,h:3600}[m[2]]);
+  const day=per*n*86400/sec/1e9;
+  $('#cost').textContent=`Speed tests use up to ≈ ${day.toFixed(1)} GB/day over the tunnels (${n} carriers × ${(per/1e6).toFixed(1)} MB every ${every}).`;
+}
+['#sb','#ss'].forEach(s=>$(s).addEventListener('input',cost));
+$('#sv').onclick=async()=>{ $('#sm').className='msg';
+  try{ await api('/api/settings',{method:'POST',body:JSON.stringify({check_every:$('#sc').value,speed_every:$('#ss').value,speed_bytes:+$('#sb').value,hysteresis:+$('#sh').value,strategy:$('#st').value})});
+    $('#sm').className='msg ok'; $('#sm').textContent='Saved.'; filled=false }catch(e){ $('#sm').className='msg err'; $('#sm').textContent=e.message } };
+
+$('#ab').onclick=async()=>{ $('#am').className='msg';
+  try{ await api('/api/exits',{method:'POST',body:JSON.stringify({invite:$('#ai').value.trim(),name:$('#an').value.trim(),sources:$('#as').value,dests:$('#ad').value})});
+    $('#am').className='msg ok'; $('#am').textContent='Exit added; carriers are starting.'; $('#ai').value=''; refresh() }
+  catch(e){ $('#am').className='msg err'; $('#am').textContent=e.message } };
+
+async function act(path,body){ try{ await api(path,{method:'POST',body:JSON.stringify(body)}); refresh() }catch(e){ alert(e.message) } }
+async function loadLogs(){ try{ const l=await api('/api/logs'); const p=$('#lg'); p.textContent=l.join('\n'); p.scrollTop=p.scrollHeight }catch(e){} }
+$('#lr').onclick=loadLogs;
+async function refresh(){ try{ state=await api('/api/state'); render() }catch(e){} }
+
+(async()=>{ try{ state=await api('/api/state'); showApp() }catch(e){ showLogin() } })();
+</script>
+</body>
+</html>

@@ -4,7 +4,8 @@ FastLane is a multi-tunnel manager. One exit server (outside Iran) offers severa
 ("carriers"). The entry server (in Iran):
 
 * keeps **all of them up at once** (hot standby);
-* **speed-tests every carrier every minute** and moves traffic to the fastest one;
+* **speed-tests the carriers every minute** (within a daily traffic budget, 10 GB by default) and moves
+  traffic to the fastest one. You can turn the tests off; it then picks the lowest latency;
 * **fails over within seconds** when the active tunnel is cut;
 * is managed from a **web panel**.
 
@@ -14,7 +15,13 @@ One entry can use several exits (locations) and send different user subnets thro
 curl -fsSL https://github.com/amirhosseintowfighi/tunnel/releases/latest/download/install.sh | sudo sh
 sudo fastlane                                # interactive wizard (exit or entry)
 ```
-Building from source: `go build -o fastlane ./cmd/fastlane` (Go version from `go.mod`, Linux, run as root).
+Building from source (Linux, run as root):
+```
+git clone --recursive https://github.com/amirhosseintowfighi/tunnel && cd tunnel/lane
+go build -o fastlane ./cmd/fastlane                  # just FastLane
+scripts/build-release.sh v1.0.0                      # full bundle incl. Golden-GRE and khaymali
+```
+The bundle build needs gcc, musl-tools and rustup.
 
 ## Tunnels (carriers)
 | # | name | what it is | wire |
@@ -36,10 +43,13 @@ Building from source: `go build -o fastlane ./cmd/fastlane` (Go version from `go
 All UDP/53 carriers share one socket on the exit; the first byte of each datagram decides which
 carrier gets it. Carriers 11-13 need the entry's public IP during exit setup.
 
-**External binaries.** `lightway-client`/`lightway-server`, `khaymali` and the `golden-gre` scripts are
-not bundled. Put them in `PATH` or in `/usr/local/lib/fastlane/bin/`. The wizard marks carriers whose
-binary is missing with `[needs binary]`. Lightway is built from
-<https://github.com/expressvpn/lightway> (`cargo build --release`).
+**Bundled tunnels.** The release tarball includes **Golden-GRE** (relay plus scripts) and **khaymali**.
+They are built statically from the pinned submodules in `third_party/`. `install.sh` puts them in
+`/usr/local/lib/fastlane/bin/` and their licenses (Apache-2.0, MIT) in `/usr/local/share/doc/fastlane/LICENSES/`.
+Golden-GRE also needs the `ip_gre` and `fou` kernel modules, which normal VPS kernels have.
+Lightway is not bundled. Build it from <https://github.com/expressvpn/lightway> (`cargo build --release`)
+and put `lightway-client`/`lightway-server` in that same folder. The wizard marks carriers whose program
+is missing with `[needs ...]`.
 
 ## Workflow
 1. **Exit (foreign VPS):** `sudo fastlane` → *Exit server*. Pick carriers and an exit number (tunnel IPs
@@ -57,24 +67,31 @@ Commands: `setup` (default) · `run` · `probe` · `status` · `invite NAME` · 
 ## Switching between tunnels
 * Every `check_every` (10 s), each carrier is probed with a TCP connect inside the tunnel. Two failures
   mark it down and traffic moves to the best other carrier at once. Dead carriers are restarted with backoff.
-* Every `speed_every` (default **1 m**), the carriers are speed-tested one at a time; each test downloads at most
-  `speed_bytes` (2 MB). The fastest carrier becomes active if it beats the current one by `hysteresis`
-  (1.2×), so traffic doesn't flap between two equal tunnels.
+  This does not depend on speed tests and costs only a few MB per day.
+* **Speed tests (on by default):** every `speed_every` (1 m), the active carrier and some of the others, taken in
+  turn, are speed-tested one at a time. Each test downloads at most `speed_bytes` (2 MB). The fastest
+  carrier becomes active if it beats the current one by `hysteresis` (1.2×), so traffic doesn't flap.
+* **Daily budget** `speed_budget_gb` (default **10 GB/day**, shared by all exits):
+  * each round tests only as many carriers as fit in the budget; if even two don't fit, the interval is stretched;
+  * every test is counted, with 30% added for tunnel and FEC overhead;
+  * when the last 24 hours reach the budget, tests pause until it frees up;
+  * the counter survives service restarts;
+  * with the defaults and one exit, that is the active carrier plus one other every minute, about 8 GB/day.
+* **Turning tests off** (`speed_test: false`): there is no test traffic at all. The carrier with the lowest latency
+  is used, and failover still works.
 * `strategy: ordered` uses the first working carrier in the list instead of the fastest.
-* From the panel you can pin a carrier ("Use"), test one now, or go back to automatic.
-
-**Cost:** a full speed round is up to 2 MB per carrier. With 8 carriers every minute that is about
-23 GB/day per exit. The panel's settings page shows the estimate. Raise `speed_every` or lower
-`speed_bytes` if traffic is metered.
+* From the panel you can turn speed tests on or off (button at the top), pin a carrier ("Use"), test all
+  carriers now (this counts against the budget), or go back to automatic.
 
 ## Web panel (entry)
-HTTPS on `0.0.0.0:8443` by default, with a self-signed certificate (your browser will warn once).
+HTTPS on `0.0.0.0:2244` by default, with a self-signed certificate (your browser will warn once).
 The password is stored as a bcrypt hash; reset it with `sudo fastlane panel-passwd`. Requests that change
 anything need a session cookie and a custom header, which blocks CSRF. Five failed logins lock login for 10 minutes.
 
 The panel shows each exit with all its carriers (state, RTT, loss, speed, restarts) and recent events and logs.
-From it you can add an exit by invite, remove an exit, change routing, and change the check and speed intervals.
-To expose it only to yourself, set `listen` to `127.0.0.1:8443` and use an SSH tunnel.
+From it you can add an exit by invite, remove an exit, change routing, and change the check interval,
+speed-test interval, daily budget, and the on/off switch. Each exit shows its speed-test usage for the last 24h.
+To expose it only to yourself, set `listen` to `127.0.0.1:2244` and use an SSH tunnel.
 
 ## What was tested (and what was not)
 * `go vet`, `go test ./...`, plus root-only netns tests:
@@ -104,8 +121,10 @@ To expose it only to yourself, set `listen` to `127.0.0.1:8443` and use an SSH t
   | fastlane-icmp | 69 |
 
   These numbers only show that the CPU is not the limit; they say nothing about Iranian links.
+* The bundled static khaymali passes the same E2E test (about 190 Mbit/s over veth).
+  The bundled Golden-GRE relay builds and starts.
 * **Not tested:**
-  * `golden-gre` and `gre`: the test kernel has no GRE/FOU modules;
+  * `golden-gre` and `gre` end to end: the test kernel has no GRE/FOU modules;
   * anything on a real Iranian network. Use `fastlane probe` from inside Iran.
 
 ## Known limits

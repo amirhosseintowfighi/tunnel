@@ -60,7 +60,7 @@ pre.logs{max-height:320px;overflow:auto;font-size:12px;background:#0b0e13;border
 <div id="app" class="hide">
 <header>
   <span class="dot" id="hdot"></span><h1>FastLane</h1><span class="muted" id="hsum"></span>
-  <span class="sp"></span><span class="muted" id="hupd"></span><button id="logout">Sign out</button>
+  <span class="sp"></span><span class="muted" id="hupd"></span><button id="spt" title="turn automatic speed tests on or off">Speed test: …</button><button id="logout">Sign out</button>
 </header>
 <main>
   <div class="tabs">
@@ -91,6 +91,8 @@ pre.logs{max-height:320px;overflow:auto;font-size:12px;background:#0b0e13;border
     <div class="card">
       <h2>Failover &amp; speed selection</h2>
       <div class="grid">
+        <div><label>Automatic speed test</label><select id="so"><option value="1">on: use the fastest carrier</option><option value="0">off: use the lowest latency</option></select></div>
+        <div><label>Speed-test budget (GB per day, all exits)</label><input id="sg" type="number" step="0.5" min="0.1"></div>
         <div><label>Liveness check every</label><input id="sc"></div>
         <div><label>Speed test every</label><input id="ss"></div>
         <div><label>Speed test size (bytes per carrier)</label><input id="sb" type="number"></div>
@@ -146,6 +148,7 @@ function render(){
   $('#hdot').style.background= ex.length&&up===ex.length?'var(--ok)':(up?'var(--warn)':'var(--bad)');
   $('#hsum').textContent=`${up}/${ex.length} exits connected`;
   $('#hupd').textContent='updated '+new Date().toLocaleTimeString();
+  $('#spt').textContent='Speed test: '+(state.settings.speed_test?'ON':'OFF'); $('#spt').className=state.settings.speed_test?'pri':'';
   let h='';
   if(!ex.length) h='<div class="card muted">No exits yet. Add one in “Exits &amp; routing”.</div>';
   for(const e of ex){
@@ -154,8 +157,9 @@ function render(){
       ${e.active?`<span class="badge acc">active: ${esc(e.active)}</span>`:'<span class="badge bad">no active carrier</span>'}
       ${e.pinned?`<span class="badge">pinned: ${esc(e.pinned)}</span>`:'<span class="badge">automatic</span>'}
       <span class="muted">switches: ${e.switches}</span><span class="sp" style="flex:1"></span>
-      <button data-test="${esc(e.exit)}">Test now</button>
+      <button data-test="${esc(e.exit)}" title="speed-test every carrier now (counts against the budget)">Test now</button>
       ${e.pinned?`<button data-pin="${esc(e.exit)}" data-c="">Back to automatic</button>`:''}</h2>
+      <div class="muted" style="margin:-4px 0 10px">${speedLine(e.speed||{})}</div>
       <table><tr><th>carrier</th><th>state</th><th>download</th><th>upload</th><th>rtt</th><th>loss</th><th>speed test</th><th></th></tr>`;
     for(const c of e.carriers||[]){
       const act=c.name===e.active;
@@ -196,21 +200,37 @@ function renderRouting(ex){
       b.textContent='Saved ✓'; setTimeout(()=>b.textContent='Save routing',1500) }catch(e){ alert(e.message) } });
 }
 
+function speedLine(p){
+  if(!p.on) return 'Speed test: <b>off</b> (carriers chosen by latency; failover still works). Turn it on in Settings or with the button at the top.';
+  let t=`Speed test: <b>on</b> · ${(p.used_bytes/1e9).toFixed(2)} of ${(p.budget_bytes/1e9).toFixed(1)} GB used in the last 24h`;
+  if(p.per_round) t+=` · ${p.per_round} carrier${p.per_round>1?'s':''} (active first, others in turn) every ${esc(p.interval)}`;
+  if(p.next) t+=` · next ${new Date(p.next).toLocaleTimeString()}`;
+  if(p.note) t+=` · <span style="color:var(--warn)">${esc(p.note)}</span>`;
+  return t;
+}
+function curSettings(){ const s=state.settings; return {check_every:s.check_every,speed_test:s.speed_test,speed_every:s.speed_every,speed_bytes:s.speed_bytes,speed_budget_gb:s.speed_budget_gb,hysteresis:s.hysteresis,strategy:s.strategy} }
+async function toggleSpeed(){
+  if(!state) return; const body=curSettings(); body.speed_test=!body.speed_test;
+  try{ await api('/api/settings',{method:'POST',body:JSON.stringify(body)}); filled=false; refresh() }catch(e){ alert(e.message) }
+}
+$('#spt').onclick=toggleSpeed;
 let filled=false;
 function fillSettings(force){
   if(!state||(filled&&!force)) return; const s=state.settings; filled=true;
+  $('#so').value=s.speed_test?'1':'0'; $('#sg').value=s.speed_budget_gb;
   $('#sc').value=s.check_every; $('#ss').value=s.speed_every; $('#sb').value=s.speed_bytes; $('#sh').value=s.hysteresis; $('#st').value=s.strategy; cost();
 }
 function cost(){
-  const n=(state?.exits||[]).reduce((a,e)=>a+(e.carriers||[]).length,0);
-  const per=parseInt($('#sb').value||0); const every=$('#ss').value; let sec=60;
-  const m=every.match(/^(\d+)(s|m|h)$/); if(m) sec=+m[1]*({s:1,m:60,h:3600}[m[2]]);
-  const day=per*n*86400/sec/1e9;
-  $('#cost').textContent=`Speed tests use up to ≈ ${day.toFixed(1)} GB/day over the tunnels (${n} carriers × ${(per/1e6).toFixed(1)} MB every ${every}).`;
+  const nx=Math.max(1,(state?.exits||[]).length), g=+$('#sg').value||0, per=parseInt($('#sb').value||0)*1.3;
+  if($('#so').value==='0'){ $('#cost').textContent='Speed tests are off: no test traffic. Carriers are chosen by latency, and failover still works.'; return }
+  const every=$('#ss').value; let sec=60; const m=every.match(/^(\d+)(s|m|h)$/); if(m) sec=+m[1]*({s:1,m:60,h:3600}[m[2]]);
+  const fit=Math.floor(g*1e9/nx*sec/86400/Math.max(per,1));
+  $('#cost').textContent=`Speed tests never use more than ${g} GB/day (${(g/nx).toFixed(1)} GB per exit). Every ${every}, the active carrier plus `+
+    (fit>=2?`${fit-1} other(s) in turn`:`one other`)+` are tested (≈${(per/1e6).toFixed(1)} MB each incl. overhead)`+(fit<2?'; the interval is stretched to fit the budget.':'.');
 }
-['#sb','#ss'].forEach(s=>$(s).addEventListener('input',cost));
+['#sb','#ss','#sg','#so'].forEach(s=>{$(s).addEventListener('input',cost);$(s).addEventListener('change',cost)});
 $('#sv').onclick=async()=>{ $('#sm').className='msg';
-  try{ await api('/api/settings',{method:'POST',body:JSON.stringify({check_every:$('#sc').value,speed_every:$('#ss').value,speed_bytes:+$('#sb').value,hysteresis:+$('#sh').value,strategy:$('#st').value})});
+  try{ await api('/api/settings',{method:'POST',body:JSON.stringify({check_every:$('#sc').value,speed_test:$('#so').value==='1',speed_budget_gb:+$('#sg').value,speed_every:$('#ss').value,speed_bytes:+$('#sb').value,hysteresis:+$('#sh').value,strategy:$('#st').value})});
     $('#sm').className='msg ok'; $('#sm').textContent='Saved.'; filled=false }catch(e){ $('#sm').className='msg err'; $('#sm').textContent=e.message } };
 
 $('#ab').onclick=async()=>{ $('#am').className='msg';

@@ -1,0 +1,6 @@
+[submodule "lane/third_party/golden-gre"]
+	path = lane/third_party/golden-gre
+	url = https://github.com/LivingG0D/Golden-GRE
+[submodule "lane/third_party/khaymali"]
+	path = lane/third_party/khaymali
+	url = https://github.com/DevSorena/khaymali

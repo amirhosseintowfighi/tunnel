@@ -32,7 +32,7 @@ INV=$(grep -o 'FL1:[A-Za-z0-9_-]*' $T/wiz-exit.out | head -1); [ -n "$INV" ] || 
 ip netns exec lsrv $BIN run -c $T/exit.json > $T/exit.log 2>&1 &
 sleep 2
 echo "### 2. entry wizard with web panel"
-printf '2\n%s\nde\n1\n10.8.0.0/24\n1\n1m\ny\n0.0.0.0:8443\nn\nn\n' "$INV" | ip netns exec lcli $BIN setup -c $T/entry.json > $T/wiz-entry.out 2>&1
+printf '2\n%s\nde\n1\n10.8.0.0/24\n1\ny\n1m\n10\ny\n0.0.0.0:2244\nn\nn\n' "$INV" | ip netns exec lcli $BIN setup -c $T/entry.json > $T/wiz-entry.out 2>&1
 strip < $T/wiz-entry.out | grep -E '✔|✘|Panel:' | sed 's/password [0-9a-f]*/password <hidden>/'
 PASS=$(strip < $T/wiz-entry.out | grep -o 'password [0-9a-f]\{16\}' | awk '{print $2}')
 python3 - $T/entry.json <<'PY'
@@ -44,10 +44,10 @@ for i in $(seq 1 90); do grep -q 'ACTIVE carrier' $T/entry.log && break; sleep 1
 strip < $T/entry.log | grep -E 'is up|did not come up|ACTIVE|web panel'
 echo "### 3. panel"
 C="ip netns exec lcli curl -sk --max-time 5 -c $T/jar -b $T/jar"
-echo -n "  state before login: "; $C -o /dev/null -w '%{http_code}\n' https://10.0.1.2:8443/api/state
-echo -n "  login:              "; $C -o /dev/null -w '%{http_code}\n' -H 'X-FastLane: 1' -d "{\"user\":\"admin\",\"pass\":\"$PASS\"}" https://10.0.1.2:8443/api/login
-echo -n "  state:              "; $C https://10.0.1.2:8443/api/state | python3 -c "import json,sys;d=json.load(sys.stdin);e=d['exits'][0];print('active=',e['active'],'|',', '.join(f\"{c['name']}:{'up' if c['up'] else 'down'}:{c['down_mbps']:.0f}\" for c in e['carriers']))"
-echo -n "  page served:        "; $C https://10.0.1.2:8443/ | grep -c '<title>FastLane</title>'
+echo -n "  state before login: "; $C -o /dev/null -w '%{http_code}\n' https://10.0.1.2:2244/api/state
+echo -n "  login:              "; $C -o /dev/null -w '%{http_code}\n' -H 'X-FastLane: 1' -d "{\"user\":\"admin\",\"pass\":\"$PASS\"}" https://10.0.1.2:2244/api/login
+echo -n "  state:              "; $C https://10.0.1.2:2244/api/state | python3 -c "import json,sys;d=json.load(sys.stdin);e=d['exits'][0];print('active=',e['active'],'|',', '.join(f\"{c['name']}:{'up' if c['up'] else 'down'}:{c['down_mbps']:.0f}\" for c in e['carriers']))"
+echo -n "  page served:        "; $C https://10.0.1.2:2244/ | grep -c '<title>FastLane</title>'
 echo "### 4. block UDP/53 -> failover"
 ip netns exec lmid nft insert rule inet f fchain udp dport 53 drop
 ip netns exec lmid nft insert rule inet f fchain udp sport 53 drop
@@ -56,10 +56,10 @@ for i in $(seq 1 90); do [ $(grep -c 'ACTIVE carrier' $T/entry.log) -ge 2 ] && b
 echo "  switched after $(( $(date +%s)-t0 ))s"
 strip < $T/entry.log | grep -E 'stopped answering|ACTIVE' | tail -4
 echo "### 5. pin via panel, then back to automatic"
-$C -o /dev/null -w '  pin noise-icmp: %{http_code}\n' -H 'X-FastLane: 1' -d '{"carrier":"noise-icmp"}' https://10.0.1.2:8443/api/exits/de/pin
+$C -o /dev/null -w '  pin noise-icmp: %{http_code}\n' -H 'X-FastLane: 1' -d '{"carrier":"noise-icmp"}' https://10.0.1.2:2244/api/exits/de/pin
 sleep 5
-$C https://10.0.1.2:8443/api/state | python3 -c "import json,sys;e=json.load(sys.stdin)['exits'][0];print('  active=',e['active'],'pinned=',e.get('pinned'))"
-$C -o /dev/null -w '  unpin: %{http_code}\n' -H 'X-FastLane: 1' -d '{"carrier":""}' https://10.0.1.2:8443/api/exits/de/pin
+$C https://10.0.1.2:2244/api/state | python3 -c "import json,sys;e=json.load(sys.stdin)['exits'][0];print('  active=',e['active'],'pinned=',e.get('pinned'))"
+$C -o /dev/null -w '  unpin: %{http_code}\n' -H 'X-FastLane: 1' -d '{"carrier":""}' https://10.0.1.2:2244/api/exits/de/pin
 echo "### 6. user traffic follows the active carrier"
 ip -n lcli addr add 10.8.0.5/32 dev lo; ip -n lsrv addr add 203.0.113.9/32 dev lo
 # (ping cannot be used: the exit ignores echo requests while ICMP carriers run)
@@ -69,5 +69,14 @@ echo -n "  TCP 10.8.0.5 -> 203.0.113.9 via active carrier: "
 ip netns exec lcli iperf3 -c 203.0.113.9 -B 10.8.0.5 -t 3 -J 2>/dev/null | python3 -c "import json,sys
 try: print('OK, %.0f Mbit/s' % (json.load(sys.stdin)['end']['sum_received']['bits_per_second']/1e6))
 except Exception: print('fail')"
+echo "### 7. speed-test budget and on/off switch"
+SP(){ $C https://10.0.1.2:2244/api/state | python3 -c "import json,sys;d=json.load(sys.stdin);p=d['exits'][0]['speed'];print('on=%s used=%.1fMB budget=%.1fGB per_round=%s every=%s note=%s'%(p['on'],p['used_bytes']/1e6,p['budget_bytes']/1e9,p['per_round'],p['interval'],p.get('note','')))"; }
+echo "  $(SP)"
+SET(){ $C -o /dev/null -w '%{http_code}' -H 'X-FastLane: 1' -d "{\"check_every\":\"3s\",\"speed_test\":$1,\"speed_every\":\"30s\",\"speed_bytes\":2097152,\"speed_budget_gb\":10,\"hysteresis\":1.2,\"strategy\":\"fastest\"}" https://10.0.1.2:2244/api/settings; }
+echo "  turn off: $(SET false)"; sleep 4; a=$(SP); sleep 30; b=$(SP)
+echo "  $a"; echo "  after 30s: $b"
+[ "$(echo $a | grep -o 'used=[0-9.]*')" = "$(echo $b | grep -o 'used=[0-9.]*')" ] && echo "  no test traffic while off: OK" || echo "  no test traffic while off: FAIL"
+echo "  turn on: $(SET true)"; sleep 1; echo "  $(SP)"
+grep -q 'lower latency\|speed test false' $T/entry.log && echo "  log: $(strip < $T/entry.log | grep -E 'settings changed' | tail -1 | cut -c1-120)"
 echo "### final status"; ip netns exec lcli $BIN status | strip
 cp $T/entry.log /tmp/fl-entry.log

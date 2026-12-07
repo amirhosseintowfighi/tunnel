@@ -159,6 +159,7 @@ func (m *Manager) AddExit(e config.Exit) error {
 		return err
 	}
 	m.startExit(e)
+	m.resync()
 	m.logf("[panel] exit %s added", e.Name)
 	return nil
 }
@@ -184,6 +185,7 @@ func (m *Manager) RemoveExit(name string) error {
 		r.cancel()
 		<-r.done
 	}
+	m.resync()
 	m.logf("[panel] exit %s removed", name)
 	return err
 }
@@ -220,10 +222,27 @@ func (m *Manager) SetRouting(name string, sources, dests []string) error {
 
 type SettingsReq struct {
 	CheckEvery string  `json:"check_every"`
+	SpeedTest  bool    `json:"speed_test"`
 	SpeedEvery string  `json:"speed_every"`
 	SpeedBytes int     `json:"speed_bytes"`
+	BudgetGB   float64 `json:"speed_budget_gb"`
 	Hysteresis float64 `json:"hysteresis"`
 	Strategy   string  `json:"strategy"`
+}
+
+// resync pushes the settings to every supervisor (the daily speed budget is
+// shared by the exits, so it changes when exits are added or removed).
+func (m *Manager) resync() {
+	m.mu.Lock()
+	set := sup.SettingsFrom(*m.f.Client)
+	var ss []*sup.Sup
+	for _, x := range m.runs {
+		ss = append(ss, x.s)
+	}
+	m.mu.Unlock()
+	for _, s := range ss {
+		s.SetSettings(func(x *sup.Settings) { *x = set })
+	}
 }
 
 func (m *Manager) ApplySettings(r SettingsReq) error {
@@ -238,6 +257,9 @@ func (m *Manager) ApplySettings(r SettingsReq) error {
 	if r.SpeedBytes < 256<<10 || r.SpeedBytes > 100<<20 {
 		return errors.New("speed test size must be between 256 KB and 100 MB")
 	}
+	if r.BudgetGB < 0.1 || r.BudgetGB > 10000 {
+		return errors.New("daily speed-test budget must be between 0.1 and 10000 GB")
+	}
 	if r.Hysteresis < 1 || r.Hysteresis > 5 {
 		return errors.New("hysteresis must be between 1.0 and 5.0")
 	}
@@ -247,16 +269,12 @@ func (m *Manager) ApplySettings(r SettingsReq) error {
 	m.mu.Lock()
 	cl := m.f.Client
 	cl.CheckEvery, cl.SpeedEvery, cl.SpeedBytes, cl.Hysteresis, cl.Strategy = r.CheckEvery, r.SpeedEvery, r.SpeedBytes, r.Hysteresis, r.Strategy
+	on := r.SpeedTest
+	cl.SpeedTest, cl.SpeedBudget = &on, r.BudgetGB
 	err = m.save()
-	var ss []*sup.Sup
-	for _, x := range m.runs {
-		ss = append(ss, x.s)
-	}
 	m.mu.Unlock()
-	set := sup.SettingsFrom(*cl)
-	for _, s := range ss {
-		s.SetSettings(func(x *sup.Settings) { *x = set })
-	}
-	m.logf("[panel] settings changed: check %s, speed %s, %d bytes, hysteresis %.2f, %s", r.CheckEvery, r.SpeedEvery, r.SpeedBytes, r.Hysteresis, r.Strategy)
+	m.resync()
+	m.logf("[panel] settings changed: check %s, speed test %v every %s (%d bytes, budget %g GB/day), hysteresis %.2f, %s",
+		r.CheckEvery, r.SpeedTest, r.SpeedEvery, r.SpeedBytes, r.BudgetGB, r.Hysteresis, r.Strategy)
 	return err
 }

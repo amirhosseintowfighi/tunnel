@@ -78,6 +78,8 @@ type Client struct {
 	CheckEvery  string  `json:"check_every"`            // liveness probe of every carrier, default 10s
 	SpeedEvery  string  `json:"speed_every"`            // speed test of every live carrier, default 1m
 	SpeedBytes  int     `json:"speed_bytes"`            // cap per speed test, default 2 MB
+	SpeedTest   *bool   `json:"speed_test,omitempty"`   // automatic speed tests, default on
+	SpeedBudget float64 `json:"speed_budget_gb"`        // speed-test traffic per day, all exits together, default 10 GB
 	ReevalEvery string  `json:"reeval_every,omitempty"` // legacy, ignored
 	Hysteresis  float64 `json:"hysteresis"`             // challenger must be this much faster, default 1.2
 	Standby     *bool   `json:"standby,omitempty"`      // keep every carrier up (instant failover), default true
@@ -86,7 +88,7 @@ type Client struct {
 }
 
 type Panel struct {
-	Listen   string `json:"listen"` // e.g. 0.0.0.0:8443
+	Listen   string `json:"listen"` // e.g. 0.0.0.0:2244
 	User     string `json:"user"`
 	PassHash string `json:"pass_hash"` // bcrypt
 	CertPEM  string `json:"cert_pem,omitempty"`

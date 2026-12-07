@@ -3,6 +3,7 @@ package speed
 
 import (
 	"context"
+	"encoding/binary"
 	"io"
 	"net"
 	"time"
@@ -11,6 +12,8 @@ import (
 const Port = 7777
 
 // Serve answers 'D' (download) and 'U' (upload) tests: header = mode, seconds.
+// 'C' is a capped download: header = 'C', seconds, uint32 byte cap; the server
+// stops after the cap, so a test never sends more than asked for.
 func Serve(ctx context.Context, addr string) error {
 	l, err := net.Listen("tcp", addr)
 	if err != nil {
@@ -39,6 +42,19 @@ func Serve(ctx context.Context, addr string) error {
 						return
 					}
 				}
+			case 'C':
+				var cb [4]byte
+				if _, err := io.ReadFull(c, cb[:]); err != nil {
+					return
+				}
+				left := int64(binary.BigEndian.Uint32(cb[:]))
+				for left > 0 && time.Now().Before(end) {
+					n := min(left, int64(len(buf)))
+					if _, err := c.Write(buf[:n]); err != nil {
+						return
+					}
+					left -= n
+				}
 			case 'U':
 				io.Copy(io.Discard, c)
 			}
@@ -51,18 +67,39 @@ func Measure(dst string, secs int, mode byte) (float64, error) { return MeasureC
 
 // MeasureCap is Measure that stops after maxBytes (0 = no cap).
 func MeasureCap(dst string, secs int, mode byte, maxBytes int64) (float64, error) {
+	v, _, err := measure(dst, secs, mode, maxBytes)
+	return v, err
+}
+
+// Download measures download speed, asking the server to send at most maxBytes.
+// It also returns how many bytes went through, for budgeting. Exits running an
+// older FastLane do not know the capped mode; then it falls back to a plain
+// download that the client cuts off at maxBytes.
+func Download(dst string, secs int, maxBytes int64) (float64, int64, error) {
+	v, n, err := measure(dst, secs, 'C', maxBytes)
+	if n == 0 && err == io.ErrUnexpectedEOF {
+		return measure(dst, secs, 'D', maxBytes)
+	}
+	return v, n, err
+}
+
+func measure(dst string, secs int, mode byte, maxBytes int64) (float64, int64, error) {
 	c, err := net.DialTimeout("tcp", dst, 5*time.Second)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	defer c.Close()
 	c.SetDeadline(time.Now().Add(time.Duration(secs)*time.Second + 8*time.Second))
-	if _, err = c.Write([]byte{mode, byte(secs)}); err != nil {
-		return 0, err
+	hdr := []byte{mode, byte(secs)}
+	if mode == 'C' {
+		hdr = binary.BigEndian.AppendUint32(hdr, uint32(min(maxBytes, 1<<31)))
+	}
+	if _, err = c.Write(hdr); err != nil {
+		return 0, 0, err
 	}
 	start := time.Now()
 	var n int64
-	if mode == 'D' {
+	if mode == 'D' || mode == 'C' {
 		var r io.Reader = c
 		if maxBytes > 0 {
 			r = io.LimitReader(c, maxBytes)
@@ -80,9 +117,9 @@ func MeasureCap(dst string, secs int, mode byte, maxBytes int64) (float64, error
 	}
 	el := time.Since(start).Seconds()
 	if el <= 0 || n == 0 {
-		return 0, io.ErrUnexpectedEOF
+		return 0, n, io.ErrUnexpectedEOF
 	}
-	return float64(n) * 8 / el / 1e6, nil
+	return float64(n) * 8 / el / 1e6, n, nil
 }
 
 // Probe checks reachability through a tunnel without ICMP (ICMP carriers need

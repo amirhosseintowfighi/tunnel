@@ -19,8 +19,8 @@ I1=$(grep -o 'FL1:[A-Za-z0-9_-]*' $T/w1.out | head -1); I2=$(grep -o 'FL1:[A-Za-
 ip netns exec lsrv1 $BIN run -c $T/e1.json > $T/x1.log 2>&1 &
 ip netns exec lsrv2 $BIN run -c $T/e2.json > $T/x2.log 2>&1 &
 sleep 2
-printf '2\n%s\nde\n1\n10.8.0.0/24\n1\n1m\nn\nn\nn\n' "$I1" | ip netns exec lcli $BIN setup -c $T/entry.json > $T/we1.out 2>&1
-printf '2\n%s\nnl\n1\n10.8.1.0/24\n1\n1m\nn\nn\nn\n' "$I2" | ip netns exec lcli $BIN setup -c $T/entry.json > $T/we2.out 2>&1
+printf '2\n%s\nde\n1\n10.8.0.0/24\n1\ny\n1m\n10\nn\nn\nn\n' "$I1" | ip netns exec lcli $BIN setup -c $T/entry.json > $T/we1.out 2>&1
+printf '2\n%s\nnl\n1\n10.8.1.0/24\n1\ny\n1m\n10\nn\nn\nn\n' "$I2" | ip netns exec lcli $BIN setup -c $T/entry.json > $T/we2.out 2>&1
 echo "entry config exits: $(python3 -c "import json;print([e['name'] for e in json.load(open('$T/entry.json'))['client']['exits']])")"
 ip netns exec lcli $BIN run -c $T/entry.json > $T/entry.log 2>&1 &
 for i in $(seq 1 90); do [ $(grep -c 'ACTIVE carrier' $T/entry.log) -ge 2 ] && break; sleep 1; done

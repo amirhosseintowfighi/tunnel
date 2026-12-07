@@ -33,6 +33,8 @@ import (
 	"lane/internal/tun"
 )
 
+var popts = PumpOpts{Keepalive: 5 * time.Second, Idle: 25 * time.Second}
+
 const Path = "/api/v2/sync"
 
 func token(secret []byte, ts int64) string {
@@ -75,21 +77,61 @@ func NewCert(host string) (tls.Certificate, string, error) {
 	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: k}, hex.EncodeToString(sum[:]), nil
 }
 
+// PumpOpts tunes Pump. Zero values disable keepalive/idle handling.
+type PumpOpts struct{ Keepalive, Idle time.Duration }
+
 // Pump moves length-prefixed IP packets between the stream and the device.
-func Pump(ctx context.Context, c net.Conn, br *bufio.Reader, dev tun.Device) error {
-	errc := make(chan error, 2)
-	go func() {
-		buf := make([]byte, 65536)
-		for {
-			n, err := dev.Read(buf)
-			if err != nil {
-				errc <- err
-				return
+// A zero-length frame is a keepalive.
+func Pump(ctx context.Context, c net.Conn, br *bufio.Reader, dev tun.Device, o ...PumpOpts) error {
+	var opt PumpOpts
+	if len(o) > 0 {
+		opt = o[0]
+	}
+	errc := make(chan error, 3)
+	var in <-chan []byte
+	if pk, ok := dev.(tun.Packeter); ok {
+		in = pk.Packets()
+	} else {
+		ch := make(chan []byte, 64)
+		go func() {
+			buf := make([]byte, 65536)
+			for {
+				n, err := dev.Read(buf)
+				if err != nil {
+					close(ch)
+					return
+				}
+				ch <- append([]byte(nil), buf[:n]...)
 			}
-			f := make([]byte, 2+n)
-			binary.BigEndian.PutUint16(f, uint16(n))
-			copy(f[2:], buf[:n])
-			if _, err = c.Write(f); err != nil {
+		}()
+		in = ch
+	}
+	var ka <-chan time.Time
+	if opt.Keepalive > 0 {
+		t := time.NewTicker(opt.Keepalive)
+		defer t.Stop()
+		ka = t.C
+	}
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		for {
+			var f []byte
+			select {
+			case <-stop:
+				return
+			case <-ka:
+				f = []byte{0, 0}
+			case p, ok := <-in:
+				if !ok {
+					errc <- io.EOF
+					return
+				}
+				f = make([]byte, 2+len(p))
+				binary.BigEndian.PutUint16(f, uint16(len(p)))
+				copy(f[2:], p)
+			}
+			if _, err := c.Write(f); err != nil {
 				errc <- err
 				return
 			}
@@ -99,11 +141,19 @@ func Pump(ctx context.Context, c net.Conn, br *bufio.Reader, dev tun.Device) err
 		var h [2]byte
 		buf := make([]byte, 65536)
 		for {
+			if opt.Idle > 0 {
+				if d, ok := c.(interface{ SetReadDeadline(time.Time) error }); ok {
+					d.SetReadDeadline(time.Now().Add(opt.Idle))
+				}
+			}
 			if _, err := io.ReadFull(br, h[:]); err != nil {
 				errc <- err
 				return
 			}
 			n := int(binary.BigEndian.Uint16(h[:]))
+			if n == 0 {
+				continue
+			}
 			if _, err := io.ReadFull(br, buf[:n]); err != nil {
 				errc <- err
 				return
@@ -150,7 +200,7 @@ func Serve(ctx context.Context, l net.Listener, cert tls.Certificate, secret []b
 			c.SetDeadline(time.Time{})
 			fmt.Fprint(c, "HTTP/1.1 200 OK\r\nServer: nginx\r\nContent-Type: application/octet-stream\r\nConnection: close\r\n\r\n")
 			logf("web session from %s", c.RemoteAddr())
-			Pump(ctx, c, br, dev)
+			Pump(ctx, c, br, dev, popts)
 		}()
 	}
 }
@@ -190,5 +240,5 @@ func Dial(ctx context.Context, addr, sni, pin string, secret []byte, dev tun.Dev
 		uc.Close()
 		return errors.New("server returned decoy (bad secret?)")
 	}
-	return Pump(ctx, uc, br, dev)
+	return Pump(ctx, uc, br, dev, popts)
 }

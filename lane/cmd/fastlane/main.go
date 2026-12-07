@@ -1,153 +1,71 @@
-// fastlane: Rakhsh-style L3 UDP tunnel (TUN <-> facade-shaped datagrams,
-// Noise IK). Usage:
+// FastLane: multi-carrier tunnel manager.
 //
-//	fastlane genkey
-//	fastlane server -listen :5353 -key HEX -allow CLIENTPUB[,..] -facade dns,udp -tun fl0
-//	fastlane client -server HOST:5353 -key HEX -server-pub HEX -facade dns,udp -tun fl0
+//	fastlane            interactive setup wizard
+//	fastlane run        run the configured exit server or entry supervisor
+//	fastlane probe      measure every carrier once (use --invite on a test machine)
+//	fastlane status     show what the supervisor is doing
+//	fastlane invite     create another client invite on an exit
 package main
 
 import (
 	"context"
-	"encoding/hex"
-	"flag"
 	"fmt"
 	"log"
-	"net"
 	"os"
 	"os/signal"
-	"strings"
+	"syscall"
 
-	"crypto/tls"
-	"github.com/flynn/noise"
-
-	"lane/internal/facade"
-	"lane/internal/link"
-	"lane/internal/rakhsh"
-	"lane/internal/secure"
-	"lane/internal/tun"
+	"lane/internal/ui"
 )
 
-func main() {
-	if len(os.Args) < 2 {
-		log.Fatal("usage: fastlane genkey|server|client")
-	}
-	if os.Args[1] == "gencert" { // fastlane gencert PREFIX  -> PREFIX.crt/.key, prints pin
-		if len(os.Args) < 3 {
-			log.Fatal("usage: fastlane gencert PREFIX")
-		}
-		pin, err := rakhsh.GenCert(os.Args[2])
-		if err != nil {
-			log.Fatal(err)
-		}
-		fmt.Println("pin", pin)
-		return
-	}
-	if os.Args[1] == "genkey" {
-		k, _ := secure.GenerateKey()
-		fmt.Printf("private %x\npublic  %x\n", k.Private, k.Public)
-		return
-	}
-	fs := flag.NewFlagSet(os.Args[1], flag.ExitOnError)
-	listen := fs.String("listen", ":5353", "server listen addr")
-	remote := fs.String("server", "", "server host:port (client)")
-	key := fs.String("key", "", "own private key hex")
-	spub := fs.String("server-pub", "", "server public key hex (client)")
-	allow := fs.String("allow", "", "comma separated client public keys (server)")
-	fac := fs.String("facade", "dns,udp", "facades in preference order: dns,udp")
-	tname := fs.String("tun", "fl0", "tun device name")
-	pad := fs.Int("pad", 32, "max random padding")
-	proto := fs.String("proto", "rakhsh", "rakhsh (UDP+DTLS+KCP+FEC+TUN) | facade (Noise + DNS/UDP facades)")
-	certp := fs.String("cert", "", "rakhsh: path prefix of PREFIX.crt/.key")
-	peerPin := fs.String("peer-pin", "", "rakhsh: peer cert pin(s), comma separated")
-	fs.Parse(os.Args[2:])
-	if *proto == "rakhsh" {
-		runRakhsh(os.Args[1], *listen, *remote, *certp, *peerPin, *tname)
-		return
-	}
+const defaultConfig = "/etc/fastlane/config.json"
+const statusDir = "/run/fastlane"
 
-	if *key == "" && *proto != "facade" {
-		log.Fatal("unknown -proto")
-	}
-	priv, err := hex.DecodeString(*key)
-	if err != nil || len(priv) != 32 {
-		log.Fatal("bad -key")
-	}
-	pub, err := secure.PublicFromPrivate(priv)
-	if err != nil {
-		log.Fatal(err)
-	}
-	cfg := link.Config{Static: noise.DHKey{Private: priv, Public: pub}, MaxPad: *pad}
-	for _, n := range strings.Split(*fac, ",") {
-		switch n {
-		case "dns":
-			cfg.Facades = append(cfg.Facades, &facade.DNS{})
-		case "udp":
-			cfg.Facades = append(cfg.Facades, facade.Raw{})
-		default:
-			log.Fatalf("unknown facade %q", n)
-		}
-	}
-	dev, err := tun.Open(*tname)
-	if err != nil {
-		log.Fatal("tun: ", err)
-	}
-	cfg.Dev = dev
-	switch os.Args[1] {
-	case "server":
-		cfg.Server = true
-		for _, a := range strings.Split(*allow, ",") {
-			b, err := hex.DecodeString(a)
-			if err != nil || len(b) != 32 {
-				log.Fatalf("bad allow key %q", a)
-			}
-			cfg.Allowed = append(cfg.Allowed, b)
-		}
-		cfg.Conn, err = net.ListenPacket("udp", *listen)
-	case "client":
-		cfg.PeerPub, err = hex.DecodeString(*spub)
-		if err != nil || len(cfg.PeerPub) != 32 {
-			log.Fatal("bad -server-pub")
-		}
-		cfg.Remote, err = net.ResolveUDPAddr("udp", *remote)
-		if err == nil {
-			cfg.Conn, err = net.ListenPacket("udp", ":0")
-		}
-	default:
-		log.Fatal("unknown mode")
-	}
-	if err != nil {
-		log.Fatal(err)
-	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
-	log.Println(link.New(cfg).Run(ctx))
+func usage() {
+	fmt.Print(`FastLane - multi-carrier tunnel manager
+
+  fastlane [setup]                      interactive wizard (exit server / entry / tester)
+  fastlane run    [-c config]           run exit server or entry supervisor (systemd uses this)
+  fastlane probe  [-c config | --invite FL1:... ] [--isp NAME] [--out report.json]
+  fastlane status                       show active carrier, speeds, switches
+  fastlane invite NAME [-c config]      (exit) add another client, print its invite
+  fastlane service [-c config]          install + start the systemd unit
+`)
 }
 
-func runRakhsh(mode, listen, remote, certp, peerPin, tname string) {
-	cert, err := tls.LoadX509KeyPair(certp+".crt", certp+".key")
-	if err != nil {
-		log.Fatal("cert: ", err)
+func main() {
+	cmd := "setup"
+	args := os.Args[1:]
+	if len(args) > 0 {
+		cmd, args = args[0], args[1:]
 	}
-	dev, err := tun.Open(tname)
-	if err != nil {
-		log.Fatal("tun: ", err)
-	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
-	switch mode {
-	case "server":
-		la, err := net.ResolveUDPAddr("udp", listen)
-		if err != nil {
-			log.Fatal(err)
-		}
-		log.Println(rakhsh.RunServer(ctx, la, cert, strings.Split(peerPin, ","), dev, log.Printf))
-	case "client":
-		ra, err := net.ResolveUDPAddr("udp", remote)
-		if err != nil {
-			log.Fatal(err)
-		}
-		log.Println(rakhsh.RunClient(ctx, ra, cert, peerPin, dev, log.Printf))
+	log.SetFlags(log.Ltime)
+	switch cmd {
+	case "setup":
+		wizard(args)
+	case "run":
+		cmdRun(args)
+	case "probe":
+		cmdProbe(args)
+	case "status":
+		cmdStatus()
+	case "invite":
+		cmdInvite(args)
+	case "service":
+		cmdService(args)
+	case "help", "-h", "--help":
+		usage()
 	default:
-		log.Fatal("unknown mode")
+		usage()
+		os.Exit(2)
 	}
+}
+
+func sigctx() (context.Context, context.CancelFunc) {
+	return signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+}
+
+func die(f string, a ...any) {
+	ui.Fail(f, a...)
+	os.Exit(1)
 }

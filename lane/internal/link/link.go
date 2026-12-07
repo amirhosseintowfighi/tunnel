@@ -33,8 +33,9 @@ const (
 type Config struct {
 	Server   bool
 	Static   noise.DHKey
-	PeerPub  []byte   // client: server public key
-	Allowed  [][]byte // server: permitted client keys
+	PeerPub  []byte                // client: server public key
+	Allowed  [][]byte              // server: permitted client keys (static list)
+	Allow    func(pub []byte) bool // server: dynamic check, used in addition to Allowed
 	Conn     net.PacketConn
 	Remote   net.Addr // client only
 	Facades  []facade.Facade
@@ -85,15 +86,23 @@ func (l *Link) Facade() string {
 	return l.fac.Name()
 }
 
-func (l *Link) Run(ctx context.Context) error {
+// RunNoClose is Run without closing the socket and device on shutdown (the
+// caller owns them, e.g. across reconnects).
+func (l *Link) RunNoClose(ctx context.Context) error { return l.run(ctx, false) }
+
+func (l *Link) Run(ctx context.Context) error { return l.run(ctx, true) }
+
+func (l *Link) run(ctx context.Context, closeOnDone bool) error {
 	errc := make(chan error, 3)
 	go func() { errc <- l.rxLoop() }()
-	go func() { errc <- l.devLoop() }()
+	go func() { errc <- l.devLoop(ctx) }()
 	go l.timers(ctx)
 	select {
 	case <-ctx.Done():
-		l.c.Conn.Close()
-		l.c.Dev.Close()
+		if closeOnDone {
+			l.c.Conn.Close()
+			l.c.Dev.Close()
+		}
 		return ctx.Err()
 	case err := <-errc:
 		return err
@@ -176,20 +185,36 @@ func (l *Link) sendData(sess *secure.Session, f facade.Facade, to net.Addr, kind
 	}
 }
 
-func (l *Link) devLoop() error {
+func (l *Link) devLoop(ctx context.Context) error {
+	handle := func(p []byte) {
+		l.mu.Lock()
+		sess, peer, fac := l.sess, l.peer, l.fac
+		l.mu.Unlock()
+		if sess == nil || len(p) > l.c.MaxFrame {
+			return
+		}
+		l.sendData(sess, fac, peer, kindIP, p)
+	}
+	if pk, ok := l.c.Dev.(tun.Packeter); ok {
+		for {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case p, ok := <-pk.Packets():
+				if !ok {
+					return net.ErrClosed
+				}
+				handle(p)
+			}
+		}
+	}
 	buf := make([]byte, 65536)
 	for {
 		n, err := l.c.Dev.Read(buf)
 		if err != nil {
 			return err
 		}
-		l.mu.Lock()
-		sess, peer, fac := l.sess, l.peer, l.fac
-		l.mu.Unlock()
-		if sess == nil || n > l.c.MaxFrame {
-			continue
-		}
-		l.sendData(sess, fac, peer, kindIP, buf[:n])
+		handle(buf[:n])
 	}
 }
 
@@ -211,6 +236,9 @@ func ipLen(p []byte) int {
 }
 
 func (l *Link) allowed(pub []byte) bool {
+	if l.c.Allow != nil && l.c.Allow(pub) {
+		return true
+	}
 	for _, a := range l.c.Allowed {
 		if string(a) == string(pub) {
 			return true

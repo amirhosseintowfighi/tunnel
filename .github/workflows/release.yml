@@ -3,12 +3,12 @@ name: release
 # Push a tag like v1.0.0 and this builds FastLane (with the bundled Golden-GRE,
 # khaymali and Lightway) for linux amd64/arm64 and publishes a GitHub release with the
 # tarballs, SHA256SUMS and install.sh.
-# Pushes to claude/* branches run the same build without publishing, so the
+# Branch pushes run the same build without publishing, so the
 # workflow is known to pass before a tag is made.
 on:
   push:
     tags: ['v*']
-    branches: ['claude/**']
+    branches: ['**']
 
 permissions:
   contents: write

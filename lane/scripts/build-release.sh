@@ -34,7 +34,11 @@ KH="$S/kernel-headers"; mkdir -p "$KH"
 for d in linux asm-generic; do ln -s /usr/include/$d "$KH/$d"; done
 ln -s "/usr/include/$(gcc -dumpmachine)/asm" "$KH/asm"
 RTU=${RT//-/_}
-export "CC_$RTU=musl-gcc" "CFLAGS_$RTU=-isystem $KH"
+MCF="-isystem $KH"
+# Ubuntu's aarch64 gcc defaults to outline atomics, whose libgcc helper needs
+# glibc's __getauxval (missing in musl); inline the atomics instead.
+[ "$A" = arm64 ] && MCF="$MCF -mno-outline-atomics"
+export "CC_$RTU=musl-gcc" "CFLAGS_$RTU=$MCF"
 
 echo "==> khaymali"
 TC=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' $KM/rust-toolchain.toml)

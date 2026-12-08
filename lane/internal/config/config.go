@@ -3,9 +3,13 @@
 package config
 
 import (
+	"bytes"
+	"compress/flate"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"strings"
 )
@@ -139,25 +143,65 @@ func (f *File) Save(path string) error {
 	return os.WriteFile(path, b, 0o600)
 }
 
-const invitePrefix = "FL1:"
+// Invites are "FL2:" + base64url(deflate(JSON)). The older "FL1:" form
+// (uncompressed JSON) is still accepted. Compression keeps invites well under
+// the ~4096 characters a terminal accepts on one input line.
+const (
+	invitePrefix   = "FL2:"
+	invitePrefixV1 = "FL1:"
+)
 
 func EncodeInvite(e Exit) string {
 	b, _ := json.Marshal(e)
-	return invitePrefix + base64.RawURLEncoding.EncodeToString(b)
+	var z bytes.Buffer
+	w, _ := flate.NewWriter(&z, flate.BestCompression)
+	w.Write(b)
+	w.Close()
+	return invitePrefix + base64.RawURLEncoding.EncodeToString(z.Bytes())
+}
+
+// CleanInvite removes whatever a messenger or terminal may have added to a
+// pasted invite: spaces, line breaks, quotes and other stray characters.
+func CleanInvite(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.Index(s, "FL"); i > 0 {
+		s = s[i:]
+	}
+	var o strings.Builder
+	for i, r := range s {
+		switch {
+		case r >= 'A' && r <= 'Z', r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '-', r == '_':
+			o.WriteRune(r)
+		case r == ':' && i == 3:
+			o.WriteRune(r)
+		}
+	}
+	return o.String()
 }
 
 func DecodeInvite(s string) (Exit, error) {
-	s = strings.TrimSpace(s)
-	if !strings.HasPrefix(s, invitePrefix) {
-		return Exit{}, errors.New("not a FastLane invite (must start with FL1:)")
-	}
-	b, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(s, invitePrefix))
-	if err != nil {
-		return Exit{}, err
+	s = CleanInvite(s)
+	var b []byte
+	var err error
+	switch {
+	case strings.HasPrefix(s, invitePrefix):
+		z, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(s, invitePrefix))
+		if err != nil {
+			return Exit{}, fmt.Errorf("invite is damaged or incomplete (%v)", err)
+		}
+		if b, err = io.ReadAll(io.LimitReader(flate.NewReader(bytes.NewReader(z)), 1<<20)); err != nil {
+			return Exit{}, errors.New("invite is incomplete: copy the whole FL2:... string again")
+		}
+	case strings.HasPrefix(s, invitePrefixV1):
+		if b, err = base64.RawURLEncoding.DecodeString(strings.TrimPrefix(s, invitePrefixV1)); err != nil {
+			return Exit{}, fmt.Errorf("invite is damaged or incomplete (%v)", err)
+		}
+	default:
+		return Exit{}, errors.New("not a FastLane invite (must start with FL2: or FL1:)")
 	}
 	var e Exit
 	if err = json.Unmarshal(b, &e); err != nil {
-		return Exit{}, err
+		return Exit{}, errors.New("invite is incomplete or damaged: copy the whole string again")
 	}
 	if e.Host == "" || len(e.Carriers) == 0 {
 		return Exit{}, errors.New("invite has no host/carriers")

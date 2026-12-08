@@ -59,7 +59,7 @@ curl -fsSL https://github.com/amirhosseintowfighi/tunnel/releases/latest/downloa
 ```bash
 sudo fastlane          # choose "Exit server", accept the defaults
 ```
-At the end it prints an **invite**, a long string that starts with `FL1:`. Copy it.
+At the end it prints an **invite**, a long string that starts with `FL2:`. Copy it.
 
 **Iran server (entry):**
 ```bash
@@ -130,7 +130,7 @@ manual install above.
 Before you set up the real entry, someone inside Iran can test which tunnels work on their ISP.
 It doesn't install a service or change routing for good:
 ```bash
-sudo fastlane probe --invite 'FL1:...' --isp "MCI Tehran"
+sudo fastlane probe --invite 'FL2:...' --isp "MCI Tehran"
 ```
 It brings up every tunnel in the invite and measures latency, loss and download/upload speed. It prints
 ✔ or ✘ for each tunnel and writes `fastlane-report.json`. The report holds only measurements, no keys;
@@ -164,7 +164,9 @@ Choose **Exit server**. The wizard asks:
 
 At the end you get:
 1. **The list of ports to open** in your firewall or your provider's panel.
-2. **The invite** `FL1:...`. It contains the keys for this client: send it over a private channel.
+2. **The invite** `FL2:...`. It contains the keys for this client: send it over a private channel.
+   It's a single long line. If a messenger wraps it, that's fine: line breaks and spaces are removed when
+   you paste. You can also save it to a file and give the wizard the file's path.
    An invite only holds addresses, keys and settings; it can never make the other server run a command.
 
 > If you enable any ICMP tunnel (`fastlane-icmp`, `noise-icmp`, `golden-gre`), this server **stops answering
@@ -199,7 +201,7 @@ Choose **Entry**. The wizard asks:
 
 | Question | What to enter |
 |---|---|
-| Invite | Paste the `FL1:...` string from the exit |
+| Invite | Paste the `FL2:...` string from the exit |
 | Local name for this exit | A short name such as `de`, `nl` or `us` |
 | Which traffic should use this exit | See [Sending your users through the tunnel](#7-sending-your-users-through-the-tunnel) |
 | Strategy | `fastest` (recommended) or `ordered` (always the first working tunnel in the list) |
@@ -352,7 +354,7 @@ sudo fastlane panel-passwd && sudo systemctl restart fastlane
 | `fastlane` or `fastlane setup` | both | interactive wizard (exit / entry / tester) |
 | `fastlane run [-c FILE]` | both | runs the exit server or the entry supervisor; systemd uses this |
 | `fastlane status` | entry | active tunnel, speeds, switches, the state of every tunnel |
-| `fastlane probe --invite FL1:... [--isp NAME] [--out FILE]` | anywhere | one-time test of every tunnel in an invite |
+| `fastlane probe --invite FL2:... [--isp NAME] [--out FILE]` | anywhere | one-time test of every tunnel in an invite |
 | `fastlane probe [-c FILE] [-exit NAME]` | entry | the same, for exits already in the config |
 | `fastlane invite NAME [-c FILE]` | exit | creates another client and prints its invite (reloads the service) |
 | `fastlane service [-c FILE]` | both | installs and starts the systemd service `fastlane.service` |
@@ -428,6 +430,7 @@ sudo sysctl -w net.ipv4.icmp_echo_ignore_all=0     # exit only: answer ping agai
 
 | Problem | What to check |
 |---|---|
+| `unexpected end of JSON input` or "invite is incomplete" when pasting the invite | The invite was cut off. Versions before v1.0.2 read at most 4096 characters per line from the terminal, and long invites are longer than that. Upgrade both servers and make a new invite (new invites are about half as long). With the old version, run `stty -icanon; sudo fastlane; stty icanon`. From v1.0.2 the wizard also accepts the path of a file containing the invite. |
 | No tunnel comes up at all | Is the service running on the exit (`systemctl status fastlane`)? Are the ports open in the provider's firewall? Did both servers install the same version? |
 | `fastlane-dns` / `noise-dns` / `sayeh-dns` don't work | Something else is using UDP 53 on the exit: `ss -ulpn 'sport = :53'`. Disable `systemd-resolved`'s stub listener or the other DNS service. |
 | ICMP tunnels don't work | Some providers block ICMP. Make sure ping to the exit is allowed in their firewall. |

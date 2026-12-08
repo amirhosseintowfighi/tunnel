@@ -28,7 +28,7 @@ NFT
 strip(){ sed 's/\x1b\[[0-9;]*m//g'; }
 echo "### 1. exit wizard: fastlane, fastlane-dns, sayeh-dns, noise-dns, noise-icmp"
 printf '1\n10.0.2.2\n1\n1,2,5,6,7\n\ny\ns0\nentry\nn\n' | ip netns exec lsrv $BIN setup -c $T/exit.json > $T/wiz-exit.out 2>&1
-INV=$(grep -o 'FL1:[A-Za-z0-9_-]*' $T/wiz-exit.out | head -1); [ -n "$INV" ] || { strip < $T/wiz-exit.out | tail; exit 1; }
+INV=$(grep -o 'FL[12]:[A-Za-z0-9_-]*' $T/wiz-exit.out | head -1); [ -n "$INV" ] || { strip < $T/wiz-exit.out | tail; exit 1; }
 ip netns exec lsrv $BIN run -c $T/exit.json > $T/exit.log 2>&1 &
 sleep 2
 echo "### 2. entry wizard with web panel"

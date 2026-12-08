@@ -253,7 +253,7 @@ func inviteFor(s *config.Server, id config.Identity) string {
 
 func printInvite(s *config.Server, id config.Identity) {
 	fmt.Printf("\n%s%sInvite for client %q%s %s(contains private keys - send it over a secure channel)%s\n\n%s\n\n", ui.Bold, ui.Green, id.Name, ui.Reset, ui.Dim, ui.Reset, inviteFor(s, id))
-	ui.Info("On the Iran side run: fastlane setup  -> Entry   (or: sudo fastlane probe --invite 'FL1:...')")
+	ui.Info("On the Iran side run: fastlane setup  -> Entry   (or: sudo fastlane probe --invite 'FL2:...')")
 	ui.Info("Note: one client at a time per exit; a tester should use its own exit instance.")
 }
 
@@ -299,7 +299,7 @@ func wizardEntry(path string, existing *config.File) {
 	ui.Step(1, total, "Exit invite")
 	var e config.Exit
 	for {
-		inv := ui.Ask("Paste the invite (FL1:...) from the exit server", "")
+		inv := ui.AskLong("Paste the invite (FL2:...) from the exit server, or the path of a file holding it")
 		var err error
 		if e, err = config.DecodeInvite(inv); err != nil {
 			ui.Fail("%v", err)
@@ -413,7 +413,7 @@ func splitList(s string) []string {
 
 func wizardTester() {
 	ui.Step(1, 2, "Invite")
-	inv := ui.Ask("Paste the invite (FL1:...) you were given", "")
+	inv := ui.AskLong("Paste the invite (FL2:...) you were given, or the path of a file holding it")
 	isp := ui.Ask("Your ISP and city (goes into the report)", "")
 	ui.Step(2, 2, "Measuring")
 	cmdProbe([]string{"--invite", inv, "--isp", isp, "--out", "fastlane-report.json"})

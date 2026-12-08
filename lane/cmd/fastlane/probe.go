@@ -26,7 +26,7 @@ type report struct {
 // cmdProbe measures every carrier once. It is what the tester inside Iran runs.
 func cmdProbe(args []string) {
 	fs, cp := cfgFlag("probe", args)
-	inv := fs.String("invite", "", "FL1:... invite (no config needed)")
+	inv := fs.String("invite", "", "FL2:... invite (no config needed)")
 	isp := fs.String("isp", "", "your ISP / city, for the report")
 	out := fs.String("out", "fastlane-report.json", "report file")
 	only := fs.String("exit", "", "only this exit (entry config)")

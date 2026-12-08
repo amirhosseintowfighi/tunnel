@@ -33,7 +33,7 @@ names=['fastlane','fastlane-dns','fastlane-icmp','sayeh','sayeh-dns','noise-dns'
 print(','.join(str(i+1) for i,n in enumerate(names) if n not in ('golden-gre','gre')))")
 # answers: type, host, index, carriers, ports(fastlane,sayeh,web,lightway,khaymali,vxlan), sni, NAT, iface, client, entry ip, service
 printf '1\n10.0.2.2\n1\n%s\n\n\n\n\n\n\n\ny\ns0\nentry\n10.0.1.2\nn\n' "$SEL" | ip netns exec lsrv $BIN setup -c $T/exit.json > $T/wiz-exit.out 2>&1
-INV=$(grep -o 'FL1:[A-Za-z0-9_-]*' $T/wiz-exit.out | head -1)
+INV=$(grep -o 'FL[12]:[A-Za-z0-9_-]*' $T/wiz-exit.out | head -1)
 [ -n "$INV" ] || { sed 's/\x1b\[[0-9;]*m//g' $T/wiz-exit.out | tail -30; exit 1; }
 ip netns exec lsrv $BIN run -c $T/exit.json > $T/exit.log 2>&1 &
 sleep 3

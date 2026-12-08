@@ -29,7 +29,7 @@ func usage() {
 
   fastlane [setup]                      interactive wizard (exit server / entry / tester)
   fastlane run    [-c config]           run exit server or entry supervisor (systemd uses this)
-  fastlane probe  [-c config | --invite FL1:... ] [--isp NAME] [--out report.json]
+  fastlane probe  [-c config | --invite FL2:... ] [--isp NAME] [--out report.json]
   fastlane status                       show active carrier, speeds, switches
   fastlane invite NAME [-c config]      (exit) add another client, print its invite
   fastlane service [-c config]          install + start the systemd unit

@@ -15,7 +15,7 @@ done
 # exit 1: noise-dns only; exit 2: fastlane + noise-dns
 printf '1\n10.0.2.2\n1\n6\ny\ns1\nentry\nn\n' | ip netns exec lsrv1 $BIN setup -c $T/e1.json > $T/w1.out 2>&1
 printf '1\n10.0.3.2\n2\n1,6\n\ny\ns2\nentry\nn\n' | ip netns exec lsrv2 $BIN setup -c $T/e2.json > $T/w2.out 2>&1
-I1=$(grep -o 'FL1:[A-Za-z0-9_-]*' $T/w1.out | head -1); I2=$(grep -o 'FL1:[A-Za-z0-9_-]*' $T/w2.out | head -1)
+I1=$(grep -o 'FL[12]:[A-Za-z0-9_-]*' $T/w1.out | head -1); I2=$(grep -o 'FL[12]:[A-Za-z0-9_-]*' $T/w2.out | head -1)
 ip netns exec lsrv1 $BIN run -c $T/e1.json > $T/x1.log 2>&1 &
 ip netns exec lsrv2 $BIN run -c $T/e2.json > $T/x2.log 2>&1 &
 sleep 2

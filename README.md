@@ -175,7 +175,7 @@ At the end you get:
 ### Firewall ports on the exit
 | Tunnel | Open |
 |---|---|
-| `fastlane` | UDP 5353 |
+| `fastlane` | UDP, a random port between 20000 and 60000 picked by the wizard (5353 in setups made before v1.0.2) |
 | `fastlane-dns`, `sayeh-dns`, `noise-dns` | UDP 53 (they share it) |
 | `sayeh` | UDP 51820 |
 | `web-tls` | TCP 443 |
@@ -186,9 +186,15 @@ At the end you get:
 | `fastlane-icmp`, `noise-icmp`, `golden-gre` | ICMP echo |
 
 These are the defaults; the wizard prints your actual list. With `ufw`, for example:
-`ufw allow 53/udp && ufw allow 5353/udp && ufw allow 443/tcp ...`
+`ufw allow 53/udp && ufw allow <fastlane-port>/udp && ufw allow 443/tcp ...`
 
 Make sure nothing else on the exit uses UDP 53 (e.g. `systemd-resolved` bound to `0.0.0.0:53`).
+
+### Choosing ports for speed
+* **fastlane:** keep the random high port. UDP 5353 is the mDNS port, which many providers rate-limit
+  because it is abused for DDoS reflection.
+* **web-tls:** use TCP 443, and as SNI a domain you own whose DNS points to the exit. A well-known
+  domain on an IP that doesn't belong to it is easy for a filter to spot, and such connections are often throttled.
 
 ---
 
@@ -287,7 +293,8 @@ encrypted.
 
 **Speed tests (on by default):**
 * Every minute, the active tunnel and some of the others, taken in turn, are speed-tested one at a time.
-* Each test downloads at most 2 MB.
+* Each test downloads at most 2 MB, over 4 parallel streams. One stream underestimates long, lossy
+  links, because a single TCP connection can't fill them.
 * A different tunnel becomes active only if it is at least **1.2× faster**, so traffic doesn't bounce
   between two equally good tunnels.
 
@@ -308,11 +315,21 @@ encrypted.
 * If a pinned tunnel dies, traffic still fails over, and comes back to it when it recovers.
 * **Back to automatic** removes the pin.
 
+**Network tuning (both servers):**
+* At startup FastLane raises the kernel's network limits for long, lossy links. It only ever raises values, never lowers them:
+  * socket buffers up to 16 MB, and 8 MB buffers on every tunnel socket;
+  * a larger packet backlog;
+  * TCP MTU probing;
+  * BBR congestion control with the `fq` qdisc, when the kernel has it.
+* The log shows what was changed (`network tuning for long, lossy links: ...`).
+* To turn it off, add `"no_tune": true` at the top level of `/etc/fastlane/config.json` and restart.
+
 ---
 
 ## 10. Web panel
 
 Address: `https://<Iran-server-IP>:2244`. The certificate is self-signed, so your browser warns once; accept it.
+If you open `http://` by mistake, you are redirected to `https://` (from v1.0.2).
 
 * **Dashboard:**
   * each exit with every tunnel: up/down, which one is in use, download/upload speed, latency, loss, restarts;
@@ -387,6 +404,9 @@ Normally you never edit it by hand: use the wizard or the panel. After a manual 
 **Exit** (`"role": "exit"`), the `server` section: `index`, `host`, `carriers` (with keys),
 `clients`, `nat`, `out_iface`. Change carriers by running the wizard again.
 
+**Both roles**, at the top level: `"no_tune": true` turns off the network tuning described in
+[Automatic switching and speed tests](#9-automatic-switching-and-speed-tests).
+
 ---
 
 ## 13. Day-to-day management
@@ -438,6 +458,8 @@ sudo sysctl -w net.ipv4.icmp_echo_ignore_all=0     # exit only: answer ping agai
 | A tunnel shows `[needs ...]` in the wizard | Its program is missing from `/usr/local/lib/fastlane/bin/`; reinstall with `install.sh`. |
 | "exit number already used" | Every exit used by the same entry needs its own number; set the exit up again with another number. |
 | Panel doesn't open | Open TCP 2244 on the Iran server; use **https**://. Check the log for `web panel on ...`. |
+| Panel says `Client sent an HTTP request to an HTTPS server` | You opened `http://`. Use `https://<IP>:2244`. From v1.0.2 the panel redirects by itself. |
+| One tunnel is much slower than the others | The automatic switching already uses the fastest. To speed up a slow one: give `fastlane` a high port instead of 5353, and run `web-tls` on 443 with your own domain (see [Choosing ports for speed](#choosing-ports-for-speed)). Make sure the log shows the `network tuning` line on both servers. |
 | Forgot the panel password | `sudo fastlane panel-passwd && sudo systemctl restart fastlane` |
 | Users have no internet but the tunnel is up | Check the source subnet in *Exits & routing*, and that NAT is on in the exit config. On the entry: `ip rule` should show your subnet. |
 | The tester shows ✘ for everything | Nothing else may use that invite at the same time. Give the tester its own invite (`fastlane invite tester`). |
@@ -478,11 +500,16 @@ sudo sysctl -w net.ipv4.icmp_echo_ignore_all=0     # exit only: answer ping agai
   * the DNS and ICMP tunnels kept working;
   * when port 53 was also blocked, traffic moved to `noise-icmp` in about 18 seconds.
 * Lab throughput, which only shows the software is not the bottleneck: roughly 60–1200 Mbit/s depending on the tunnel.
+* Over a lossy, policed link (`LOSSY=1 test/e2e_all.sh`: 1% random loss each way, 100 Mbit/s limit), every
+  tunnel kept working at about 50–110 Mbit/s. The `fastlane` family is lowest there, because its
+  error correction spends about 30% of the bandwidth on repair data.
 
 **Not tested:**
 * Any real Iranian network. Use `fastlane probe` from inside Iran.
 * `golden-gre` and `gre` end to end: the test kernel had no GRE/FOU modules.
 * arm64 builds only on a build server, never on a real ARM server.
+* Delay: the test kernel can't add latency, so the effect of long round trips (Iran–Europe is about
+  100–250 ms) on each tunnel was not measured in the lab.
 
 **Limits:**
 * One invite (client) can only be connected from one machine at a time.

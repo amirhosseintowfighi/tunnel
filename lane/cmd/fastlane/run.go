@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -35,6 +36,11 @@ func cmdRun(args []string) {
 	}
 	ctx, stop := sigctx()
 	defer stop()
+	if !f.NoTune {
+		if ch := ops.TuneNetwork(); len(ch) > 0 {
+			log.Printf("network tuning for long, lossy links: %s (disable with \"no_tune\": true)", strings.Join(ch, ", "))
+		}
+	}
 	switch f.Role {
 	case "exit":
 		runExit(ctx, *cp)

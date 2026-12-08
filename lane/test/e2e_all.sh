@@ -1,6 +1,7 @@
 #!/bin/bash
 # Every carrier type between an exit ns and an entry ns (no filter, then the strict filter).
 #   FILTER=1 test/e2e_all.sh     -> with the nftables model of the strict Iranian path
+#   LOSSY=1  test/e2e_all.sh     -> over a lossy, rate-limited link between stock-tuned servers
 set -u
 cd "$(dirname "$0")/.."
 BIN=$PWD/bin/fastlane; T=$(mktemp -d)
@@ -13,6 +14,21 @@ ip -n lcli addr add 10.0.1.2/24 dev c0; ip -n lcli link set c0 up; ip -n lcli ro
 ip -n lmid addr add 10.0.1.1/24 dev m0; ip -n lmid addr add 10.0.2.1/24 dev m1; ip -n lmid link set m0 up; ip -n lmid link set m1 up
 ip -n lsrv addr add 10.0.2.2/24 dev s0; ip -n lsrv link set s0 up; ip -n lsrv route add default via 10.0.2.1
 ip netns exec lmid sysctl -qw net.ipv4.ip_forward=1
+# LOSSY=1: a lossy, policed long-distance link like Iran -> Europe (~1% random loss each way,
+# 100 Mbit/s policer) between servers with stock VPS defaults (cubic). (No netem in some kernels,
+# so this models loss and rate, not delay.)
+if [ "${LOSSY:-0}" = 1 ]; then
+  for n in lcli lsrv; do ip netns exec $n sysctl -qw net.ipv4.tcp_congestion_control=cubic 2>/dev/null; done
+  ip netns exec lmid nft -f - <<'NFT'
+table inet lossy {
+  chain lchain {
+    type filter hook forward priority -10; policy accept;
+    numgen random mod 1000 < 10 counter drop
+    limit rate over 12 mbytes/second burst 512 kbytes counter drop
+  }
+}
+NFT
+fi
 if [ "${FILTER:-0}" = 1 ]; then ip netns exec lmid nft -f - <<'NFT'
 table inet f {
   chain fchain {

@@ -121,7 +121,8 @@ type Server struct {
 }
 
 type File struct {
-	Role   string  `json:"role"` // exit | entry
+	Role   string  `json:"role"`              // exit | entry
+	NoTune bool    `json:"no_tune,omitempty"` // do not apply kernel network tuning (BBR, buffers) at start
 	Client *Client `json:"client,omitempty"`
 	Server *Server `json:"server,omitempty"`
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	mrand "math/rand/v2"
 	"net"
 
 	"crypto/rand"
@@ -116,7 +117,11 @@ func wizardExit(path string, existing *config.File) {
 		t := config.Catalog[i]
 		c := config.ServerCarrier{Carrier: config.Carrier{Name: t.Name, Short: t.Short, Proto: t.Proto, Wire: t.Wire, Port: t.Port, Subnet: subnetFor(idx, slot)}}
 		if t.Port != 0 && t.Wire != "dns" {
-			c.Port = ui.AskInt(t.Name+" port", t.Port, 1, 65535)
+			def := t.Port
+			if t.RandomPort {
+				def = 20000 + mrand.IntN(40000)
+			}
+			c.Port = ui.AskInt(t.Name+" port", def, 1, 65535)
 		}
 		if t.NeedsEntryIP {
 			needEntryIP = true

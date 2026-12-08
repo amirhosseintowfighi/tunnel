@@ -94,7 +94,7 @@ func clientWire(c config.Carrier, host string) (dialer, error) {
 			return nil, err
 		}
 		return func() (net.PacketConn, net.Addr, error) {
-			pc, err := net.ListenPacket("udp", ":0")
+			pc, err := ops.ListenPacket("udp", ":0")
 			if err != nil {
 				return nil, nil, err
 			}
@@ -109,7 +109,7 @@ func clientWire(c config.Carrier, host string) (dialer, error) {
 			return nil, err
 		}
 		return func() (net.PacketConn, net.Addr, error) {
-			pc, err := net.ListenPacket("ip4:icmp", "0.0.0.0")
+			pc, err := ops.ListenPacket("ip4:icmp", "0.0.0.0")
 			if err != nil {
 				return nil, nil, err
 			}
@@ -329,7 +329,7 @@ func RunServer(ctx context.Context, s config.Server, logf Logf) error {
 		if sp, ok := shares[port]; ok {
 			return sp, nil
 		}
-		pc, err := net.ListenPacket("udp", net.JoinHostPort(bind, fmt.Sprint(port)))
+		pc, err := ops.ListenPacket("udp", net.JoinHostPort(bind, fmt.Sprint(port)))
 		if err != nil {
 			return nil, err
 		}
@@ -352,7 +352,7 @@ func RunServer(ctx context.Context, s config.Server, logf Logf) error {
 	wire := func(sc config.ServerCarrier, which func(*dnsShare) net.PacketConn) (net.PacketConn, error) {
 		switch sc.Wire {
 		case "udp":
-			pc, err := net.ListenPacket("udp", net.JoinHostPort(bind, fmt.Sprint(sc.Port)))
+			pc, err := ops.ListenPacket("udp", net.JoinHostPort(bind, fmt.Sprint(sc.Port)))
 			if err == nil {
 				go func() { <-ctx.Done(); pc.Close() }()
 			}
@@ -368,7 +368,7 @@ func RunServer(ctx context.Context, s config.Server, logf Logf) error {
 			}
 			return which(sp), nil
 		case "icmp":
-			pc, err := net.ListenPacket("ip4:icmp", bind)
+			pc, err := ops.ListenPacket("ip4:icmp", bind)
 			if err != nil {
 				return nil, err
 			}

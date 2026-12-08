@@ -62,28 +62,76 @@ func Serve(ctx context.Context, addr string) error {
 	}
 }
 
-// Measure returns download Mbit/s (client pulls from the server) over secs seconds.
+// Streams is how many TCP connections a test uses at once. One stream over a
+// few seconds at 100+ ms RTT mostly measures TCP slow start, not the tunnel;
+// users open many connections, so several parallel streams show the real
+// capacity.
+const Streams = 4
+
+// Measure returns Mbit/s (mode 'D' download, 'U' upload) over secs seconds.
 func Measure(dst string, secs int, mode byte) (float64, error) { return MeasureCap(dst, secs, mode, 0) }
 
-// MeasureCap is Measure that stops after maxBytes (0 = no cap).
+// MeasureCap is Measure that stops after maxBytes in total (0 = no cap).
 func MeasureCap(dst string, secs int, mode byte, maxBytes int64) (float64, error) {
-	v, _, err := measure(dst, secs, mode, maxBytes)
+	v, _, err := parallel(maxBytes, func(capEach int64) (int64, float64, error) { return measure(dst, secs, mode, capEach) })
 	return v, err
 }
 
-// Download measures download speed, asking the server to send at most maxBytes.
-// It also returns how many bytes went through, for budgeting. Exits running an
-// older FastLane do not know the capped mode; then it falls back to a plain
-// download that the client cuts off at maxBytes.
+// Download measures download speed, asking the server to send at most
+// maxBytes in total. It also returns how many bytes went through, for
+// budgeting. Exits running an older FastLane do not know the capped mode;
+// then it falls back to a plain download that the client cuts off.
 func Download(dst string, secs int, maxBytes int64) (float64, int64, error) {
-	v, n, err := measure(dst, secs, 'C', maxBytes)
-	if n == 0 && err == io.ErrUnexpectedEOF {
-		return measure(dst, secs, 'D', maxBytes)
-	}
-	return v, n, err
+	return parallel(maxBytes, func(capEach int64) (int64, float64, error) {
+		n, el, err := measure(dst, secs, 'C', capEach)
+		if n == 0 && err == io.ErrUnexpectedEOF {
+			return measure(dst, secs, 'D', capEach)
+		}
+		return n, el, err
+	})
 }
 
-func measure(dst string, secs int, mode byte, maxBytes int64) (float64, int64, error) {
+// parallel runs Streams copies of one test at the same time, splitting the
+// byte cap between them, and returns total Mbit/s and bytes.
+func parallel(maxBytes int64, one func(capEach int64) (int64, float64, error)) (float64, int64, error) {
+	capEach := int64(0)
+	if maxBytes > 0 {
+		capEach = max(maxBytes/Streams, 1)
+	}
+	type res struct {
+		n   int64
+		el  float64
+		err error
+	}
+	ch := make(chan res, Streams)
+	for i := 0; i < Streams; i++ {
+		go func() {
+			n, el, err := one(capEach)
+			ch <- res{n, el, err}
+		}()
+	}
+	var total int64
+	var longest float64
+	var firstErr error
+	for i := 0; i < Streams; i++ {
+		r := <-ch
+		total += r.n
+		longest = max(longest, r.el)
+		if r.err != nil && firstErr == nil {
+			firstErr = r.err
+		}
+	}
+	if total == 0 || longest <= 0 {
+		if firstErr == nil {
+			firstErr = io.ErrUnexpectedEOF
+		}
+		return 0, total, firstErr
+	}
+	return float64(total) * 8 / longest / 1e6, total, nil
+}
+
+// measure runs one stream and returns bytes moved and seconds taken.
+func measure(dst string, secs int, mode byte, maxBytes int64) (int64, float64, error) {
 	c, err := net.DialTimeout("tcp", dst, 5*time.Second)
 	if err != nil {
 		return 0, 0, err
@@ -117,9 +165,9 @@ func measure(dst string, secs int, mode byte, maxBytes int64) (float64, int64, e
 	}
 	el := time.Since(start).Seconds()
 	if el <= 0 || n == 0 {
-		return 0, n, io.ErrUnexpectedEOF
+		return n, el, io.ErrUnexpectedEOF
 	}
-	return float64(n) * 8 / el / 1e6, n, nil
+	return n, el, nil
 }
 
 // Probe checks reachability through a tunnel without ICMP (ICMP carriers need

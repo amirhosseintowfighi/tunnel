@@ -298,8 +298,13 @@ func (s *Server) Serve(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		srv.TLSConfig = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
-		err = srv.ListenAndServeTLS("", "")
+		l, err := net.Listen("tcp", s.Cfg.Listen)
+		if err != nil {
+			return err
+		}
+		tc := &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12, NextProtos: []string{"h2", "http/1.1"}}
+		srv.TLSConfig = tc
+		err = srv.Serve(newSniffListener(l, tc))
 		if errors.Is(err, http.ErrServerClosed) {
 			return nil
 		}

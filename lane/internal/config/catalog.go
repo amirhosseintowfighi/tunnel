@@ -8,11 +8,14 @@ type Template struct {
 	Recommended              bool
 	NeedsEntryIP             bool   // exit must know the entry's public IP (stateless L2/L3 encapsulations)
 	NeedsBinary              string // external program that must be installed on both ends
+	RandomPort               bool   // the wizard suggests a random high port instead of Port
 }
 
 // Catalog lists the built-in carriers, in default preference order.
 var Catalog = []Template{
-	{Name: "fastlane", Short: "fl", Proto: "fastlane", Wire: "udp", Port: 5353, Recommended: true,
+	// fastlane used to default to UDP 5353, the mDNS port, which many providers
+	// rate-limit because it is abused for DDoS reflection; a random high port avoids that.
+	{Name: "fastlane", Short: "fl", Proto: "fastlane", Wire: "udp", Port: 5353, RandomPort: true, Recommended: true,
 		Desc: "FastLane: UDP + DTLS + KCP + FEC + TUN"},
 	{Name: "fastlane-dns", Short: "fldns", Proto: "fastlane", Wire: "dns", Port: 53, Recommended: true,
 		Desc: "FastLane stack, every datagram a valid DNS message on UDP/53"},

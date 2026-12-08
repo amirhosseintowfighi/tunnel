@@ -368,7 +368,7 @@ sudo fastlane panel-passwd && sudo systemctl restart fastlane
 
 | Command | Where | What it does |
 |---|---|---|
-| `fastlane` or `fastlane setup` | both | interactive wizard (exit / entry / tester) |
+| `fastlane` or `fastlane setup` | both | interactive wizard (exit / entry / tester / uninstall) |
 | `fastlane run [-c FILE]` | both | runs the exit server or the entry supervisor; systemd uses this |
 | `fastlane status` | entry | active tunnel, speeds, switches, the state of every tunnel |
 | `fastlane probe --invite FL2:... [--isp NAME] [--out FILE]` | anywhere | one-time test of every tunnel in an invite |
@@ -376,6 +376,7 @@ sudo fastlane panel-passwd && sudo systemctl restart fastlane
 | `fastlane invite NAME [-c FILE]` | exit | creates another client and prints its invite (reloads the service) |
 | `fastlane service [-c FILE]` | both | installs and starts the systemd service `fastlane.service` |
 | `fastlane panel-passwd [-c FILE]` | entry | sets a new panel password (or enables the panel) |
+| `fastlane uninstall [-y] [-keep-config]` | both | removes FastLane from this server (see [Day-to-day management](#13-day-to-day-management)) |
 | `fastlane version` | both | prints the version |
 
 The default config file is `/etc/fastlane/config.json` (mode 600; it contains keys).
@@ -435,7 +436,21 @@ sudo systemctl stop fastlane
 sudo systemctl start fastlane
 ```
 
-**Uninstall:**
+**Uninstall** (from v1.0.2):
+```bash
+sudo fastlane uninstall
+```
+This is also the **Uninstall** option in the `sudo fastlane` menu. It:
+* shows what will be removed and asks first;
+* stops and removes the service;
+* removes the bundled programs and the NAT tables, routing rules and tunnel interfaces;
+* makes an exit answer ping again.
+
+It asks separately about the config (`/etc/fastlane`), which holds the keys: keep it if you plan to reinstall.
+Without questions: `sudo fastlane uninstall -y`, or `-y -keep-config` to keep the config.
+The network tuning is not saved to disk, so a reboot restores the old values.
+
+By hand, or with versions before v1.0.2:
 ```bash
 sudo systemctl disable --now fastlane
 sudo rm -f /etc/systemd/system/fastlane.service /usr/local/bin/fastlane
@@ -534,6 +549,7 @@ go test ./...
 sudo test/e2e_fastlane.sh
 sudo test/e2e_all.sh
 sudo test/e2e_multi.sh
+sudo test/e2e_uninstall.sh
 ```
 The last three need root, `iperf3` and `nftables`.
 

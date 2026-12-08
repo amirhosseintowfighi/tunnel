@@ -34,6 +34,7 @@ func usage() {
   fastlane invite NAME [-c config]      (exit) add another client, print its invite
   fastlane service [-c config]          install + start the systemd unit
   fastlane panel-passwd [-c config]     (entry) set / reset the web panel password
+  fastlane uninstall [-y] [-keep-config]  remove FastLane from this server
   fastlane version
 `)
 }
@@ -60,6 +61,8 @@ func main() {
 		cmdPanelPasswd(args)
 	case "service":
 		cmdService(args)
+	case "uninstall":
+		cmdUninstall(args)
 	case "version", "--version":
 		fmt.Println("fastlane", version)
 	case "help", "-h", "--help":

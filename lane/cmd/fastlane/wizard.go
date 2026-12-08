@@ -39,6 +39,7 @@ func wizard(args []string) {
 		"Exit server   - foreign VPS that serves tunnels (run this first)",
 		"Entry         - Iran-side server that tunnels to one or more exits",
 		"Tester        - just measure which carriers work from here (for someone inside Iran)",
+		"Uninstall     - remove FastLane from this server",
 	}, 0)
 	switch m {
 	case 0:
@@ -47,6 +48,8 @@ func wizard(args []string) {
 		wizardEntry(*cp, existing)
 	case 2:
 		wizardTester()
+	case 3:
+		uninstall(*cp, false, false)
 	}
 }
 

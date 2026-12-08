@@ -377,7 +377,7 @@ sudo fastlane panel-passwd && sudo systemctl restart fastlane
 
 | دستور | کجا | کار |
 |---|---|---|
-| `fastlane` یا `fastlane setup` | هر دو | ویزارد تعاملی (exit / entry / tester) |
+| `fastlane` یا `fastlane setup` | هر دو | ویزارد تعاملی (exit / entry / tester / حذف) |
 | `fastlane run [-c FILE]` | هر دو | اجرای سرور خارج یا ناظر سرور ایران؛ systemd از همین استفاده می‌کند |
 | `fastlane status` | ایران | تانل فعال، سرعت‌ها، تعداد سوییچ و وضعیت همه‌ی تانل‌ها |
 | `fastlane probe --invite FL2:... [--isp NAME] [--out FILE]` | هر جا | تست یک‌باره‌ی همه‌ی تانل‌های یک invite |
@@ -385,6 +385,7 @@ sudo fastlane panel-passwd && sudo systemctl restart fastlane
 | `fastlane invite NAME [-c FILE]` | خارج | ساخت یک کلاینت دیگر و چاپ invite آن (سرویس را reload می‌کند) |
 | `fastlane service [-c FILE]` | هر دو | نصب و اجرای سرویس systemd به اسم `fastlane.service` |
 | `fastlane panel-passwd [-c FILE]` | ایران | تعیین رمز جدید پنل (یا فعال کردن پنل) |
+| `fastlane uninstall [-y] [-keep-config]` | هر دو | حذف FastLane از این سرور (بخش [مدیریت روزمره](#fa-13)) |
 | `fastlane version` | هر دو | نمایش نسخه |
 
 فایل تنظیمات پیش‌فرض `/etc/fastlane/config.json` است (با دسترسی 600؛ کلیدها داخلش هستند).
@@ -446,7 +447,21 @@ sudo systemctl stop fastlane
 sudo systemctl start fastlane
 ```
 
-**حذف کامل:**
+**حذف کامل** (از v1.0.2):
+```bash
+sudo fastlane uninstall
+```
+همین کار با گزینه‌ی **Uninstall** در منوی `sudo fastlane` هم انجام می‌شود. این دستور:
+* اول نشان می‌دهد چه چیزهایی پاک می‌شوند و تأیید می‌گیرد؛
+* سرویس را متوقف و حذف می‌کند؛
+* برنامه‌های همراه، جدول‌های NAT، قانون‌های مسیریابی و اینترفیس‌های تانل را پاک می‌کند؛
+* سرور خارج را دوباره به پینگ جواب‌دهنده می‌کند.
+
+درباره‌ی فایل تنظیمات (`/etc/fastlane`) که کلیدها داخلش است جدا سؤال می‌کند: اگر می‌خواهید بعداً دوباره نصب کنید نگهش دارید.
+بدون سؤال: `sudo fastlane uninstall -y`، یا `-y -keep-config` برای نگه داشتن تنظیمات.
+بهینه‌سازی شبکه روی دیسک ذخیره نمی‌شود، پس با یک ری‌استارت مقدارهای قبلی برمی‌گردند.
+
+دستی، یا برای نسخه‌های قبل از v1.0.2:
 ```bash
 sudo systemctl disable --now fastlane
 sudo rm -f /etc/systemd/system/fastlane.service /usr/local/bin/fastlane
@@ -548,6 +563,7 @@ go test ./...
 sudo test/e2e_fastlane.sh
 sudo test/e2e_all.sh
 sudo test/e2e_multi.sh
+sudo test/e2e_uninstall.sh
 ```
 سه تست آخر root، `iperf3` و `nftables` لازم دارند.
 

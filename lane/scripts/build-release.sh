@@ -28,6 +28,14 @@ strip "$S/lib/golden-gre-relay"
 for f in up down relay check; do install -m 0755 $GG/scripts/golden-gre-$f.sh "$S/lib/"; done
 cp $GG/LICENSE "$S/LICENSES/golden-gre.LICENSE"
 
+# C code built by Rust crates (wolfSSL in Lightway) goes through musl-gcc, which
+# does not see the kernel headers; give it only those (not the glibc headers).
+KH="$S/kernel-headers"; mkdir -p "$KH"
+for d in linux asm-generic; do ln -s /usr/include/$d "$KH/$d"; done
+ln -s "/usr/include/$(gcc -dumpmachine)/asm" "$KH/asm"
+RTU=${RT//-/_}
+export "CC_$RTU=musl-gcc" "CFLAGS_$RTU=-isystem $KH"
+
 echo "==> khaymali"
 TC=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' $KM/rust-toolchain.toml)
 rustup toolchain install "$TC" --profile minimal --target "$RT" >/dev/null

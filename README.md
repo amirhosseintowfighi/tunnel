@@ -1,0 +1,537 @@
+# FastLane
+
+**English** · [فارسی](README.fa.md)
+
+FastLane is a multi-tunnel manager for two Linux servers, one inside Iran and one outside it.
+
+* The foreign server (**exit**) offers up to 13 different tunnel types at the same time.
+* The server in Iran (**entry**) keeps all of them up at once and sends your traffic through the best one.
+* When a tunnel is cut, traffic moves to the next working one within seconds.
+* Every minute it checks which tunnel is fastest and switches to it, within a daily test-traffic budget.
+* Everything can be managed from a web panel on the Iran server.
+
+```
+   users (WireGuard / OpenVPN / ...)                                   internet
+              │                                                           ▲
+              ▼                                                           │
+   ┌────────────────────┐   fastlane / sayeh / noise-dns / lightway / ... ┌────────────────────┐
+   │  ENTRY  (Iran)     │ ═══════════ 13 tunnel types, all kept up ═════► │  EXIT  (abroad)    │
+   │  fastlane + panel  │      traffic goes through the best one          │  fastlane          │
+   └────────────────────┘                                                 └────────────────────┘
+```
+
+> **Status:** everything was tested in a lab, using network namespaces and an nftables model of the Iranian
+> filter. Nothing has been tested yet on a real Iranian network. Use `fastlane probe` from inside Iran
+> to see what really works (see [Testing from Iran](#4-testing-from-inside-iran-optional)).
+
+---
+
+## Contents
+1. [Quick start](#1-quick-start)
+2. [Requirements](#2-requirements)
+3. [Installation](#3-installation)
+4. [Testing from inside Iran](#4-testing-from-inside-iran-optional)
+5. [Setting up the exit (foreign server)](#5-setting-up-the-exit-foreign-server)
+6. [Setting up the entry (Iran server)](#6-setting-up-the-entry-iran-server)
+7. [Sending your users through the tunnel](#7-sending-your-users-through-the-tunnel)
+8. [The tunnels](#8-the-tunnels)
+9. [Automatic switching and speed tests](#9-automatic-switching-and-speed-tests)
+10. [Web panel](#10-web-panel)
+11. [Command reference](#11-command-reference)
+12. [Configuration file](#12-configuration-file)
+13. [Day-to-day management](#13-day-to-day-management)
+14. [Troubleshooting](#14-troubleshooting)
+15. [Security notes](#15-security-notes)
+16. [What was tested, and limits](#16-what-was-tested-and-limits)
+17. [Building from source](#17-building-from-source)
+18. [Licenses and third-party software](#18-licenses-and-third-party-software)
+
+---
+
+## 1. Quick start
+
+On **both** servers, as root:
+```bash
+curl -fsSL https://github.com/amirhosseintowfighi/tunnel/releases/latest/download/install.sh | sudo sh
+```
+
+**Foreign server (exit):**
+```bash
+sudo fastlane          # choose "Exit server", accept the defaults
+```
+At the end it prints an **invite**, a long string that starts with `FL1:`. Copy it.
+
+**Iran server (entry):**
+```bash
+sudo fastlane          # choose "Entry", paste the invite
+```
+At the end it prints the **web panel address, user and password**. Open
+`https://<Iran-server-IP>:2244` in a browser.
+
+Check it any time with:
+```bash
+fastlane status
+```
+
+---
+
+## 2. Requirements
+
+| | |
+|---|---|
+| OS | Linux with systemd (Ubuntu 20.04+, Debian 11+ and similar), **amd64 or arm64** |
+| Access | root |
+| Tools | `ip` (iproute2) and `nft` (nftables). Both are on any modern distribution. If needed: `apt install iproute2 nftables` |
+| Kernel | TUN device (always available). Only for `golden-gre` / `gre`: the `ip_gre` and `fou` modules, which normal VPS kernels have |
+| Network (exit) | a public IPv4 address, and the tunnel ports open (see [ports](#firewall-ports-on-the-exit)) |
+| Network (entry) | the panel port open to you (2244/TCP by default) |
+
+Everything else is bundled: Lightway, khaymali and Golden-GRE come inside the release package.
+
+---
+
+## 3. Installation
+
+### Latest version
+```bash
+curl -fsSL https://github.com/amirhosseintowfighi/tunnel/releases/latest/download/install.sh | sudo sh
+```
+The installer:
+* detects amd64 or arm64;
+* downloads the matching package and **verifies its SHA-256 checksum**;
+* installs:
+  * `/usr/local/bin/fastlane`;
+  * the bundled tunnel programs, in `/usr/local/lib/fastlane/bin/`;
+  * their licenses, in `/usr/local/share/doc/fastlane/LICENSES/`.
+
+### A specific version
+```bash
+curl -fsSL https://github.com/amirhosseintowfighi/tunnel/releases/latest/download/install.sh | sudo FASTLANE_VERSION=v1.0.1 sh
+```
+
+### Manual install (no curl pipe)
+Download `fastlane-<version>-linux-<arch>.tar.gz` and `SHA256SUMS` from the
+[Releases page](https://github.com/amirhosseintowfighi/tunnel/releases), then:
+```bash
+sha256sum -c --ignore-missing SHA256SUMS
+tar xzf fastlane-*-linux-amd64.tar.gz
+sudo install -m 755 fastlane /usr/local/bin/
+sudo mkdir -p /usr/local/lib/fastlane/bin && sudo install -m 755 lib/* /usr/local/lib/fastlane/bin/
+```
+
+### If the Iran server cannot reach GitHub
+Download the package on the foreign server (or anywhere else) and copy it over with `scp`. Then do the
+manual install above.
+
+---
+
+## 4. Testing from inside Iran (optional)
+
+Before you set up the real entry, someone inside Iran can test which tunnels work on their ISP.
+It doesn't install a service or change routing for good:
+```bash
+sudo fastlane probe --invite 'FL1:...' --isp "MCI Tehran"
+```
+It brings up every tunnel in the invite and measures latency, loss and download/upload speed. It prints
+✔ or ✘ for each tunnel and writes `fastlane-report.json`. The report holds only measurements, no keys;
+ask the tester to send it back.
+
+Use a **separate invite** for the tester (`fastlane invite tester` on the exit), and make sure nothing else
+is using that invite at the same moment. Each invite can only be used by one machine at a time.
+You can also start the tester from the wizard: `sudo fastlane` → *Tester*.
+
+---
+
+## 5. Setting up the exit (foreign server)
+
+```bash
+sudo fastlane
+```
+Choose **Exit server**. The wizard asks:
+
+| Question | What to enter |
+|---|---|
+| Public IPv4 or hostname | Detected automatically; press Enter |
+| Exit number (1-99) | `1` for the first exit. **Every exit used by the same entry needs a different number.** Tunnel addresses become `10.77.<number>.x` |
+| Carriers | Which tunnels to offer (numbers, comma separated). The recommended set is preselected. More tunnels means more options when one gets blocked. See [the tunnels](#8-the-tunnels) |
+| Port for each tunnel | Press Enter for the default, or pick another port |
+| SNI (for `web-tls`) | The site name shown to scanners, e.g. a real-looking domain |
+| NAT | **Yes**. Lets tunnel users reach the internet through this server |
+| Outgoing interface | Detected automatically (e.g. `eth0`) |
+| Name of the first client | e.g. `iran1` |
+| Public IPv4 of the entry | Asked only if you chose `golden-gre`, `vxlan` or `gre` |
+| Install the service | **Yes**. FastLane then starts now and after every reboot |
+
+At the end you get:
+1. **The list of ports to open** in your firewall or your provider's panel.
+2. **The invite** `FL1:...`. It contains the keys for this client: send it over a private channel.
+   An invite only holds addresses, keys and settings; it can never make the other server run a command.
+
+> If you enable any ICMP tunnel (`fastlane-icmp`, `noise-icmp`, `golden-gre`), this server **stops answering
+> ping** while FastLane runs. That's expected: the ICMP tunnels need it.
+
+### Firewall ports on the exit
+| Tunnel | Open |
+|---|---|
+| `fastlane` | UDP 5353 |
+| `fastlane-dns`, `sayeh-dns`, `noise-dns` | UDP 53 (they share it) |
+| `sayeh` | UDP 51820 |
+| `web-tls` | TCP 443 |
+| `lightway` | UDP 27690 |
+| `khaymali` | TCP 4443 |
+| `vxlan` | UDP 4789 |
+| `gre` | IP protocol 47 |
+| `fastlane-icmp`, `noise-icmp`, `golden-gre` | ICMP echo |
+
+These are the defaults; the wizard prints your actual list. With `ufw`, for example:
+`ufw allow 53/udp && ufw allow 5353/udp && ufw allow 443/tcp ...`
+
+Make sure nothing else on the exit uses UDP 53 (e.g. `systemd-resolved` bound to `0.0.0.0:53`).
+
+---
+
+## 6. Setting up the entry (Iran server)
+
+```bash
+sudo fastlane
+```
+Choose **Entry**. The wizard asks:
+
+| Question | What to enter |
+|---|---|
+| Invite | Paste the `FL1:...` string from the exit |
+| Local name for this exit | A short name such as `de`, `nl` or `us` |
+| Which traffic should use this exit | See [Sending your users through the tunnel](#7-sending-your-users-through-the-tunnel) |
+| Strategy | `fastest` (recommended) or `ordered` (always the first working tunnel in the list) |
+| Speed-test automatically | **Yes** = use the fastest tunnel; No = use the one with the lowest latency |
+| Speed-test every | `1m` |
+| Max speed-test traffic per day | `10` GB (shared by all exits) |
+| Web panel | **Yes**, address `0.0.0.0:2244` |
+| Measure all carriers now | Yes, to see right away which tunnels work |
+| Install the service | **Yes** |
+
+Write down the panel address, user (`admin`) and **password** printed at the end. The password is shown only once.
+If you lose it, run `sudo fastlane panel-passwd`.
+
+**More exits (locations):** add them from the web panel (*Exits & routing → Add exit*); this takes effect
+right away. You can also run `sudo fastlane` → *Entry* again with the new invite, then run
+`systemctl restart fastlane`. Each exit must have a different exit number.
+
+---
+
+## 7. Sending your users through the tunnel
+
+FastLane carries IP traffic between the two servers. You choose **which traffic** goes through each exit:
+
+1. **From certain source subnets (most common).** For example, all users of a WireGuard/OpenVPN/L2TP server
+   running on the entry, whose clients get addresses in `10.8.0.0/24`. Enter `10.8.0.0/24`. Their traffic leaves
+   Iran through the exit. The server's own traffic, including your SSH, is not touched.
+2. **To certain destinations.** Only traffic to the CIDRs you list goes through the exit.
+3. **Nothing automatic.** You do your own routing. The tunnel's interface name (`fl…`) is shown in `fastlane status`.
+
+How it works:
+* FastLane installs policy routing (one routing table per exit, `100 + exit number`).
+* It always points that table at the tunnel that is active right now.
+* It masquerades traffic that leaves through `fl*` interfaces.
+* On the exit, traffic from the tunnel is NATed to the internet.
+
+**Several exits:** give each one a different source subnet. For example, `10.8.0.0/24` leaves through `de` and
+`10.8.1.0/24` through `nl`. You can change the routing later in the panel.
+
+FastLane deliberately does not offer "route everything from this server", because a mistake there would lock
+you out of SSH.
+
+---
+
+## 8. The tunnels
+
+| # | Name | What it is | On the wire |
+|---|---|---|---|
+| 1 | `fastlane` | **UDP + DTLS + KCP + FEC + TUN**: DTLS 1.2 with a pinned certificate, KCP with Reed-Solomon FEC 10/3 (recovers lost packets) | raw UDP |
+| 2 | `fastlane-dns` | same stack | every packet is a valid DNS message on UDP/53 |
+| 3 | `fastlane-icmp` | same stack | ICMP echo (ping) |
+| 4 | `sayeh` | **WireGuard + junk/obfuscation**: junk packets before the handshake, random padding, random message-type bytes, so WireGuard's fixed fingerprint is gone | raw UDP |
+| 5 | `sayeh-dns` | same, inside DNS messages | UDP/53 |
+| 6 | `noise-dns` | Noise IK encryption, lightweight | UDP/53 |
+| 7 | `noise-icmp` | Noise IK | ICMP echo |
+| 8 | `web-tls` | TLS 1.3 that looks like Chrome, pinned certificate. Anyone else who connects sees an ordinary nginx page | TCP/443 |
+| 9 | `lightway` | **Lightway + wolfSSL**, ExpressVPN's open-source protocol | UDP |
+| 10 | `khaymali` | khaymali in TUN mode | TCP |
+| 11 | `golden-gre` | Golden-GRE: GRE over FOU, shaped as ICMP | ICMP |
+| 12 | `vxlan` | kernel VXLAN, **not encrypted** | UDP 4789 |
+| 13 | `gre` | kernel GRE, **not encrypted** | IP proto 47 |
+
+**Which ones to pick for Iran?** Offer several. The entry keeps them all up and uses whichever works.
+* Public measurements of Iranian networks suggest that plain UDP and TLS often get cut after a short time,
+  while valid DNS on port 53 and ICMP usually get through.
+* That is why the **DNS** (`fastlane-dns`, `sayeh-dns`, `noise-dns`) and **ICMP** (`noise-icmp`, `fastlane-icmp`)
+  tunnels are in the default set.
+* The plain UDP/TCP tunnels are often faster where they aren't blocked.
+* What really works depends on the ISP and changes over time. Test with `fastlane probe`.
+
+`vxlan` and `gre` carry no encryption. Use them only on clean paths, or when the traffic inside is already
+encrypted.
+
+---
+
+## 9. Automatic switching and speed tests
+
+**Failover (always on):**
+* Every 10 seconds each tunnel is probed with a small TCP connection inside it.
+* After two failures the tunnel counts as down, and traffic moves at once to the best working one.
+* Dead tunnels are restarted in the background with increasing delays.
+* Because every tunnel is kept up at all times, a switch only changes the route, so it takes about a second.
+* This costs only a few MB per day.
+
+**Speed tests (on by default):**
+* Every minute, the active tunnel and some of the others, taken in turn, are speed-tested one at a time.
+* Each test downloads at most 2 MB.
+* A different tunnel becomes active only if it is at least **1.2× faster**, so traffic doesn't bounce
+  between two equally good tunnels.
+
+**Daily budget, 10 GB per day by default, shared by all exits:**
+* Each round tests only as many tunnels as the budget allows. If even two don't fit, the interval is stretched.
+* Every test is counted, with 30% added for tunnel overhead.
+* When the last 24 hours reach the budget, tests pause until it frees up.
+* The counter survives restarts.
+* With the defaults and one exit, that is the active tunnel plus one other every minute, about 8 GB/day.
+  Every tunnel gets tested every few minutes.
+
+**Turning speed tests off:**
+* Use the **Speed test: ON/OFF** button at the top of the panel, the Settings page, or the wizard.
+* With tests off there is no test traffic at all. The tunnel with the lowest latency is used, and failover keeps working.
+
+**Pinning:**
+* In the panel, **Use** on a tunnel forces it.
+* If a pinned tunnel dies, traffic still fails over, and comes back to it when it recovers.
+* **Back to automatic** removes the pin.
+
+---
+
+## 10. Web panel
+
+Address: `https://<Iran-server-IP>:2244`. The certificate is self-signed, so your browser warns once; accept it.
+
+* **Dashboard:**
+  * each exit with every tunnel: up/down, which one is in use, download/upload speed, latency, loss, restarts;
+  * the speed-test plan and how much of the budget was used in the last 24 hours;
+  * buttons: **Use** (pin), **Test now**, **Back to automatic**;
+  * recent events, such as switches and failures.
+* **Exits & routing:**
+  * add an exit by pasting an invite; it starts right away;
+  * remove an exit;
+  * change which source or destination subnets use each exit.
+* **Settings:**
+  * speed test on/off;
+  * daily budget;
+  * check and test intervals, test size;
+  * switch threshold and strategy.
+
+  The page shows what the settings will cost.
+* **Logs:** the latest log lines.
+
+**Security:**
+* The password is stored as a bcrypt hash.
+* Five wrong passwords within 10 minutes block login for a while.
+* Every request that changes something needs a valid session and a special header, which blocks CSRF.
+
+Change the password:
+```bash
+sudo fastlane panel-passwd && sudo systemctl restart fastlane
+```
+**To keep the panel private:**
+1. Set `"listen": "127.0.0.1:2244"` in `/etc/fastlane/config.json` and restart.
+2. Reach the panel through SSH: `ssh -L 2244:127.0.0.1:2244 root@<Iran-server>`, then open `https://127.0.0.1:2244`.
+
+---
+
+## 11. Command reference
+
+| Command | Where | What it does |
+|---|---|---|
+| `fastlane` or `fastlane setup` | both | interactive wizard (exit / entry / tester) |
+| `fastlane run [-c FILE]` | both | runs the exit server or the entry supervisor; systemd uses this |
+| `fastlane status` | entry | active tunnel, speeds, switches, the state of every tunnel |
+| `fastlane probe --invite FL1:... [--isp NAME] [--out FILE]` | anywhere | one-time test of every tunnel in an invite |
+| `fastlane probe [-c FILE] [-exit NAME]` | entry | the same, for exits already in the config |
+| `fastlane invite NAME [-c FILE]` | exit | creates another client and prints its invite (reloads the service) |
+| `fastlane service [-c FILE]` | both | installs and starts the systemd service `fastlane.service` |
+| `fastlane panel-passwd [-c FILE]` | entry | sets a new panel password (or enables the panel) |
+| `fastlane version` | both | prints the version |
+
+The default config file is `/etc/fastlane/config.json` (mode 600; it contains keys).
+Logs: `journalctl -u fastlane -f`.
+
+---
+
+## 12. Configuration file
+
+Normally you never edit it by hand: use the wizard or the panel. After a manual edit, run `systemctl restart fastlane`.
+
+**Entry** (`"role": "entry"`), the `client` section:
+
+| Field | Default | Meaning |
+|---|---|---|
+| `exits` | | the exits (from invites), each with `name`, `host`, `index`, `carriers`, `sources`, `dests` |
+| `strategy` | `fastest` | `fastest` or `ordered` |
+| `check_every` | `10s` | liveness check interval (minimum 3s) |
+| `speed_test` | `true` | automatic speed tests on/off |
+| `speed_every` | `1m` | speed-test interval (minimum 30s) |
+| `speed_bytes` | `2097152` | maximum bytes per test (256 KB – 100 MB) |
+| `speed_budget_gb` | `10` | maximum speed-test traffic per day, all exits together |
+| `hysteresis` | `1.2` | a challenger must be this much faster to take over (1–5) |
+| `panel.listen` | `0.0.0.0:2244` | panel address |
+
+**Exit** (`"role": "exit"`), the `server` section: `index`, `host`, `carriers` (with keys),
+`clients`, `nat`, `out_iface`. Change carriers by running the wizard again.
+
+---
+
+## 13. Day-to-day management
+
+**Status:**
+```bash
+fastlane status
+journalctl -u fastlane -f
+```
+
+**Another client on an exit** (e.g. a second Iran server, or a tester):
+```bash
+sudo fastlane invite iran2
+```
+
+**Upgrade** both servers. Your configuration is kept:
+```bash
+curl -fsSL https://github.com/amirhosseintowfighi/tunnel/releases/latest/download/install.sh | sudo sh
+sudo systemctl restart fastlane
+```
+Upgrade the exit and the entry to the same version.
+
+**Stop or start:**
+```bash
+sudo systemctl stop fastlane
+sudo systemctl start fastlane
+```
+
+**Uninstall:**
+```bash
+sudo systemctl disable --now fastlane
+sudo rm -f /etc/systemd/system/fastlane.service /usr/local/bin/fastlane
+sudo rm -rf /usr/local/lib/fastlane /usr/local/share/doc/fastlane /etc/fastlane /etc/golden-gre /run/fastlane
+sudo nft delete table ip fastlane_exit 2>/dev/null; sudo nft delete table ip fastlane_entry 2>/dev/null
+sudo sysctl -w net.ipv4.icmp_echo_ignore_all=0     # exit only: answer ping again
+```
+
+---
+
+## 14. Troubleshooting
+
+| Problem | What to check |
+|---|---|
+| No tunnel comes up at all | Is the service running on the exit (`systemctl status fastlane`)? Are the ports open in the provider's firewall? Did both servers install the same version? |
+| `fastlane-dns` / `noise-dns` / `sayeh-dns` don't work | Something else is using UDP 53 on the exit: `ss -ulpn 'sport = :53'`. Disable `systemd-resolved`'s stub listener or the other DNS service. |
+| ICMP tunnels don't work | Some providers block ICMP. Make sure ping to the exit is allowed in their firewall. |
+| `golden-gre` / `gre` don't come up | The kernel lacks `ip_gre` / `fou`: `modprobe ip_gre fou`. Some container VPSes (OpenVZ/LXC) don't allow them. The exit must know the entry's correct public IP. |
+| A tunnel shows `[needs ...]` in the wizard | Its program is missing from `/usr/local/lib/fastlane/bin/`; reinstall with `install.sh`. |
+| "exit number already used" | Every exit used by the same entry needs its own number; set the exit up again with another number. |
+| Panel doesn't open | Open TCP 2244 on the Iran server; use **https**://. Check the log for `web panel on ...`. |
+| Forgot the panel password | `sudo fastlane panel-passwd && sudo systemctl restart fastlane` |
+| Users have no internet but the tunnel is up | Check the source subnet in *Exits & routing*, and that NAT is on in the exit config. On the entry: `ip rule` should show your subnet. |
+| The tester shows ✘ for everything | Nothing else may use that invite at the same time. Give the tester its own invite (`fastlane invite tester`). |
+| Too much traffic from speed tests | Lower the budget or turn tests off in *Settings*. Failover keeps working either way. |
+
+---
+
+## 15. Security notes
+
+* **Invites contain private keys.** Send them over a private channel. Anyone with an invite can use that exit
+  as that client. To revoke one, remove the client from the exit config and restart.
+* Invites are data only: a crafted invite cannot run commands on the entry.
+* All tunnels except `vxlan` and `gre` are encrypted and authenticate the other side: certificate pinning,
+  Noise IK and WireGuard keys.
+* The config file is written with mode 600.
+* The DNS and ICMP tunnels hide the traffic's form, not its existence. A censor that checks whether a server
+  is a real DNS resolver could still flag them.
+* The panel is HTTPS with a self-signed certificate. Keep the password strong, or make the panel private
+  (see [Web panel](#10-web-panel)).
+
+---
+
+## 16. What was tested, and limits
+
+**Tested** in a lab (Linux network namespaces, plus an nftables model of the Iranian filter):
+* Unit tests for every package.
+* End-to-end tests:
+  * the wizard on both sides;
+  * the panel's login, API and security checks;
+  * failover;
+  * pinning;
+  * speed-test on/off and the budget;
+  * user traffic;
+  * two exits routing two user subnets.
+* Every tunnel except `golden-gre` and `gre` came up and carried traffic.
+* With the filter model:
+  * plain UDP and TLS tunnels died;
+  * the DNS and ICMP tunnels kept working;
+  * when port 53 was also blocked, traffic moved to `noise-icmp` in about 18 seconds.
+* Lab throughput, which only shows the software is not the bottleneck: roughly 60–1200 Mbit/s depending on the tunnel.
+
+**Not tested:**
+* Any real Iranian network. Use `fastlane probe` from inside Iran.
+* `golden-gre` and `gre` end to end: the test kernel had no GRE/FOU modules.
+* arm64 builds only on a build server, never on a real ARM server.
+
+**Limits:**
+* One invite (client) can only be connected from one machine at a time.
+* After `fastlane invite` the exit reloads by itself. After a manual config edit, restart the service.
+* Exits added through the wizard on a running entry need `systemctl restart fastlane`; exits added in the panel
+  start right away.
+
+---
+
+## 17. Building from source
+
+```bash
+git clone --recursive https://github.com/amirhosseintowfighi/tunnel && cd tunnel/lane
+go build -o fastlane ./cmd/fastlane          # FastLane alone (Go version from go.mod)
+scripts/build-release.sh v1.2.3              # full bundle, for this machine's architecture
+```
+The full bundle also needs `gcc`, `musl-tools`, `rustup`, `cmake`, `autoconf`, `automake`, `libtool` and `clang`.
+
+Tests:
+```bash
+go test ./...
+sudo test/e2e_fastlane.sh
+sudo test/e2e_all.sh
+sudo test/e2e_multi.sh
+```
+The last three need root, `iperf3` and `nftables`.
+
+**Releases:**
+* Pushing a tag `vX.Y.Z` runs `.github/workflows/release.yml`.
+* It builds amd64 and arm64 and publishes the release with `SHA256SUMS` and `install.sh`.
+* Every branch push runs the same build without publishing.
+
+Layout:
+| Path | |
+|---|---|
+| `lane/cmd/fastlane` | the program (wizard, run, probe, status, ...) |
+| `lane/internal/` | tunnels (`rakhsh`, `sayeh`, `link`, `web`, `carrier`), failover (`sup`), panel, config |
+| `lane/third_party/` | Golden-GRE, khaymali, Lightway (pinned submodules) |
+| `lane/DESIGN.md` | design notes |
+| `*.md` in the root | earlier research and comparison reports |
+
+---
+
+## 18. Licenses and third-party software
+
+The release bundles these programs, built from the pinned submodules in `lane/third_party/`:
+
+| Program | License | Source |
+|---|---|---|
+| Golden-GRE | Apache-2.0 | https://github.com/LivingG0D/Golden-GRE |
+| khaymali | MIT | https://github.com/DevSorena/khaymali |
+| Lightway | AGPL-3.0 | https://github.com/expressvpn/lightway. The exact source of the bundled build is `lane/third_party/lightway` at the pinned commit |
+
+Their license texts are installed in `/usr/local/share/doc/fastlane/LICENSES/`. FastLane runs them as separate
+programs.

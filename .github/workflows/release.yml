@@ -3,9 +3,12 @@ name: release
 # Push a tag like v1.0.0 and this builds FastLane (with the bundled Golden-GRE,
 # khaymali and Lightway) for linux amd64/arm64 and publishes a GitHub release with the
 # tarballs, SHA256SUMS and install.sh.
+# Pushes to claude/* branches run the same build without publishing, so the
+# workflow is known to pass before a tag is made.
 on:
   push:
     tags: ['v*']
+    branches: ['claude/**']
 
 permissions:
   contents: write
@@ -13,6 +16,7 @@ permissions:
 jobs:
   build:
     strategy:
+      fail-fast: false
       matrix:
         include:
           - arch: amd64
@@ -43,7 +47,7 @@ jobs:
 
       - name: Build
         working-directory: lane
-        run: scripts/build-release.sh "${GITHUB_REF_NAME}"
+        run: scripts/build-release.sh "${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('ci-{0}', github.sha) }}"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -52,6 +56,7 @@ jobs:
 
   release:
     needs: build
+    if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

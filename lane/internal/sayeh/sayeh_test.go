@@ -17,7 +17,13 @@ func msg(t uint32, n int) []byte {
 }
 
 func TestObfsRoundTripAndNoPlainHeaders(t *testing.T) {
-	p := RandomParams()
+	for i := 0; i < 2000; i++ { // padding and magics are random: repeat to cover them
+		obfsRoundTrip(t, RandomParams())
+	}
+}
+
+func obfsRoundTrip(t *testing.T, p Params) {
+	t.Helper()
 	for _, c := range []struct {
 		t uint32
 		n int

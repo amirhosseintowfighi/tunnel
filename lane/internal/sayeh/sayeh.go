@@ -102,6 +102,7 @@ func (p Params) encode(b []byte) []byte {
 	out := make([]byte, pad+len(b))
 	if pad > 0 {
 		rand.Read(out[:pad])
+		out[0] |= 0x40 // padding leads the datagram: keep it in the Sayeh range (see FirstByteIsSayeh)
 	}
 	copy(out[pad:], b)
 	binary.LittleEndian.PutUint32(out[pad:], h)

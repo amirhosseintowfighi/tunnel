@@ -111,7 +111,7 @@ curl -fsSL https://github.com/amirhosseintowfighi/tunnel/releases/latest/downloa
 
 ### یک نسخه‌ی مشخص
 ```bash
-curl -fsSL https://github.com/amirhosseintowfighi/tunnel/releases/latest/download/install.sh | sudo FASTLANE_VERSION=v1.0.1 sh
+curl -fsSL https://github.com/amirhosseintowfighi/tunnel/releases/latest/download/install.sh | sudo FASTLANE_VERSION=v1.0.4 sh
 ```
 
 ### نصب دستی
@@ -182,7 +182,7 @@ sudo fastlane
 ### پورت‌های فایروال سرور خارج
 | تانل | باز کنید |
 |---|---|
-| `fastlane` | UDP، یک پورت تصادفی بین ۲۰۰۰۰ و ۶۰۰۰۰ که ویزارد انتخاب می‌کند (در نصب‌های قبل از v1.0.2، پورت 5353) |
+| `fastlane` | UDP، یک پورت تصادفی بین ۲۰۰۰۰ و ۶۰۰۰۰ که ویزارد انتخاب می‌کند (در نصب‌های قبل از v1.0.3، پورت 5353) |
 | `fastlane-dns`، `sayeh-dns`، `noise-dns` | UDP 53 (مشترک) |
 | `sayeh` | UDP 51820 |
 | `web-tls` | TCP 443 |
@@ -339,7 +339,7 @@ FastLane عمداً گزینه‌ی «همه‌ی ترافیک این سرور �
 ## ۱۰. پنل وب
 
 آدرس: `https://<IP-سرور-ایران>:2244`. گواهی آن self-signed است، پس مرورگر یک بار هشدار می‌دهد؛ تأییدش کنید.
-اگر اشتباهی `http://` را باز کنید، به `https://` هدایت می‌شوید (از v1.0.2).
+اگر اشتباهی `http://` را باز کنید، به `https://` هدایت می‌شوید (از v1.0.3).
 
 * **Dashboard:**
   * هر exit با همه‌ی تانل‌هایش: وصل/قطع، کدام در حال استفاده است، سرعت دانلود و آپلود، تأخیر، افت بسته، تعداد ری‌استارت؛
@@ -452,7 +452,7 @@ sudo systemctl start fastlane
 <a id="fa-uninstall"></a>
 ### حذف کامل
 
-از v1.0.2:
+از v1.0.4:
 ```bash
 sudo fastlane uninstall
 ```
@@ -473,7 +473,7 @@ sudo fastlane uninstall -y -keep-config
 ```
 بهینه‌سازی شبکه روی دیسک ذخیره نمی‌شود، پس با یک ری‌استارت مقدارهای قبلی برمی‌گردند.
 
-دستی، یا برای نسخه‌های قبل از v1.0.2:
+دستی، یا برای نسخه‌های قبل از v1.0.4:
 ```bash
 sudo systemctl disable --now fastlane
 sudo rm -f /etc/systemd/system/fastlane.service /usr/local/bin/fastlane
@@ -497,7 +497,7 @@ sudo sysctl -w net.ipv4.icmp_echo_ignore_all=0     # فقط سرور خارج: �
 | تانلی در ویزارد `[needs ...]` نشان می‌دهد | برنامه‌اش در `/usr/local/lib/fastlane/bin/` نیست؛ با `install.sh` دوباره نصب کنید. |
 | خطای «exit number already used» | هر exit که به یک سرور ایران وصل است شماره‌ی خودش را لازم دارد؛ آن exit را با شماره‌ی دیگری از نو بسازید. |
 | پنل باز نمی‌شود | پورت TCP 2244 را روی سرور ایران باز کنید و از **https**:// استفاده کنید. در لاگ دنبال `web panel on ...` بگردید. |
-| پنل خطای `Client sent an HTTP request to an HTTPS server` می‌دهد | آدرس را با `http://` باز کرده‌اید. از `https://<IP>:2244` استفاده کنید. از v1.0.2 پنل خودش هدایت می‌کند. |
+| پنل خطای `Client sent an HTTP request to an HTTPS server` می‌دهد | آدرس را با `http://` باز کرده‌اید. از `https://<IP>:2244` استفاده کنید. از v1.0.3 پنل خودش هدایت می‌کند. |
 | یک تانل خیلی کندتر از بقیه است | سوییچ خودکار در هر حال سریع‌ترین را انتخاب می‌کند. برای سریع‌تر کردن تانل کند: به `fastlane` به‌جای 5353 یک پورت بالا بدهید و `web-tls` را روی 443 با دامنه‌ی خودتان اجرا کنید ([انتخاب پورت](#fa-ports)). مطمئن شوید خط `network tuning` در لاگ هر دو سرور هست. |
 | رمز پنل را فراموش کرده‌ام | `sudo fastlane panel-passwd && sudo systemctl restart fastlane` |
 | تانل وصل است ولی کاربرها اینترنت ندارند | زیرشبکه‌ی مبدأ را در *Exits & routing* بررسی کنید، و اینکه NAT در تنظیمات سرور خارج روشن باشد. روی سرور ایران `ip rule` باید زیرشبکه‌ی شما را نشان دهد. |

@@ -108,7 +108,7 @@ The installer:
 
 ### A specific version
 ```bash
-curl -fsSL https://github.com/amirhosseintowfighi/tunnel/releases/latest/download/install.sh | sudo FASTLANE_VERSION=v1.0.1 sh
+curl -fsSL https://github.com/amirhosseintowfighi/tunnel/releases/latest/download/install.sh | sudo FASTLANE_VERSION=v1.0.4 sh
 ```
 
 ### Manual install (no curl pipe)
@@ -177,7 +177,7 @@ At the end you get:
 ### Firewall ports on the exit
 | Tunnel | Open |
 |---|---|
-| `fastlane` | UDP, a random port between 20000 and 60000 picked by the wizard (5353 in setups made before v1.0.2) |
+| `fastlane` | UDP, a random port between 20000 and 60000 picked by the wizard (5353 in setups made before v1.0.3) |
 | `fastlane-dns`, `sayeh-dns`, `noise-dns` | UDP 53 (they share it) |
 | `sayeh` | UDP 51820 |
 | `web-tls` | TCP 443 |
@@ -331,7 +331,7 @@ encrypted.
 ## 10. Web panel
 
 Address: `https://<Iran-server-IP>:2244`. The certificate is self-signed, so your browser warns once; accept it.
-If you open `http://` by mistake, you are redirected to `https://` (from v1.0.2).
+If you open `http://` by mistake, you are redirected to `https://` (from v1.0.3).
 
 * **Dashboard:**
   * each exit with every tunnel: up/down, which one is in use, download/upload speed, latency, loss, restarts;
@@ -440,7 +440,7 @@ sudo systemctl start fastlane
 
 ### Uninstall
 
-From v1.0.2:
+From v1.0.4:
 ```bash
 sudo fastlane uninstall
 ```
@@ -461,7 +461,7 @@ sudo fastlane uninstall -y -keep-config
 ```
 The network tuning is not saved to disk, so a reboot restores the old values.
 
-By hand, or with versions before v1.0.2:
+By hand, or with versions before v1.0.4:
 ```bash
 sudo systemctl disable --now fastlane
 sudo rm -f /etc/systemd/system/fastlane.service /usr/local/bin/fastlane
@@ -484,7 +484,7 @@ sudo sysctl -w net.ipv4.icmp_echo_ignore_all=0     # exit only: answer ping agai
 | A tunnel shows `[needs ...]` in the wizard | Its program is missing from `/usr/local/lib/fastlane/bin/`; reinstall with `install.sh`. |
 | "exit number already used" | Every exit used by the same entry needs its own number; set the exit up again with another number. |
 | Panel doesn't open | Open TCP 2244 on the Iran server; use **https**://. Check the log for `web panel on ...`. |
-| Panel says `Client sent an HTTP request to an HTTPS server` | You opened `http://`. Use `https://<IP>:2244`. From v1.0.2 the panel redirects by itself. |
+| Panel says `Client sent an HTTP request to an HTTPS server` | You opened `http://`. Use `https://<IP>:2244`. From v1.0.3 the panel redirects by itself. |
 | One tunnel is much slower than the others | The automatic switching already uses the fastest. To speed up a slow one: give `fastlane` a high port instead of 5353, and run `web-tls` on 443 with your own domain (see [Choosing ports for speed](#choosing-ports-for-speed)). Make sure the log shows the `network tuning` line on both servers. |
 | Forgot the panel password | `sudo fastlane panel-passwd && sudo systemctl restart fastlane` |
 | Users have no internet but the tunnel is up | Check the source subnet in *Exits & routing*, and that NAT is on in the exit config. On the entry: `ip rule` should show your subnet. |

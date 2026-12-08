@@ -39,7 +39,7 @@ FastLane یک مدیر چندتانله برای دو سرور لینوکسی ا
 10. [پنل وب](#fa-10)
 11. [فهرست دستورها](#fa-11)
 12. [فایل تنظیمات](#fa-12)
-13. [مدیریت روزمره](#fa-13)
+13. [مدیریت روزمره](#fa-13) · [حذف کامل](#fa-uninstall)
 14. [رفع اشکال](#fa-14)
 15. [نکته‌های امنیتی](#fa-15)
 16. [چه چیزهایی تست شده و محدودیت‌ها](#fa-16)
@@ -73,6 +73,8 @@ sudo fastlane          # "Entry" را انتخاب کنید و invite را paste
 ```bash
 fastlane status
 ```
+
+برای حذف FastLane از یک سرور: `sudo fastlane uninstall` (بخش [حذف کامل](#fa-uninstall)).
 
 ---
 
@@ -385,7 +387,7 @@ sudo fastlane panel-passwd && sudo systemctl restart fastlane
 | `fastlane invite NAME [-c FILE]` | خارج | ساخت یک کلاینت دیگر و چاپ invite آن (سرویس را reload می‌کند) |
 | `fastlane service [-c FILE]` | هر دو | نصب و اجرای سرویس systemd به اسم `fastlane.service` |
 | `fastlane panel-passwd [-c FILE]` | ایران | تعیین رمز جدید پنل (یا فعال کردن پنل) |
-| `fastlane uninstall [-y] [-keep-config]` | هر دو | حذف FastLane از این سرور (بخش [مدیریت روزمره](#fa-13)) |
+| `fastlane uninstall [-y] [-keep-config]` | هر دو | حذف FastLane از این سرور (بخش [حذف کامل](#fa-uninstall)) |
 | `fastlane version` | هر دو | نمایش نسخه |
 
 فایل تنظیمات پیش‌فرض `/etc/fastlane/config.json` است (با دسترسی 600؛ کلیدها داخلش هستند).
@@ -447,7 +449,10 @@ sudo systemctl stop fastlane
 sudo systemctl start fastlane
 ```
 
-**حذف کامل** (از v1.0.2):
+<a id="fa-uninstall"></a>
+### حذف کامل
+
+از v1.0.2:
 ```bash
 sudo fastlane uninstall
 ```
@@ -458,7 +463,14 @@ sudo fastlane uninstall
 * سرور خارج را دوباره به پینگ جواب‌دهنده می‌کند.
 
 درباره‌ی فایل تنظیمات (`/etc/fastlane`) که کلیدها داخلش است جدا سؤال می‌کند: اگر می‌خواهید بعداً دوباره نصب کنید نگهش دارید.
-بدون سؤال: `sudo fastlane uninstall -y`، یا `-y -keep-config` برای نگه داشتن تنظیمات.
+بدون سؤال، همراه با پاک کردن تنظیمات:
+```bash
+sudo fastlane uninstall -y
+```
+بدون سؤال، با نگه داشتن تنظیمات:
+```bash
+sudo fastlane uninstall -y -keep-config
+```
 بهینه‌سازی شبکه روی دیسک ذخیره نمی‌شود، پس با یک ری‌استارت مقدارهای قبلی برمی‌گردند.
 
 دستی، یا برای نسخه‌های قبل از v1.0.2:

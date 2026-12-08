@@ -39,7 +39,7 @@ FastLane is a multi-tunnel manager for two Linux servers, one inside Iran and on
 10. [Web panel](#10-web-panel)
 11. [Command reference](#11-command-reference)
 12. [Configuration file](#12-configuration-file)
-13. [Day-to-day management](#13-day-to-day-management)
+13. [Day-to-day management](#13-day-to-day-management) · [Uninstall](#uninstall)
 14. [Troubleshooting](#14-troubleshooting)
 15. [Security notes](#15-security-notes)
 16. [What was tested, and limits](#16-what-was-tested-and-limits)
@@ -72,6 +72,8 @@ Check it any time with:
 ```bash
 fastlane status
 ```
+
+To remove FastLane from a server later: `sudo fastlane uninstall` (see [Uninstall](#uninstall)).
 
 ---
 
@@ -376,7 +378,7 @@ sudo fastlane panel-passwd && sudo systemctl restart fastlane
 | `fastlane invite NAME [-c FILE]` | exit | creates another client and prints its invite (reloads the service) |
 | `fastlane service [-c FILE]` | both | installs and starts the systemd service `fastlane.service` |
 | `fastlane panel-passwd [-c FILE]` | entry | sets a new panel password (or enables the panel) |
-| `fastlane uninstall [-y] [-keep-config]` | both | removes FastLane from this server (see [Day-to-day management](#13-day-to-day-management)) |
+| `fastlane uninstall [-y] [-keep-config]` | both | removes FastLane from this server (see [Uninstall](#uninstall)) |
 | `fastlane version` | both | prints the version |
 
 The default config file is `/etc/fastlane/config.json` (mode 600; it contains keys).
@@ -436,7 +438,9 @@ sudo systemctl stop fastlane
 sudo systemctl start fastlane
 ```
 
-**Uninstall** (from v1.0.2):
+### Uninstall
+
+From v1.0.2:
 ```bash
 sudo fastlane uninstall
 ```
@@ -447,7 +451,14 @@ This is also the **Uninstall** option in the `sudo fastlane` menu. It:
 * makes an exit answer ping again.
 
 It asks separately about the config (`/etc/fastlane`), which holds the keys: keep it if you plan to reinstall.
-Without questions: `sudo fastlane uninstall -y`, or `-y -keep-config` to keep the config.
+Without questions, deleting the config too:
+```bash
+sudo fastlane uninstall -y
+```
+Without questions, keeping the config:
+```bash
+sudo fastlane uninstall -y -keep-config
+```
 The network tuning is not saved to disk, so a reboot restores the old values.
 
 By hand, or with versions before v1.0.2:

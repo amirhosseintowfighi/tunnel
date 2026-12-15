@@ -171,8 +171,10 @@ At the end you get:
    you paste. You can also save it to a file and give the wizard the file's path.
    An invite only holds addresses, keys and settings; it can never make the other server run a command.
 
-> If you enable any ICMP tunnel (`fastlane-icmp`, `noise-icmp`, `golden-gre`), this server **stops answering
-> ping** while FastLane runs. That's expected: the ICMP tunnels need it.
+> If you enable any ICMP tunnel (`fastlane-icmp`, `noise-icmp`, `golden-gre`), this server's **public address
+> stops answering ping** while FastLane runs. That's expected: the ICMP tunnels need it.
+> Pings that come **through the tunnels** are still answered (from v1.0.4), so the exit's tunnel addresses
+> (`10.77.<exit-number>.x`) can be pinged from the entry. When FastLane stops, the server answers ping again.
 
 ### Firewall ports on the exit
 | Tunnel | Open |
@@ -480,6 +482,7 @@ sudo sysctl -w net.ipv4.icmp_echo_ignore_all=0     # exit only: answer ping agai
 | No tunnel comes up at all | Is the service running on the exit (`systemctl status fastlane`)? Are the ports open in the provider's firewall? Did both servers install the same version? |
 | `fastlane-dns` / `noise-dns` / `sayeh-dns` don't work | Something else is using UDP 53 on the exit: `ss -ulpn 'sport = :53'`. Disable `systemd-resolved`'s stub listener or the other DNS service. |
 | ICMP tunnels don't work | Some providers block ICMP. Make sure ping to the exit is allowed in their firewall. |
+| The exit's tunnel address doesn't answer ping (`golden-gre` stays down) | Versions before v1.0.4 ignored every ping on an exit with ICMP tunnels, including pings through the tunnels. Upgrade the exit. |
 | `golden-gre` / `gre` don't come up | The kernel lacks `ip_gre` / `fou`: `modprobe ip_gre fou`. Some container VPSes (OpenVZ/LXC) don't allow them. The exit must know the entry's correct public IP. |
 | A tunnel shows `[needs ...]` in the wizard | Its program is missing from `/usr/local/lib/fastlane/bin/`; reinstall with `install.sh`. |
 | "exit number already used" | Every exit used by the same entry needs its own number; set the exit up again with another number. |

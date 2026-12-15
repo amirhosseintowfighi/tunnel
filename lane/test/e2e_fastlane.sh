@@ -62,13 +62,25 @@ $C https://10.0.1.2:2244/api/state | python3 -c "import json,sys;e=json.load(sys
 $C -o /dev/null -w '  unpin: %{http_code}\n' -H 'X-FastLane: 1' -d '{"carrier":""}' https://10.0.1.2:2244/api/exits/de/pin
 echo "### 6. user traffic follows the active carrier"
 ip -n lcli addr add 10.8.0.5/32 dev lo; ip -n lsrv addr add 203.0.113.9/32 dev lo
-# (ping cannot be used: the exit ignores echo requests while ICMP carriers run)
 ip netns exec lsrv iperf3 -s -1 -B 203.0.113.9 >/dev/null 2>&1 &
 sleep 0.5
 echo -n "  TCP 10.8.0.5 -> 203.0.113.9 via active carrier: "
 ip netns exec lcli iperf3 -c 203.0.113.9 -B 10.8.0.5 -t 3 -J 2>/dev/null | python3 -c "import json,sys
 try: print('OK, %.0f Mbit/s' % (json.load(sys.stdin)['end']['sum_received']['bits_per_second']/1e6))
 except Exception: print('fail')"
+echo "### 6b. ping through the tunnels while the exit ignores public pings (ICMP carriers)"
+echo "  exit icmp_echo_ignore_all=$(ip netns exec lsrv sysctl -n net.ipv4.icmp_echo_ignore_all)"
+UP=$(python3 -c "import json;print(' '.join(c['dev'] for c in json.load(open('/run/fastlane/de.json'))['carriers'] if c.get('up')))")
+for d in $(ip -n lcli -o -4 addr | awk '$2 ~ /^fl/ {print $2"="$4}'); do
+  case " $UP " in *" ${d%%=*} "*) ;; *) continue;; esac
+  dev=${d%%=*}; a=${d#*=}; srv=$(python3 -c "import ipaddress,sys;n=ipaddress.ip_interface(sys.argv[1]).network;print(n.network_address+1)" $a)
+  ip netns exec lcli ping -c 2 -W 2 -q -I $dev $srv >/dev/null 2>&1 && r=OK || r=FAIL
+  echo "  ping exit tunnel address $srv via $dev: $r"
+done
+ip netns exec lcli ping -c 2 -W 2 -q -I 10.8.0.5 203.0.113.9 >/dev/null 2>&1 && r=OK || r=FAIL
+echo "  ping from a user (10.8.0.5) to the exit (203.0.113.9) through the tunnel: $r"
+ip netns exec lmid ping -c 2 -W 1 -q 10.0.2.2 >/dev/null 2>&1 && r="answered (bad)" || r="no reply (OK)"
+echo "  ping the exit's public address from outside: $r"
 echo "### 7. speed-test budget and on/off switch"
 SP(){ $C https://10.0.1.2:2244/api/state | python3 -c "import json,sys;d=json.load(sys.stdin);p=d['exits'][0]['speed'];print('on=%s used=%.1fMB budget=%.1fGB per_round=%s every=%s note=%s'%(p['on'],p['used_bytes']/1e6,p['budget_bytes']/1e9,p['per_round'],p['interval'],p.get('note','')))"; }
 echo "  $(SP)"

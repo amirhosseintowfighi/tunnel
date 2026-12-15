@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net/netip"
 	"os"
 	"os/signal"
 	"strings"
@@ -53,6 +54,7 @@ func cmdRun(args []string) {
 
 // runExit restarts the server on SIGHUP so new invites take effect.
 func runExit(ctx context.Context, path string) {
+	defer restorePing() // a stopped exit answers ping again
 	hup := make(chan os.Signal, 1)
 	signal.Notify(hup, syscall.SIGHUP)
 	for ctx.Err() == nil {
@@ -61,8 +63,8 @@ func runExit(ctx context.Context, path string) {
 			die("%v", err)
 		}
 		s := f.Server
-		prepareExit(s)
 		sctx, cancel := context.WithCancel(ctx)
+		prepareExit(sctx, s)
 		done := make(chan error, 1)
 		go func() { done <- carrier.RunServer(sctx, *s, log.Printf) }()
 		select {
@@ -84,7 +86,7 @@ func runExit(ctx context.Context, path string) {
 	}
 }
 
-func prepareExit(s *config.Server) {
+func prepareExit(ctx context.Context, s *config.Server) {
 	if s.NAT {
 		ops.Sysctl("net.ipv4.ip_forward", "1")
 		out := s.OutIface
@@ -95,12 +97,63 @@ func prepareExit(s *config.Server) {
 			log.Printf("nat: %v", err)
 		}
 	}
+	icmpCarriers := false
 	for _, c := range s.Carriers {
-		if c.Wire == "icmp" {
-			ops.Sysctl("net.ipv4.icmp_echo_ignore_all", "1")
-			break
+		icmpCarriers = icmpCarriers || c.Wire == "icmp"
+	}
+	switch {
+	case icmpCarriers:
+		// The ICMP carriers answer pings themselves, so the kernel must not.
+		// Pings through the tunnels (to the exit's tunnel addresses) are
+		// still answered, by EchoResponder.
+		if pingOffBefore == "" {
+			pingOffBefore = originalPing()
+		}
+		ops.Sysctl(icmpIgnore, "1")
+		tunnels := netip.MustParsePrefix(fmt.Sprintf("10.77.%d.0/24", s.Index))
+		go ops.EchoResponder(ctx, tunnels, log.Printf)
+	case pingOffBefore != "":
+		// ICMP carriers were removed on reload: answer pings again
+		restorePing()
+		pingOffBefore = ""
+	}
+}
+
+const icmpIgnore = "net.ipv4.icmp_echo_ignore_all"
+
+// pingOffBefore is the value icmp_echo_ignore_all had before FastLane turned
+// it on ("" while FastLane hasn't touched it); restorePing puts it back.
+var pingOffBefore string
+
+func restorePing() {
+	if pingOffBefore != "" {
+		ops.Sysctl(icmpIgnore, pingOffBefore)
+		os.Remove(pingSaved)
+	}
+}
+
+// pingSaved keeps the original value across a crash (the next start would
+// otherwise see FastLane's own "1"); /run is emptied on reboot, like sysctls.
+var pingSaved = statusDir + "/ping_before"
+
+func originalPing() string {
+	if b, err := os.ReadFile(pingSaved); err == nil {
+		if v := strings.TrimSpace(string(b)); v == "0" || v == "1" {
+			return v
 		}
 	}
+	v := readSysctl(icmpIgnore)
+	os.MkdirAll(statusDir, 0o755)
+	os.WriteFile(pingSaved, []byte(v+"\n"), 0o644)
+	return v
+}
+
+func readSysctl(k string) string {
+	b, err := os.ReadFile("/proc/sys/" + strings.ReplaceAll(k, ".", "/"))
+	if err != nil {
+		return "0"
+	}
+	return strings.TrimSpace(string(b))
 }
 
 func runEntry(ctx context.Context, path string, f *config.File) {

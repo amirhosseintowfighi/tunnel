@@ -168,7 +168,7 @@ func wizardExit(path string, existing *config.File) {
 	ui.OK("wrote %s (mode 600)", path)
 	for _, c := range s.Carriers {
 		if c.Wire == "icmp" {
-			ui.Warn("ICMP carriers: this host stops answering ping (icmp_echo_ignore_all=1 while FastLane runs)")
+			ui.Warn("ICMP carriers: this host's public address stops answering ping while FastLane runs (pings through the tunnels are still answered)")
 			break
 		}
 	}

@@ -1,0 +1,582 @@
+'use strict';
+/* FastLane panel. No framework: pages are template strings rendered into #root.
+   Every exit has a route colour (--r0..--r5) used wherever that exit appears. */
+
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+/* ---------------------------------------------------------------- i18n */
+const I18N = {
+  fa: {
+    dash: 'نمای کلی', exits: 'خروجی‌ها', ports: 'پورت‌ها', stats: 'آمار', speed: 'تست سرعت', commands: 'دستورها', settings: 'تنظیمات', logs: 'گزارش‌ها', more: 'بیشتر',
+    live: 'زنده', paused: 'متوقف', pause_live: 'توقف به‌روزرسانی زنده', resume_live: 'ادامه‌ی به‌روزرسانی زنده', theme: 'تم روشن/تیره', lang_switch: 'English', signout: 'خروج',
+    signin: 'ورود', username: 'نام کاربری', password: 'رمز عبور', login_sub: 'پنل مدیریت تانل‌ها',
+    dash_sub: 'ترافیک این سرور الان از کدام خروجی می‌رود.',
+    this_server: 'این سرور', no_exits_title: 'هنوز خروجی‌ای اضافه نشده', no_exits: 'روی سرور خارج «fastlane» را اجرا کنید، دعوت‌نامه‌ی FL2 را بگیرید و این‌جا اضافه کنید.',
+    add_exit: 'افزودن خروجی', cpu: 'پردازنده', busiest_core: 'پرکارترین هسته', memory: 'حافظه', ping: 'پینگ تانل‌ها', nic: 'کارت شبکه', today: 'امروز', month: 'این ماه', last_month: 'ماه قبل', total: 'از ابتدا',
+    avg: 'میانگین', min: 'کمترین', max: 'بیشترین', down: 'دانلود', up: 'آپلود', traffic_hour: 'ترافیک تانل‌ها، یک ساعت گذشته', events: 'رویدادها', no_events: 'هنوز رویدادی ثبت نشده.',
+    server: 'سرور', uptime: 'روشن بودن سرور', service_uptime: 'روشن بودن سرویس', kernel: 'کرنل', bbr: 'BBR', on: 'روشن', off: 'خاموش', healthy: 'خروجی‌های سالم', forwarded: 'پورت‌های فوروارد',
+    exits_sub: 'هر خروجی چند تانل آماده دارد؛ ترافیک روی بهترینِ سالم می‌رود و با قطع شدن، فوراً به بعدی منتقل می‌شود.',
+    h_ok: 'سالم', h_degraded: 'بعضی تانل‌ها قطع', h_down: 'قطع', h_off: 'خاموش', h_quota: 'حجم ماه تمام شد',
+    carriers: 'تانل‌ها', active: 'فعال', in_use: 'در حال استفاده', pinned: 'ثابت‌شده', automatic: 'خودکار', switches: 'جابه‌جایی',
+    test: 'تست', restart: 'ری‌استارت', turn_on: 'روشن کن', turn_off: 'خاموش کن', details: 'جزئیات',
+    overview: 'نمای کلی', limits: 'محدودیت‌ها', routing: 'مسیریابی', manage: 'مدیریت',
+    use_this: 'استفاده از این', back_auto: 'برگشت به خودکار', test_all: 'تست سرعت همه',
+    rate_cap: 'سقف سرعت (Mbps، هر جهت)', quota_month: 'حجم ماهانه (GB)', limits_hint: 'سقف سرعت در خود کرنل اعمال می‌شود. وقتی حجم ماهانه پر شود، خروجی تا اول ماه بعد خاموش می‌ماند و بعد خودش برمی‌گردد. صفر یعنی بدون محدودیت.',
+    save: 'ذخیره', saved: 'ذخیره شد', cancel: 'انصراف', remove: 'حذف', edit: 'ویرایش', close: 'بستن', confirm: 'تأیید', copy: 'کپی', copied: 'کپی شد',
+    route_from: 'ترافیکِ از این آدرس‌ها (CIDR)', route_to: 'ترافیکِ به این آدرس‌ها (CIDR)', routing_hint: 'خالی بگذارید اگر این خروجی فقط برای فوروارد پورت است. چند آدرس را با ویرگول جدا کنید.',
+    display_name: 'نام نمایشی', display_hint: 'به هر زبانی؛ شناسه‌ی خروجی و تانل‌ها عوض نمی‌شود.', remove_exit: 'حذف خروجی', remove_exit_q: 'خروجی «{0}» و همه‌ی تانل‌هایش از این سرور حذف شود؟',
+    invite: 'دعوت‌نامه (FL2:...)', exit_id: 'شناسه (مثلاً de)', exit_added: 'خروجی اضافه شد؛ تانل‌ها در حال بالا آمدن‌اند.',
+    addresses: 'آدرس‌ها', exit_address: 'آدرس خروجی', tunnel_addr: 'آدرس داخل تانل', last_check: 'آخرین بررسی',
+    rtt: 'پینگ', loss: 'افت', speed_col: 'سرعت', restarts: 'ری‌استارت', not_running: 'خاموش است',
+    ports_sub: 'هر پورت این سرور می‌تواند از یک خروجی جدا به سرور خارج برود؛ با حجم، مدت، سقف سرعت و تعداد کاربر.',
+    new_forward: 'فوروارد جدید', no_ports_title: 'هنوز پورتی فوروارد نشده', no_ports: 'مثلاً پورت 443 این سرور را به 443 سرور آلمان بفرستید.',
+    port: 'پورت', proto: 'پروتکل', via: 'مسیر', usage: 'مصرف', status: 'وضعیت', open: 'باز', closed_off: 'خاموش', closed_paused: 'متوقف', closed_expired: 'مدت تمام شد', closed_quota: 'حجم تمام شد',
+    backup_via: 'از پشتیبان', no_tunnel: 'بدون تانل سالم',
+    ports_label: 'پورت یا پورت‌ها', ports_hint: '443، یا 2053-2056، یا 8080,8443', dest_port: 'پورت مقصد روی خارج', dest_hint: 'خالی = همان پورت', exit_l: 'خروجی', backups: 'خروجی‌های پشتیبان', backups_hint: 'اگر خروجی اصلی هیچ تانل سالمی نداشت، به ترتیب از این‌ها.',
+    note: 'یادداشت', random: 'پورت تصادفی', both: 'هر دو',
+    plan: 'فروش', plan_t: 'فروش و محدودیت پورت', customer: 'مشتری', quota_gb: 'حجم (GB)', reset_days: 'تجدید حجم هر چند روز', reset_hint: '۰ = یک حجم برای کل مدت', expires: 'پایان', expires_hint: 'خالی = بدون پایان',
+    rate_mbit: 'سقف سرعت (Mbps)', max_conns: 'حداکثر اتصال هم‌زمان', max_ips: 'حداکثر IP هم‌زمان', paused_l: 'متوقف', new_period: 'دوره‌ی تازه از همین الان (حجم کامل)', remove_plan: 'برداشتن همه‌ی محدودیت‌ها',
+    renew: 'تمدید', renew_days: 'روز اضافه', renew_reset: 'حجم دوباره کامل شود', renewed: 'تمدید شد',
+    clients: 'کاربران', clients_sub: 'IPهای وصل الان و IPهای ۲۴ ساعت گذشته', conns: 'اتصال', last_seen: 'آخرین بار', now: 'الان', no_clients: 'در ۲۴ ساعت گذشته کسی از این پورت استفاده نکرده.',
+    period: 'دوره', left: 'مانده', unlimited: 'نامحدود', ends: 'پایان', days_left: '{0} روز مانده', ended: 'تمام شده',
+    history_csv: 'دانلود مصرف روزانه (CSV)', reset_stats: 'صفر کردن آمار', reset_stats_q: 'آمار این مورد صفر شود؟ مصرف دوره‌ی خریدار دست نمی‌خورد.',
+    remove_fwd_q: 'فوروارد پورت {0} حذف شود؟',
+    stats_sub: 'هر نقطه میانگین بازه‌ی خودش است و سایه‌ی روشن تا اوج همان بازه می‌رسد؛ زمان‌های خاموش بودن سرویس خالی می‌مانند.',
+    scope: 'نمایش', whole_server: 'کل سرور', traffic: 'ترافیک', nic_traffic: 'کارت شبکه', tunnels_traffic: 'همه‌ی تانل‌ها', daily: 'حجم روزانه', load: 'بار سیستم', peak: 'اوج', volume: 'حجم', cpu_mem: 'پردازنده و حافظه',
+    speed_sub: 'پینگ، جیتر و افت، بعد دانلود و آپلود واقعی داخل خود تانل. ثانیه‌های اول (گرم شدن TCP) در نتیجه حساب نمی‌شوند.',
+    run_test: 'شروع تست', stop: 'توقف', compare: 'مقایسه‌ی همه‌ی تانل‌ها', compare_sub: 'اول اتصال همه با هم، بعد سرعت فقط برای آن‌هایی که وصل‌اند.', duration: 'مدت هر جهت', streams: 'اتصال هم‌زمان', carrier: 'تانل', active_carrier: 'تانل فعال',
+    jitter: 'جیتر', warmup: 'گرم شدن', result: 'نتیجه', ph_ping: 'پینگ', ph_download: 'دانلود', ph_upload: 'آپلود', ph_done: 'تمام', testing: 'در حال تست', waiting: 'در صف', failed: 'ناموفق', no_test: 'یک خروجی انتخاب کنید و تست را شروع کنید.', test_bytes: 'حجم مصرف‌شده‌ی تست',
+    cmd_sub: 'همه‌ی کارهای اصلی از ترمینال هم انجام می‌شود. دستورها با مقادیر همین سرور آماده‌اند.',
+    set_failover: 'انتخاب تانل', set_account: 'حساب', set_access: 'آدرس پنل', set_look: 'زبان و ظاهر', set_notify: 'اعلان‌ها', set_api: 'API و توکن‌ها', set_backup: 'پشتیبان', set_system: 'سیستم',
+    auto_speed: 'تست سرعت خودکار', auto_speed_hint: 'روشن: ترافیک روی سریع‌ترین تانل. خاموش: روی کم‌پینگ‌ترین (جابه‌جایی هنگام قطعی همچنان کار می‌کند).',
+    budget: 'سقف حجم تست در روز (GB، همه‌ی خروجی‌ها)', check_every: 'بررسی سلامت هر', speed_every: 'تست سرعت هر', speed_bytes: 'حجم هر تست (بایت)', hysteresis: 'جابه‌جایی فقط اگر این‌قدر سریع‌تر باشد', strategy: 'روش', s_fastest: 'سریع‌ترین', s_ordered: 'اولین تانل سالم به ترتیب',
+    cur_pass: 'رمز فعلی', new_pass: 'رمز تازه', change_pass: 'تغییر رمز', pass_changed: 'رمز عوض شد؛ دوباره وارد شوید.', change_user: 'تغییر نام کاربری',
+    panel_port: 'پورت پنل', secret_path: 'مسیر مخفی', secret_hint: 'پنل فقط روی این مسیر باز می‌شود؛ بقیه‌ی آدرس‌ها ۴۰۴ می‌دهند. خالی = ریشه.', apply_restart: 'ذخیره و ری‌استارت پنل', new_addr: 'آدرس تازه‌ی پنل:',
+    language: 'زبان پیش‌فرض پنل', theme_l: 'تم', dark: 'تیره', light: 'روشن',
+    tg: 'تلگرام', tg_hint: 'از @BotFather یک ربات بسازید و توکنش را بدهید. شناسه‌ی چت را از @userinfobot بگیرید و یک بار به ربات پیام بدهید.', bot_token: 'توکن ربات', chat_id: 'شناسه‌ی چت', msg_lang: 'زبان پیام‌ها', send_test: 'ارسال آزمایشی', sent: 'فرستاده شد', disable: 'غیرفعال کردن',
+    webhook: 'وب‌هوک', webhook_hint: 'هر رویداد با POST و امضای HMAC-SHA256 در هدر X-FastLane-Signature فرستاده می‌شود.', url: 'آدرس', sign_secret: 'رمز امضا (حداقل ۱۶ نویسه)', keep_secret: 'خالی = همان رمز قبلی',
+    tokens_hint: 'برنامه‌ها (ربات فروش، مانیتورینگ) با توکن به API وصل می‌شوند: Authorization: Bearer <توکن>. هیچ توکنی به تنظیمات، پشتیبان و خود توکن‌ها دسترسی ندارد.', token_name: 'نام توکن', scope_l: 'دسترسی', sc_read: 'فقط دیدن', sc_ports: 'پورت‌ها', sc_full: 'کامل', create_token: 'ساختن توکن', token_once: 'این توکن فقط همین یک بار نشان داده می‌شود:', created: 'ساخته شده', last_used: 'آخرین استفاده', never: 'هرگز', no_tokens: 'هنوز توکنی ساخته نشده.',
+    backup_hint: 'فایل پشتیبان همه‌ی تنظیمات، خروجی‌ها، کلیدها و پورت‌ها را دارد. جای امن نگهش دارید.', download_backup: 'دانلود پشتیبان', restore: 'بازگردانی از فایل', restore_q: 'تنظیمات فعلی با فایل جایگزین و سرویس ری‌استارت شود؟', restoring: 'بازگردانی شد؛ سرویس در حال ری‌استارت است…',
+    boost: 'تنظیم شبکه (BBR و بافرها)', boost_hint: 'BBR، بافرهای بزرگ و MTU probing را روشن می‌کند؛ فقط بالا می‌برد، چیزی را کم نمی‌کند.', boost_done: 'اعمال شد', nothing_changed: 'همه‌چیز از قبل تنظیم بود',
+    restart_service: 'ری‌استارت سرویس', restart_q: 'سرویس FastLane ری‌استارت شود؟ تانل‌ها چند ثانیه قطع می‌شوند.', restarting: 'در حال ری‌استارت…',
+    version: 'نسخه', check_update: 'بررسی نسخه‌ی تازه', up_to_date: 'آخرین نسخه نصب است', update_avail: 'نسخه‌ی {0} آمده است', update_how: 'برای به‌روزرسانی روی سرور اجرا کنید:',
+    logs_sub: 'آخرین ۵۰۰ خط گزارش سرویس.', refresh: 'تازه کردن', follow: 'دنبال کردن',
+    err_net: 'سرور جواب نداد', gb: 'GB', mbps: 'Mbps', ms: 'ms', days: 'روز', hours: 'ساعت', minutes: 'دقیقه', seconds: 'ثانیه',
+    ago_s: 'همین الان', ago_m: '{0} دقیقه پیش', ago_h: '{0} ساعت پیش', ago_d: '{0} روز پیش',
+  },
+  en: {
+    dash: 'Overview', exits: 'Exits', ports: 'Ports', stats: 'Statistics', speed: 'Speed test', commands: 'Commands', settings: 'Settings', logs: 'Logs', more: 'More',
+    live: 'Live', paused: 'Paused', pause_live: 'Pause live updates', resume_live: 'Resume live updates', theme: 'Light/dark theme', lang_switch: 'فارسی', signout: 'Sign out',
+    signin: 'Sign in', username: 'Username', password: 'Password', login_sub: 'Tunnel control panel',
+    dash_sub: 'Where this server’s traffic is going right now.',
+    this_server: 'This server', no_exits_title: 'No exits yet', no_exits: 'Run “fastlane” on the foreign server, copy its FL2 invite and add it here.',
+    add_exit: 'Add exit', cpu: 'CPU', busiest_core: 'busiest core', memory: 'Memory', ping: 'Tunnel ping', nic: 'Network card', today: 'Today', month: 'This month', last_month: 'Last month', total: 'All time',
+    avg: 'avg', min: 'min', max: 'max', down: 'Download', up: 'Upload', traffic_hour: 'Tunnel traffic, last hour', events: 'Events', no_events: 'Nothing has happened yet.',
+    server: 'Server', uptime: 'Server uptime', service_uptime: 'Service uptime', kernel: 'Kernel', bbr: 'BBR', on: 'on', off: 'off', healthy: 'Healthy exits', forwarded: 'Forwarded ports',
+    exits_sub: 'Each exit keeps several tunnels ready. Traffic uses the best working one and moves to the next the moment it fails.',
+    h_ok: 'Healthy', h_degraded: 'Some tunnels down', h_down: 'Down', h_off: 'Off', h_quota: 'Monthly quota used',
+    carriers: 'Tunnels', active: 'active', in_use: 'in use', pinned: 'pinned', automatic: 'automatic', switches: 'switches',
+    test: 'Test', restart: 'Restart', turn_on: 'Turn on', turn_off: 'Turn off', details: 'Details',
+    overview: 'Overview', limits: 'Limits', routing: 'Routing', manage: 'Manage',
+    use_this: 'Use this', back_auto: 'Back to automatic', test_all: 'Speed-test all',
+    rate_cap: 'Speed cap (Mbps, each direction)', quota_month: 'Monthly traffic (GB)', limits_hint: 'The speed cap is enforced in the kernel. When the monthly traffic is used up the exit turns off until the 1st, then comes back by itself. 0 means no limit.',
+    save: 'Save', saved: 'Saved', cancel: 'Cancel', remove: 'Remove', edit: 'Edit', close: 'Close', confirm: 'Confirm', copy: 'Copy', copied: 'Copied',
+    route_from: 'Traffic from these addresses (CIDR)', route_to: 'Traffic to these addresses (CIDR)', routing_hint: 'Leave empty if this exit only carries forwarded ports. Separate several with commas.',
+    display_name: 'Display name', display_hint: 'Any language. The exit’s id and its tunnels stay the same.', remove_exit: 'Remove exit', remove_exit_q: 'Remove exit “{0}” and all its tunnels from this server?',
+    invite: 'Invite (FL2:...)', exit_id: 'Id (e.g. de)', exit_added: 'Exit added; its tunnels are starting.',
+    addresses: 'Addresses', exit_address: 'Exit address', tunnel_addr: 'Address inside the tunnel', last_check: 'Last check',
+    rtt: 'Ping', loss: 'Loss', speed_col: 'Speed', restarts: 'restarts', not_running: 'is off',
+    ports_sub: 'Each port of this server can go through its own exit to the foreign server, with traffic, time, speed and client limits.',
+    new_forward: 'New forward', no_ports_title: 'No ports forwarded yet', no_ports: 'For example, send port 443 of this server to 443 on the German server.',
+    port: 'Port', proto: 'Protocol', via: 'Route', usage: 'Usage', status: 'Status', open: 'open', closed_off: 'off', closed_paused: 'paused', closed_expired: 'expired', closed_quota: 'quota used',
+    backup_via: 'via backup', no_tunnel: 'no working tunnel',
+    ports_label: 'Port or ports', ports_hint: '443, or 2053-2056, or 8080,8443', dest_port: 'Port on the exit', dest_hint: 'empty = same port', exit_l: 'Exit', backups: 'Backup exits', backups_hint: 'Used in this order while the main exit has no working tunnel.',
+    note: 'Note', random: 'Random port', both: 'both',
+    plan: 'Plan', plan_t: 'Sell and limit this port', customer: 'Customer', quota_gb: 'Traffic (GB)', reset_days: 'Renew traffic every N days', reset_hint: '0 = one allowance for the whole plan', expires: 'Ends', expires_hint: 'empty = never',
+    rate_mbit: 'Speed cap (Mbps)', max_conns: 'Max open connections', max_ips: 'Max client IPs', paused_l: 'Paused', new_period: 'Start a new period now (full traffic)', remove_plan: 'Remove all limits',
+    renew: 'Renew', renew_days: 'Days to add', renew_reset: 'Refill the traffic', renewed: 'Renewed',
+    clients: 'Clients', clients_sub: 'IPs connected now and in the last 24 hours', conns: 'conns', last_seen: 'Last seen', now: 'now', no_clients: 'Nobody used this port in the last 24 hours.',
+    period: 'Period', left: 'left', unlimited: 'unlimited', ends: 'ends', days_left: '{0} days left', ended: 'ended',
+    history_csv: 'Download daily usage (CSV)', reset_stats: 'Reset statistics', reset_stats_q: 'Reset these statistics? The buyer’s period usage is kept.',
+    remove_fwd_q: 'Remove the forward of port {0}?',
+    stats_sub: 'Each point is the mean of its interval; the light band reaches that interval’s peak. Times the service was off stay empty.',
+    scope: 'Show', whole_server: 'Whole server', traffic: 'Traffic', nic_traffic: 'Network card', tunnels_traffic: 'All tunnels', daily: 'Daily traffic', load: 'System load', peak: 'peak', volume: 'volume', cpu_mem: 'CPU and memory',
+    speed_sub: 'Ping, jitter and loss, then real download and upload inside the tunnel. The first seconds (TCP warm-up) are not counted.',
+    run_test: 'Start test', stop: 'Stop', compare: 'Compare all tunnels', compare_sub: 'Connectivity of all at once, then speed for the ones that connect.', duration: 'Seconds per direction', streams: 'Parallel connections', carrier: 'Tunnel', active_carrier: 'Active tunnel',
+    jitter: 'Jitter', warmup: 'warm-up', result: 'Result', ph_ping: 'Ping', ph_download: 'Download', ph_upload: 'Upload', ph_done: 'Done', testing: 'testing', waiting: 'waiting', failed: 'failed', no_test: 'Pick an exit and start a test.', test_bytes: 'Traffic used by the test',
+    cmd_sub: 'Everything important also works from the terminal. Commands are filled in with this server’s values.',
+    set_failover: 'Tunnel choice', set_account: 'Account', set_access: 'Panel address', set_look: 'Language and look', set_notify: 'Notifications', set_api: 'API and tokens', set_backup: 'Backup', set_system: 'System',
+    auto_speed: 'Automatic speed tests', auto_speed_hint: 'On: traffic uses the fastest tunnel. Off: the lowest-latency one (failover still works).',
+    budget: 'Daily speed-test traffic cap (GB, all exits)', check_every: 'Health check every', speed_every: 'Speed test every', speed_bytes: 'Bytes per test', hysteresis: 'Switch only if faster by', strategy: 'Strategy', s_fastest: 'Fastest', s_ordered: 'First working, in order',
+    cur_pass: 'Current password', new_pass: 'New password', change_pass: 'Change password', pass_changed: 'Password changed. Sign in again.', change_user: 'Change username',
+    panel_port: 'Panel port', secret_path: 'Secret path', secret_hint: 'The panel opens only under this path; every other address answers 404. Empty = root.', apply_restart: 'Save and restart the panel', new_addr: 'New panel address:',
+    language: 'Default panel language', theme_l: 'Theme', dark: 'Dark', light: 'Light',
+    tg: 'Telegram', tg_hint: 'Create a bot with @BotFather and paste its token. Get your chat id from @userinfobot, and send your bot one message first.', bot_token: 'Bot token', chat_id: 'Chat id', msg_lang: 'Message language', send_test: 'Send a test', sent: 'Sent', disable: 'Turn off',
+    webhook: 'Webhook', webhook_hint: 'Each event is POSTed with an HMAC-SHA256 signature in the X-FastLane-Signature header.', url: 'Address', sign_secret: 'Signing secret (16+ characters)', keep_secret: 'empty = keep the current secret',
+    tokens_hint: 'Programs (a sales bot, monitoring) use the API with a token: Authorization: Bearer <token>. No token can reach settings, backups or the tokens themselves.', token_name: 'Token name', scope_l: 'Access', sc_read: 'Read only', sc_ports: 'Ports', sc_full: 'Full', create_token: 'Create token', token_once: 'This token is shown only once:', created: 'Created', last_used: 'Last used', never: 'never', no_tokens: 'No tokens yet.',
+    backup_hint: 'The backup holds every setting, exit, key and port. Keep it somewhere safe.', download_backup: 'Download backup', restore: 'Restore from file', restore_q: 'Replace the current settings with this file and restart the service?', restoring: 'Restored; the service is restarting…',
+    boost: 'Network tuning (BBR and buffers)', boost_hint: 'Turns on BBR, large buffers and MTU probing. It only raises limits, never lowers them.', boost_done: 'Applied', nothing_changed: 'Everything was already set',
+    restart_service: 'Restart service', restart_q: 'Restart FastLane? Tunnels drop for a few seconds.', restarting: 'Restarting…',
+    version: 'Version', check_update: 'Check for updates', up_to_date: 'You have the latest version', update_avail: 'Version {0} is out', update_how: 'To update, run on the server:',
+    logs_sub: 'The last 500 lines of the service log.', refresh: 'Refresh', follow: 'Follow',
+    err_net: 'The server did not answer', gb: 'GB', mbps: 'Mbps', ms: 'ms', days: 'days', hours: 'h', minutes: 'min', seconds: 's',
+    ago_s: 'just now', ago_m: '{0} min ago', ago_h: '{0} h ago', ago_d: '{0} days ago',
+  },
+};
+let LANG = document.documentElement.lang === 'en' ? 'en' : 'fa';
+const t = (k, ...a) => (I18N[LANG][k] ?? I18N.en[k] ?? k).replace(/\{(\d)\}/g, (_, i) => a[i] ?? '');
+
+/* ---------------------------------------------------------------- icons */
+const ICONS = {
+  dash: '<path d="M4 18c4 0 5-12 16-12"/><path d="M4 18c6 0 7-5 16-5"/><circle cx="4" cy="18" r="2"/>',
+  exits: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.2 3 14.8 0 18M12 3c-3 3.2-3 14.8 0 18"/>',
+  ports: '<path d="M4 7h10M4 12h16M4 17h10"/><path d="m17 4 3 3-3 3M17 14l3 3-3 3"/>',
+  stats: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+  speed: '<path d="M12 14l4-5"/><path d="M3.5 18a9 9 0 1 1 17 0"/>',
+  commands: '<path d="m5 8 4 4-4 4M12 17h7"/>',
+  settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+  logs: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/>',
+  more: '<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+  out: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  power: '<path d="M12 3v9"/><path d="M6.3 7.3a8 8 0 1 0 11.4 0"/>',
+  restart: '<path d="M3 12a9 9 0 0 1 15.5-6.3L21 8M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15.5 6.3L3 16M3 21v-5h5"/>',
+  gauge: '<path d="M12 14l4-5"/><path d="M3.5 18a9 9 0 1 1 17 0"/>',
+  copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+  x: '<path d="M18 6 6 18M6 6l12 12"/>',
+  edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
+  trash: '<path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>',
+  users: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/>',
+  tag: '<path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L2 12V2h10l8.6 8.6a2 2 0 0 1 0 2.8z"/><circle cx="7" cy="7" r="1.5"/>',
+  down: '<path d="M12 4v16M6 14l6 6 6-6"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/>',
+  lang: '<path d="M4 5h9M8.5 3v2M6 5c0 4 3 7 6 8M11 5c-1 4-4 7-7 8"/><path d="m13 21 4-9 4 9M14.5 18h5"/>',
+};
+const icon = (n, cls = '') => `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n] || ''}</svg>`;
+
+/* ---------------------------------------------------------------- formatting */
+const fmtN = (v, d = 1) => (v >= 100 || d === 0 ? Math.round(v).toString() : v.toFixed(d));
+function bytes(b) {
+  b = +b || 0;
+  const u = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
+  let i = 0;
+  while (b >= 1024 && i < u.length - 1) { b /= 1024; i++; }
+  return [fmtN(b, i ? 1 : 0), u[i]];
+}
+function bps(v) {
+  v = +v || 0;
+  const u = ['bps', 'Kbps', 'Mbps', 'Gbps'];
+  let i = 0;
+  while (v >= 1000 && i < u.length - 1) { v /= 1000; i++; }
+  return [fmtN(v, i ? 1 : 0), u[i]];
+}
+const B = b => { const [v, u] = bytes(b); return `<span class="num">${v}<small> ${u}</small></span>`; };
+const Bt = b => bytes(b).join(' ');
+const R = v => { const [n, u] = bps(v); return `<span class="num">${n}<small> ${u}</small></span>`; };
+const Rt = v => bps(v).join(' ');
+function dur(s) {
+  s = Math.max(0, Math.floor(s || 0));
+  const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+  if (d) return `${d}d ${h}h`;
+  if (h) return `${h}h ${m}m`;
+  return `${m}m ${s % 60}s`;
+}
+function ago(unix) {
+  if (!unix) return t('never');
+  const s = Date.now() / 1000 - unix;
+  if (s < 60) return t('ago_s');
+  if (s < 3600) return t('ago_m', Math.round(s / 60));
+  if (s < 86400) return t('ago_h', Math.round(s / 3600));
+  return t('ago_d', Math.round(s / 86400));
+}
+const loc = () => (LANG === 'fa' ? 'fa-IR-u-nu-latn' : 'en-GB');
+const timeStr = unix => new Date(unix * 1000).toLocaleTimeString(loc(), { hour: '2-digit', minute: '2-digit' });
+const dateStr = unix => new Date(unix * 1000).toLocaleDateString(loc(), { year: 'numeric', month: 'short', day: 'numeric' });
+const dtStr = unix => new Date(unix * 1000).toLocaleString(loc(), { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+
+/* ---------------------------------------------------------------- api */
+async function api(path, opt = {}) {
+  opt.headers = Object.assign({ 'X-FastLane': '1' }, opt.body ? { 'Content-Type': 'application/json' } : {}, opt.headers || {});
+  if (opt.body && typeof opt.body !== 'string') opt.body = JSON.stringify(opt.body);
+  let r;
+  try { r = await fetch('api/' + path, opt); } catch (e) { throw new Error(t('err_net')); }
+  let j = {};
+  try { j = await r.json(); } catch (e) {}
+  if (r.status === 401 && path !== 'login') { showLogin(); throw new Error(j.error || 'login required'); }
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+const post = (p, body = {}) => api(p, { method: 'POST', body });
+
+function toast(msg, err) {
+  const el = document.createElement('div');
+  el.className = 'toast' + (err ? ' err' : '');
+  el.textContent = msg;
+  $('#toasts').append(el);
+  setTimeout(() => el.remove(), err ? 5000 : 2600);
+}
+async function act(fn, okMsg) {
+  try { const r = await fn(); if (okMsg) toast(okMsg); await refresh(); return r; } catch (e) { toast(e.message, true); }
+}
+function copy(text) {
+  (navigator.clipboard?.writeText(text) || Promise.reject()).then(() => toast(t('copied'))).catch(() => {
+    const ta = document.createElement('textarea'); ta.value = text; document.body.append(ta); ta.select();
+    try { document.execCommand('copy'); toast(t('copied')); } catch (e) {} ta.remove();
+  });
+}
+
+/* ---------------------------------------------------------------- state */
+const S = { ov: null, live: true, page: 'dash', timer: null, drawer: null, modal: null, stats: { range: '24h', scope: 'server' }, job: null, update: null };
+const routeVar = name => { const i = (S.ov?.exits || []).findIndex(e => e.name === name); return `var(--r${(i < 0 ? 0 : i) % 6})`; };
+const exitLabel = e => e?.label || e?.name || '';
+const exitByName = n => (S.ov?.exits || []).find(e => e.name === n);
+const PAGES = ['dash', 'exits', 'ports', 'stats', 'speed', 'commands', 'settings', 'logs'];
+
+/* ---------------------------------------------------------------- login */
+function showLogin() {
+  clearInterval(S.timer);
+  S.ov = null;
+  $('#root').innerHTML = `
+  <div class="login"><div class="box">
+    <div class="mark">${logo(40)}<div><b>FastLane</b><span>${t('login_sub')}</span></div></div>
+    <form class="panel form" id="lf">
+      <div class="field"><label for="lu">${t('username')}</label><input type="text" id="lu" autocomplete="username" dir="ltr" required></div>
+      <div class="field"><label for="lp">${t('password')}</label><input type="password" id="lp" autocomplete="current-password" dir="ltr" required></div>
+      <button class="btn pri" style="justify-content:center">${t('signin')}</button>
+      <div class="msg err" id="lm"></div>
+    </form>
+    <div style="display:flex;justify-content:center;gap:8px;margin-top:14px">
+      <button class="btn ghost sm" id="llang">${icon('lang')}${t('lang_switch')}</button>
+      <button class="btn ghost sm" id="ltheme">${icon('sun')}${t('theme')}</button>
+    </div>
+  </div></div>`;
+  $('#lu').focus();
+  $('#lf').onsubmit = async e => {
+    e.preventDefault();
+    $('#lm').textContent = '';
+    try { await post('login', { user: $('#lu').value, pass: $('#lp').value }); start(); } catch (er) { $('#lm').textContent = er.message; }
+  };
+  $('#llang').onclick = () => { setLang(LANG === 'fa' ? 'en' : 'fa'); showLogin(); };
+  $('#ltheme').onclick = toggleTheme;
+}
+
+function logo(sz = 30) {
+  return `<svg width="${sz}" height="${sz}" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="var(--raise)" stroke="var(--line2)"/><path d="M7 22c6 0 7-12 18-12" stroke="var(--r0)" stroke-width="3" fill="none" stroke-linecap="round"/><path d="M7 25c8 0 9-6 18-6" stroke="var(--r1)" stroke-width="3" fill="none" stroke-linecap="round"/><circle cx="7" cy="23.5" r="2.6" fill="var(--text)"/></svg>`;
+}
+
+function setLang(l) {
+  LANG = l;
+  localStorage.setItem('fl.lang', l);
+  document.documentElement.lang = l;
+  document.documentElement.dir = l === 'fa' ? 'rtl' : 'ltr';
+}
+function toggleTheme() {
+  const n = document.documentElement.getAttribute('data-theme') === 'light' ? 'dark' : 'light';
+  document.documentElement.setAttribute('data-theme', n);
+  localStorage.setItem('fl.theme', n);
+  if (S.ov) paint();
+}
+
+/* ---------------------------------------------------------------- shell */
+function shell() {
+  const nav = PAGES.map(p => `<a href="#/${p}" data-p="${p}">${icon(p)}<span>${t(p)}</span><span class="count" data-count="${p}"></span></a>`).join('');
+  const tabs = ['dash', 'exits', 'ports', 'stats'].map(p => `<a href="#/${p}" data-p="${p}">${icon(p)}<span>${t(p)}</span></a>`).join('') +
+    `<a href="#" id="moreBtn">${icon('more')}<span>${t('more')}</span></a>`;
+  $('#root').innerHTML = `
+  <div class="shell">
+    <aside class="rail">
+      <div class="brand">${logo()}<div><b>FastLane</b><small id="ver"></small></div></div>
+      <nav class="nav" aria-label="main">${nav}</nav>
+      <div class="grow"></div>
+      <div class="tools">
+        <button class="livepill" id="live" title="${t('pause_live')}"><i></i><span>${t('live')}</span></button>
+        <span style="flex:1"></span>
+        <button class="iconbtn" id="lang" title="${t('lang_switch')}">${icon('lang')}</button>
+        <button class="iconbtn" id="theme" title="${t('theme')}">${icon('sun')}</button>
+        <button class="iconbtn" id="out" title="${t('signout')}">${icon('out')}</button>
+      </div>
+    </aside>
+    <div>
+      <div class="topbar">${logo(26)}<b>FastLane</b><span class="sp"></span>
+        <button class="livepill" id="live2"><i></i><span>${t('live')}</span></button>
+      </div>
+      <main id="main" tabindex="-1"></main>
+    </div>
+  </div>
+  <nav class="tabbar" aria-label="main">${tabs}</nav>
+  <div id="overlay"></div>`;
+  const liveBtn = () => {
+    $$('#live,#live2').forEach(b => { b.classList.toggle('paused', !S.live); b.querySelector('span').textContent = S.live ? t('live') : t('paused'); b.title = S.live ? t('pause_live') : t('resume_live'); });
+  };
+  $$('#live,#live2').forEach(b => b.onclick = () => { S.live = !S.live; liveBtn(); if (S.live) refresh(); });
+  liveBtn();
+  $('#lang').onclick = () => { setLang(LANG === 'fa' ? 'en' : 'fa'); shell(); paint(); };
+  $('#theme').onclick = toggleTheme;
+  $('#out').onclick = async () => { try { await post('logout'); } catch (e) {} showLogin(); };
+  $('#moreBtn').onclick = e => { e.preventDefault(); moreSheet(); };
+}
+
+function moreSheet() {
+  const o = $('#overlay');
+  o.innerHTML = `<div class="sheet" id="sh"><div class="in" role="menu">
+    ${['speed', 'commands', 'settings', 'logs'].map(p => `<a href="#/${p}" role="menuitem">${icon(p)}${t(p)}</a>`).join('')}
+    <button class="row" id="shl">${icon('lang')}${t('lang_switch')}</button>
+    <button class="row" id="sht">${icon('sun')}${t('theme')}</button>
+    <button class="row" id="sho">${icon('out')}${t('signout')}</button></div></div>`;
+  const close = () => { o.innerHTML = ''; };
+  $('#sh').onclick = e => { if (e.target.id === 'sh' || e.target.closest('a')) close(); };
+  $('#shl').onclick = () => { close(); setLang(LANG === 'fa' ? 'en' : 'fa'); shell(); paint(); };
+  $('#sht').onclick = () => { close(); toggleTheme(); };
+  $('#sho').onclick = async () => { close(); try { await post('logout'); } catch (e) {} showLogin(); };
+}
+
+function markNav() {
+  $$('[data-p]').forEach(a => { if (a.dataset.p === S.page) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  const ov = S.ov;
+  if (!ov) return;
+  const c = { exits: ov.exits.length, ports: ov.forwards.length };
+  $$('[data-count]').forEach(el => { el.textContent = c[el.dataset.count] ?? ''; });
+  $('#ver') && ($('#ver').textContent = ov.version || '');
+}
+
+/* the page is repainted on every poll unless the user is typing in it */
+function busy() {
+  const a = document.activeElement;
+  return a && (a.matches('input,textarea,select') || a.isContentEditable) && $('#root').contains(a);
+}
+
+function paint(force) {
+  if (!S.ov) return;
+  markNav();
+  const main = $('#main');
+  if (!main) return;
+  const fn = PAGEFN[S.page] || PAGEFN.dash;
+  const keepScroll = window.scrollY;
+  if (force || !busy() || !main.contains(document.activeElement)) {
+    if (!(S.page === 'settings' && !force) && !(S.page === 'logs' && !force)) {
+      main.innerHTML = fn.html();
+      fn.bind?.(main);
+      window.scrollTo(0, keepScroll);
+    }
+  }
+  if (S.drawer && !(busy() && $('#overlay').contains(document.activeElement))) S.drawer.update?.();
+}
+
+async function refresh() {
+  try {
+    S.ov = await api('overview');
+    paint();
+  } catch (e) { /* login screen or network trouble */ }
+}
+
+function go() {
+  const p = (location.hash.match(/^#\/(\w+)/) || [])[1];
+  S.page = PAGES.includes(p) ? p : 'dash';
+  closeOverlay();
+  PAGEFN[S.page]?.enter?.();
+  paint(true);
+  $('#main')?.focus({ preventScroll: true });
+  window.scrollTo(0, 0);
+}
+
+async function start() {
+  try { S.ov = await api('overview'); } catch (e) { return showLogin(); }
+  if (!localStorage.getItem('fl.lang') && S.ov.lang && S.ov.lang !== LANG) setLang(S.ov.lang);
+  shell();
+  go();
+  clearInterval(S.timer);
+  S.timer = setInterval(() => { if (S.live && !document.hidden) refresh(); }, 3000);
+}
+window.addEventListener('hashchange', () => { if (S.ov) go(); });
+
+/* ---------------------------------------------------------------- overlays */
+function closeOverlay() { S.drawer = null; S.modal = null; const o = $('#overlay'); if (o) o.innerHTML = ''; }
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && (S.drawer || S.modal)) closeOverlay(); });
+
+function drawer(title, tabs, render, opts = {}) {
+  S.modal = null;
+  const d = { tab: tabs[0]?.[0], update: null };
+  S.drawer = d;
+  const o = $('#overlay');
+  o.innerHTML = `<div class="scrim" id="scrim"><aside class="drawer" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+    <header><h2 id="dt">${title}</h2><span class="sp"></span>${opts.head || ''}<button class="iconbtn" id="dx" title="${t('close')}">${icon('x')}</button></header>
+    ${tabs.length > 1 ? `<div class="tabs" role="tablist">${tabs.map(([k, l]) => `<button role="tab" data-tab="${k}">${l}</button>`).join('')}</div>` : ''}
+    <div class="content" id="dc"></div></aside></div>`;
+  $('#scrim').onclick = e => { if (e.target.id === 'scrim') closeOverlay(); };
+  $('#dx').onclick = closeOverlay;
+  d.update = () => {
+    if (S.drawer !== d) return;
+    $$('[data-tab]', o).forEach(b => b.setAttribute('aria-selected', b.dataset.tab === d.tab));
+    const c = $('#dc');
+    const st = c.scrollTop;
+    c.innerHTML = render(d.tab);
+    opts.bind?.(c, d.tab);
+    c.scrollTop = st;
+  };
+  $$('[data-tab]', o).forEach(b => b.onclick = () => { d.tab = b.dataset.tab; d.update(); });
+  d.update();
+  $('#dx').focus();
+  return d;
+}
+
+function modal(html, bind) {
+  S.drawer = null;
+  S.modal = true;
+  const o = $('#overlay');
+  o.innerHTML = `<div class="scrim center" id="scrim"><div class="modal" role="dialog" aria-modal="true">${html}</div></div>`;
+  $('#scrim').onclick = e => { if (e.target.id === 'scrim') closeOverlay(); };
+  bind?.($('.modal', o));
+  ($('.modal input,.modal textarea,.modal select', o) || $('.modal button', o))?.focus();
+}
+
+function confirmBox(text, okLabel, danger) {
+  return new Promise(res => {
+    modal(`<h2>${t('confirm')}</h2><p>${esc(text)}</p><div class="foot"><button class="btn" id="cn">${t('cancel')}</button><button class="btn ${danger ? 'danger' : 'pri'}" id="cy">${okLabel || t('confirm')}</button></div>`, m => {
+      $('#cn', m).onclick = () => { closeOverlay(); res(false); };
+      $('#cy', m).onclick = () => { closeOverlay(); res(true); };
+    });
+  });
+}
+
+/* ---------------------------------------------------------------- charts */
+// series: [{name, color, points:[{t,avg,max}], fmt}]
+function lineChart(series, { height = 220, fmt = Rt, step = 60, band = true, yMax } = {}) {
+  const H = height, P = { l: 66, r: 14, t: 12, b: 24 };
+  const all = series.flatMap(s => s.points);
+  if (!all.length) return `<div class="empty" style="padding:30px">—</div>`;
+  const t0 = Math.min(...all.map(p => p.t)), t1 = Math.max(...all.map(p => p.t)) + step;
+  const top = niceTop(yMax ?? Math.max(1e-9, ...all.map(p => band ? p.max : p.avg)));
+  const id = 'c' + Math.random().toString(36).slice(2, 8);
+  const draw = W => {
+    const x = v => P.l + (v - t0) / Math.max(1, t1 - t0) * (W - P.l - P.r);
+    const y = v => H - P.b - v / top * (H - P.t - P.b);
+    const ticks = [0, .25, .5, .75, 1].map(f => f * top);
+    let g = `<g class="grid">${ticks.map(v => `<line x1="${P.l}" x2="${W - P.r}" y1="${y(v)}" y2="${y(v)}"/>`).join('')}</g>`;
+    g += ticks.map(v => `<text class="axis" x="${P.l - 8}" y="${y(v) + 4}" text-anchor="end">${esc(fmt(v))}</text>`).join('');
+    const span = t1 - t0, nT = Math.max(2, Math.min(6, Math.floor(W / 130)));
+    for (let i = 0; i <= nT; i++) {
+      const tv = t0 + span * i / nT;
+      const lab = span > 2 * 86400 ? new Date(tv * 1000).toLocaleDateString(loc(), { month: 'short', day: 'numeric' }) : timeStr(tv);
+      g += `<text class="axis" x="${x(tv)}" y="${H - 6}" text-anchor="${i === 0 ? 'start' : i === nT ? 'end' : 'middle'}">${esc(lab)}</text>`;
+    }
+    for (const s of series) {
+      for (const seg of splitGaps(s.points, step)) {
+        if (band && seg.length > 1) {
+          const up = seg.map(p => `${x(p.t + step / 2).toFixed(1)},${y(p.max).toFixed(1)}`).join(' ');
+          const dn = seg.slice().reverse().map(p => `${x(p.t + step / 2).toFixed(1)},${y(p.avg).toFixed(1)}`).join(' ');
+          g += `<polygon points="${up} ${dn}" fill="${s.color}" opacity=".14"/>`;
+        }
+        const d = seg.map((p, i) => `${i ? 'L' : 'M'}${x(p.t + step / 2).toFixed(1)},${y(p.avg).toFixed(1)}`).join('');
+        g += seg.length > 1 ? `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round"/>` : `<circle cx="${x(seg[0].t + step / 2)}" cy="${y(seg[0].avg)}" r="2.5" fill="${s.color}"/>`;
+      }
+    }
+    CHARTS[id] = { series, x, t0, t1, step, fmt, W, P };
+    return `<svg viewBox="0 0 ${W} ${H}" style="height:${H}px" role="img">${g}<line class="cursor" x1="0" x2="0" y1="${P.t}" y2="${H - P.b}" stroke="var(--mute)" stroke-dasharray="3 3" opacity="0"/></svg>`;
+  };
+  FIT[id] = draw;
+  return `<div class="chart" id="${id}" data-fit="${id}">${draw(800)}</div>`;
+}
+/* Charts are drawn in real pixels so their text never stretches: each one is
+   redrawn whenever its box changes width. */
+const FIT = {};
+function fitAll() {
+  $$('[data-fit]').forEach(el => {
+    const f = FIT[el.dataset.fit], w = Math.round(el.clientWidth);
+    if (!f || w < 40 || el._w === w) return;
+    el._w = w;
+    const old = $('svg', el);
+    const tmp = document.createElement('div');
+    tmp.innerHTML = f(w);
+    if (old) old.replaceWith(tmp.firstElementChild); else el.prepend(tmp.firstElementChild);
+  });
+  const live = new Set($$('[data-fit]').map(el => el.dataset.fit));
+  for (const k of Object.keys(FIT)) if (!live.has(k)) { delete FIT[k]; delete CHARTS[k]; }
+}
+let fitQ = 0;
+const fitSoon = () => { if (!fitQ) fitQ = requestAnimationFrame(() => { fitQ = 0; fitAll(); }); };
+new MutationObserver(fitSoon).observe(document.documentElement, { childList: true, subtree: true });
+addEventListener('resize', fitSoon);
+function fitBox(cls, draw, w0 = 800) {
+  const id = 'f' + Math.random().toString(36).slice(2, 8);
+  FIT[id] = draw;
+  return `<div class="${cls}" data-fit="${id}">${draw(w0)}</div>`;
+}
+const CHARTS = {};
+function niceTop(v) {
+  if (v <= 0) return 1;
+  const e = Math.pow(10, Math.floor(Math.log10(v)));
+  for (const m of [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) if (m * e >= v) return m * e;
+  return 10 * e;
+}
+function splitGaps(pts, step) {
+  const out = [];
+  let cur = [];
+  for (const p of pts) {
+    if (cur.length && p.t - cur[cur.length - 1].t > step * 2.5) { out.push(cur); cur = []; }
+    cur.push(p);
+  }
+  if (cur.length) out.push(cur);
+  return out;
+}
+function bindCharts(root) {
+  $$('.chart', root).forEach(el => {
+    const c = CHARTS[el.id];
+    if (!c) return;
+    let tip;
+    el.onmousemove = e => {
+      const c = CHARTS[el.id];
+      if (!c) return;
+      const svg = $('svg', el), cur = $('.cursor', el);
+      tip = $('.tip', el);
+      const r = svg.getBoundingClientRect();
+      const vx = (e.clientX - r.left) / r.width * c.W;
+      const tv = c.t0 + (vx - c.P.l) / (c.W - c.P.l - c.P.r) * (c.t1 - c.t0);
+      if (tv < c.t0 || tv > c.t1) return;
+      const rows = c.series.map(s => {
+        let best = null;
+        for (const p of s.points) if (!best || Math.abs(p.t - tv) < Math.abs(best.t - tv)) best = p;
+        return best && Math.abs(best.t - tv) <= c.step * 1.5 ? [s, best] : null;
+      }).filter(Boolean);
+      if (!rows.length) return;
+      const pt = rows[0][1].t;
+      cur.setAttribute('x1', c.x(pt + c.step / 2)); cur.setAttribute('x2', c.x(pt + c.step / 2)); cur.setAttribute('opacity', '1');
+      if (!tip) { tip = document.createElement('div'); tip.className = 'tip'; el.append(tip); }
+      tip.innerHTML = `<b>${esc(c.t1 - c.t0 > 2 * 86400 ? dtStr(pt) : timeStr(pt))}</b>` + rows.map(([s, p]) =>
+        `<div><span class="swatch" style="background:${s.color}"></span> ${esc(s.name)}: <span class="num">${esc(c.fmt(p.avg))}</span>${p.max > p.avg * 1.05 ? ` <span class="faint">(${t('peak')} <span class="num">${esc(c.fmt(p.max))}</span>)</span>` : ''}</div>`).join('');
+      const x = e.clientX - el.getBoundingClientRect().left;
+      tip.style.left = Math.min(Math.max(0, x + 14), el.clientWidth - tip.offsetWidth) + 'px';
+      tip.style.top = '6px';
+    };
+    el.onmouseleave = () => { $('.tip', el)?.remove(); tip = null; $('.cursor', el)?.setAttribute('opacity', '0'); };
+  });
+}
+function sparkline(points, color, h = 36) {
+  if (!points?.length) return '';
+  const W = 200, mx = Math.max(1e-9, ...points.map(p => p.avg)), t0 = points[0].t, t1 = points[points.length - 1].t || t0 + 1;
+  const d = points.map((p, i) => `${i ? 'L' : 'M'}${((p.t - t0) / Math.max(1, t1 - t0) * W).toFixed(1)},${(h - 2 - p.avg / mx * (h - 6)).toFixed(1)}`).join('');
+  return `<svg class="spark" viewBox="0 0 ${W} ${h}" preserveAspectRatio="none" aria-hidden="true"><path d="${d}" fill="none" stroke="${color}" stroke-width="1.6"/></svg>`;
+}
+function dailyBars(rx, tx) {
+  const H = 150, P = { b: 22, t: 8 };
+  const n = rx.length;
+  const mx = niceTop(Math.max(1, ...rx.map((d, i) => d.bytes + tx[i].bytes)));
+  const draw = W => {
+    const bw = Math.max(2, Math.min(28, (W / n) * .66));
+    const every = Math.max(1, Math.ceil(n / Math.max(2, Math.floor(W / 70))));
+    let g = '';
+    rx.forEach((d, i) => {
+      const x = i * W / n + (W / n - bw) / 2;
+      const hr = d.bytes / mx * (H - P.b - P.t), ht = tx[i].bytes / mx * (H - P.b - P.t);
+      const tt = `<title>${d.day}: ↓ ${Bt(d.bytes)} ↑ ${Bt(tx[i].bytes)}</title>`;
+      g += `<rect x="${x}" y="${H - P.b - hr}" width="${bw}" height="${hr}" rx="2" fill="var(--r0)">${tt}</rect>`;
+      g += `<rect x="${x}" y="${H - P.b - hr - ht}" width="${bw}" height="${ht}" rx="2" fill="var(--r1)" opacity=".85">${tt}</rect>`;
+      if (i % every === 0) g += `<text class="axis" x="${x + bw / 2}" y="${H - 6}" text-anchor="middle">${d.day.slice(5)}</text>`;
+    });
+    return `<svg viewBox="0 0 ${W} ${H}" style="height:${H}px">${g}</svg>`;
+  };
+  return fitBox('bars', draw) + `
+  <div class="legend" style="margin-top:6px"><span><i class="swatch" style="background:var(--r0)"></i>${t('down')}</span><span><i class="swatch" style="background:var(--r1)"></i>${t('up')}</span><span class="faint">${t('max')}: <span class="num">${Bt(mx)}</span></span></div>`;
+}

@@ -171,7 +171,7 @@ func runEntry(ctx context.Context, path string, f *config.File) {
 	m := panel.NewManager(path, statusDir, f, logf)
 	m.Start(ctx)
 	if p := f.Client.Panel; p != nil && p.Listen != "" {
-		ps := &panel.Server{M: m, Logs: ring, Cfg: *p}
+		ps := &panel.Server{M: m, Logs: ring, Cfg: *p, Version: version}
 		go func() {
 			scheme := "http"
 			if p.CertPEM != "" {

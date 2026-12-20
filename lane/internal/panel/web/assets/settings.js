@@ -1,0 +1,172 @@
+'use strict';
+/* Settings page. It is not repainted by the live poll (forms keep what you type). */
+
+const Settings = {
+  sec: 'failover', data: {},
+  enter() { Settings.load(); },
+  async load() {
+    try {
+      const [panel, tokens, hook, tg] = await Promise.all([api('settings/panel'), api('tokens'), api('settings/webhook'), api('telegram')]);
+      Settings.data = { panel, tokens, hook, tg };
+      if (S.page === 'settings') paint(true);
+    } catch (e) {}
+  },
+  html() {
+    const secs = [['failover', t('set_failover')], ['account', t('set_account')], ['access', t('set_access')], ['look', t('set_look')], ['notify', t('set_notify')], ['api', t('set_api')], ['backup', t('set_backup')], ['system', t('set_system')]];
+    return head(t('settings')) + `<div class="settings"><nav aria-label="${t('settings')}">${secs.map(([k, l]) => `<button data-sec2="${k}" aria-current="${k === Settings.sec}">${l}</button>`).join('')}</nav>
+      <section id="secbody">${(SECS[Settings.sec] || SECS.failover).html()}</section></div>`;
+  },
+  bind(root) {
+    $$('[data-sec2]', root).forEach(b => b.onclick = () => { Settings.sec = b.dataset.sec2; paint(true); });
+    SECS[Settings.sec]?.bind?.($('#secbody', root));
+  },
+};
+
+const card = (title, body, sub) => `<div class="panel"><header><h2>${title}</h2></header><div class="body form">${sub ? `<p class="mute" style="margin:0">${sub}</p>` : ''}${body}</div></div>`;
+const fld = (id, label, attrs = '', hint = '') => `<div class="field"><label for="${id}">${label}</label><input id="${id}" ${attrs}>${hint ? `<span class="hint">${hint}</span>` : ''}</div>`;
+const msgOut = (el, e) => { el.className = 'msg ' + (e ? 'err' : 'ok'); el.textContent = e ? e.message : t('saved'); };
+
+const SECS = {
+  failover: {
+    html() {
+      const s = S.ov.settings;
+      return card(t('set_failover'), `
+        <label style="display:flex;gap:12px;align-items:center"><button type="button" class="switch" role="switch" id="so" aria-checked="${s.speed_test}"></button><span><b>${t('auto_speed')}</b><br><span class="mute" style="font-size:13px">${t('auto_speed_hint')}</span></span></label>
+        <div class="row2">${fld('sg', t('budget'), `type="number" step="0.5" min="0.1" dir="ltr" value="${s.speed_budget_gb}"`)}
+          <div class="field"><label for="st">${t('strategy')}</label><select id="st"><option value="fastest" ${s.strategy === 'fastest' ? 'selected' : ''}>${t('s_fastest')}</option><option value="ordered" ${s.strategy === 'ordered' ? 'selected' : ''}>${t('s_ordered')}</option></select></div></div>
+        <div class="row3">${fld('sc', t('check_every'), `type="text" dir="ltr" value="${esc(s.check_every)}"`)}${fld('ss', t('speed_every'), `type="text" dir="ltr" value="${esc(s.speed_every)}"`)}${fld('sb', t('speed_bytes'), `type="number" dir="ltr" value="${s.speed_bytes}"`)}</div>
+        <div class="row2">${fld('sh', t('hysteresis'), `type="number" step="0.05" min="1" max="5" dir="ltr" value="${s.hysteresis}"`, '× 1.2 = 20%')}</div>
+        <div style="display:flex;gap:12px;align-items:center"><button class="btn pri" id="sv">${t('save')}</button><span class="msg" id="sm"></span></div>`);
+    },
+    bind(r) {
+      $('#so', r).onclick = e => e.currentTarget.setAttribute('aria-checked', e.currentTarget.getAttribute('aria-checked') !== 'true');
+      $('#sv', r).onclick = async () => {
+        try {
+          await post('settings', { check_every: $('#sc', r).value, speed_test: $('#so', r).getAttribute('aria-checked') === 'true', speed_budget_gb: +$('#sg', r).value, speed_every: $('#ss', r).value, speed_bytes: +$('#sb', r).value, hysteresis: +$('#sh', r).value, strategy: $('#st', r).value });
+          msgOut($('#sm', r)); refresh();
+        } catch (e) { msgOut($('#sm', r), e); }
+      };
+    },
+  },
+  account: {
+    html() {
+      const p = Settings.data.panel || {};
+      return card(t('change_pass'), `<div class="row2">${fld('po', t('cur_pass'), 'type="password" autocomplete="current-password" dir="ltr"')}${fld('pn', t('new_pass'), 'type="password" autocomplete="new-password" minlength="8" dir="ltr"')}</div>
+          <div style="display:flex;gap:12px;align-items:center"><button class="btn pri" id="pc">${t('change_pass')}</button><span class="msg" id="pm"></span></div>`) +
+        card(t('change_user'), `<div class="row2">${fld('un', t('username'), `type="text" dir="ltr" value="${esc(p.user || S.ov.user || '')}"`)}</div>
+          <div style="display:flex;gap:12px;align-items:center"><button class="btn pri" id="uc">${t('save')}</button><span class="msg" id="um"></span></div>`);
+    },
+    bind(r) {
+      $('#pc', r).onclick = async () => {
+        try { await post('settings/password', { old: $('#po', r).value, new: $('#pn', r).value }); toast(t('pass_changed')); setTimeout(showLogin, 900); } catch (e) { msgOut($('#pm', r), e); }
+      };
+      $('#uc', r).onclick = async () => { try { await post('settings/user', { user: $('#un', r).value }); msgOut($('#um', r)); } catch (e) { msgOut($('#um', r), e); } };
+    },
+  },
+  access: {
+    html() {
+      const p = Settings.data.panel || {};
+      const port = (p.listen || '').split(':').pop();
+      return card(t('set_access'), `<div class="row2">${fld('ap', t('panel_port'), `type="number" min="1024" max="65535" dir="ltr" value="${esc(port)}"`)}
+          ${fld('aq', t('secret_path'), `type="text" dir="ltr" value="${esc((p.path || '').replace(/^\//, ''))}" placeholder="k7m2xq9p4d"`, t('secret_hint'))}</div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="btn pri" id="as">${t('apply_restart')}</button><button class="btn" id="ag">${t('random')}</button><span class="msg" id="am"></span></div>`);
+    },
+    bind(r) {
+      $('#ag', r).onclick = () => { const a = 'abcdefghjkmnpqrstuvwxyz23456789'; $('#aq', r).value = Array.from(crypto.getRandomValues(new Uint8Array(10)), b => a[b % a.length]).join(''); };
+      $('#as', r).onclick = async () => {
+        const port = +$('#ap', r).value, path = $('#aq', r).value.trim().replace(/^\/|\/$/g, '');
+        try {
+          await post('settings/access', { port, path });
+          const url = `${location.protocol}//${location.hostname}:${port}/${path ? path + '/' : ''}`;
+          modal(`<h2>${t('saved')}</h2><p>${t('new_addr')}</p><div class="code"><code>${esc(url)}</code><button class="iconbtn" data-copy="${esc(url)}">${icon('copy')}</button></div><div class="foot"><a class="btn pri" href="${esc(url)}">${t('confirm')}</a></div>`);
+        } catch (e) { msgOut($('#am', r), e); }
+      };
+    },
+  },
+  look: {
+    html() {
+      const p = Settings.data.panel || {};
+      const theme = document.documentElement.getAttribute('data-theme');
+      return card(t('set_look'), `<div class="field"><label>${t('language')}</label><div class="seg" data-g="lang"><button data-v="fa" aria-pressed="${(p.lang || 'fa') === 'fa'}">فارسی</button><button data-v="en" aria-pressed="${p.lang === 'en'}">English</button></div></div>
+        <div class="field"><label>${t('theme_l')}</label><div class="seg" data-g="theme"><button data-v="dark" aria-pressed="${theme === 'dark'}">${t('dark')}</button><button data-v="light" aria-pressed="${theme === 'light'}">${t('light')}</button></div></div>`);
+    },
+    bind(r) {
+      $$('[data-g=lang] button', r).forEach(b => b.onclick = async () => { try { await post('settings/lang', { lang: b.dataset.v }); } catch (e) {} Settings.data.panel.lang = b.dataset.v; setLang(b.dataset.v); shell(); paint(true); });
+      $$('[data-g=theme] button', r).forEach(b => b.onclick = () => { if (document.documentElement.getAttribute('data-theme') !== b.dataset.v) toggleTheme(); paint(true); });
+    },
+  },
+  notify: {
+    html() {
+      const g = Settings.data.tg || {}, h = Settings.data.hook || {};
+      return card(t('tg'), `<div class="row2">${fld('tt', t('bot_token'), `type="password" dir="ltr" placeholder="${g.has_token ? '••••••••' : '123456:ABC…'}"`)}${fld('tc', t('chat_id'), `type="text" dir="ltr" value="${esc(g.chat_id || '')}"`)}</div>
+          <div class="field"><label>${t('msg_lang')}</label><div class="seg" data-g="tl"><button data-v="fa" aria-pressed="${(g.lang || 'fa') === 'fa'}">فارسی</button><button data-v="en" aria-pressed="${g.lang === 'en'}">English</button></div></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button class="btn pri" id="ts">${t('save')}</button><button class="btn" id="tx" ${g.has_token ? '' : 'disabled'}>${t('send_test')}</button>${g.has_token ? `<button class="btn ghost danger" id="to">${t('disable')}</button>` : ''}<span class="msg" id="tm"></span></div>`, t('tg_hint')) +
+        card(t('webhook'), `${fld('wu', t('url'), `type="url" dir="ltr" value="${esc(h.url || '')}" placeholder="https://example.com/hook"`)}
+          ${fld('ws', t('sign_secret'), 'type="password" dir="ltr"', h.has_secret ? t('keep_secret') : '')}
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button class="btn pri" id="wsv">${t('save')}</button><button class="btn" id="wt" ${h.url ? '' : 'disabled'}>${t('send_test')}</button><span class="msg" id="wm"></span></div>`, t('webhook_hint')) +
+        `<div class="panel"><header><h2>${t('events')}</h2></header><div class="body">${eventList(S.ov.events, 20)}</div></div>`;
+    },
+    bind(r) {
+      $$('[data-g=tl] button', r).forEach(b => b.onclick = () => $$('[data-g=tl] button', r).forEach(x => x.setAttribute('aria-pressed', x === b)));
+      $('#ts', r).onclick = async () => {
+        try { await post('telegram', { bot_token: $('#tt', r).value.trim(), chat_id: $('#tc', r).value.trim(), lang: $('[data-g=tl] [aria-pressed=true]', r).dataset.v }); msgOut($('#tm', r)); Settings.load(); } catch (e) { msgOut($('#tm', r), e); }
+      };
+      $('#tx', r).onclick = async () => { try { await post('telegram/test'); $('#tm', r).className = 'msg ok'; $('#tm', r).textContent = t('sent'); } catch (e) { msgOut($('#tm', r), e); } };
+      $('#to', r) && ($('#to', r).onclick = async () => { try { await post('telegram', { off: true }); Settings.load(); } catch (e) { msgOut($('#tm', r), e); } });
+      $('#wsv', r).onclick = async () => { try { await post('settings/webhook', { url: $('#wu', r).value.trim(), secret: $('#ws', r).value }); msgOut($('#wm', r)); Settings.load(); } catch (e) { msgOut($('#wm', r), e); } };
+      $('#wt', r).onclick = async () => { try { await post('settings/webhook/test'); $('#wm', r).className = 'msg ok'; $('#wm', r).textContent = t('sent'); } catch (e) { msgOut($('#wm', r), e); } };
+    },
+  },
+  api: {
+    fresh: null,
+    html() {
+      const ts = Settings.data.tokens || [];
+      return card(t('create_token'), `<div class="row2">${fld('kn', t('token_name'), 'type="text" maxlength="40"')}
+          <div class="field"><label for="ks">${t('scope_l')}</label><select id="ks"><option value="read">${t('sc_read')}</option><option value="ports">${t('sc_ports')}</option><option value="full">${t('sc_full')}</option></select></div></div>
+          ${SECS.api.fresh ? `<div><p style="margin:0 0 6px">${t('token_once')}</p><div class="secret"><code class="ltr" style="flex:1;word-break:break-all">${esc(SECS.api.fresh)}</code><button class="iconbtn" data-copy="${esc(SECS.api.fresh)}">${icon('copy')}</button></div></div>` : ''}
+          <div style="display:flex;gap:12px;align-items:center"><button class="btn pri" id="kc">${t('create_token')}</button><span class="msg" id="km"></span></div>`, t('tokens_hint')) +
+        `<div class="panel"><div class="scroll">${ts.length ? `<table class="tbl"><thead><tr><th>${t('token_name')}</th><th>${t('scope_l')}</th><th>${t('created')}</th><th>${t('last_used')}</th><th></th></tr></thead><tbody>
+          ${ts.map(k => `<tr><td><b>${esc(k.name)}</b></td><td><span class="tag">${t('sc_' + k.scope)}</span></td><td>${dateStr(k.created)}</td><td>${ago(k.last_used)}</td><td class="end"><button class="btn sm ghost danger" data-krm="${esc(k.name)}">${icon('trash')}</button></td></tr>`).join('')}</tbody></table>` : `<div class="empty">${t('no_tokens')}</div>`}</div></div>`;
+    },
+    bind(r) {
+      $('#kc', r).onclick = async () => {
+        try { const x = await post('tokens', { name: $('#kn', r).value, scope: $('#ks', r).value }); SECS.api.fresh = x.token; await Settings.load(); } catch (e) { msgOut($('#km', r), e); }
+      };
+      $$('[data-krm]', r).forEach(b => b.onclick = async () => { if (await confirmBox(`${t('remove')}: ${b.dataset.krm}`, t('remove'), true)) { await post('tokens/remove', { name: b.dataset.krm }).catch(e => toast(e.message, true)); SECS.api.fresh = null; Settings.load(); } });
+    },
+  },
+  backup: {
+    html() {
+      return card(t('set_backup'), `<div style="display:flex;gap:8px;flex-wrap:wrap"><a class="btn pri" href="api/backup" download>${icon('down')}${t('download_backup')}</a>
+        <label class="btn">${t('restore')}<input type="file" id="bf" accept=".json,application/json" class="hide"></label></div><span class="msg" id="bm"></span>`, t('backup_hint'));
+    },
+    bind(r) {
+      $('#bf', r).onchange = async e => {
+        const f = e.target.files[0];
+        if (!f || !(await confirmBox(t('restore_q'), t('restore'), true))) return;
+        try { await api('backup/restore', { method: 'POST', body: await f.text() }); toast(t('restoring')); setTimeout(() => location.reload(), 6000); } catch (er) { toast(er.message, true); }
+      };
+    },
+  },
+  system: {
+    html() {
+      const u = S.update;
+      return card(t('boost'), `<div><button class="btn pri" id="yb">${t('boost')}</button> <span class="msg" id="ybm"></span></div>`, t('boost_hint')) +
+        card(t('version'), `<dl class="kv"><dt>${t('version')}</dt><dd class="ltr">${esc(S.ov.version)}</dd>${u?.latest ? `<dt>GitHub</dt><dd class="ltr">${esc(u.latest)}</dd>` : ''}</dl>
+          ${u?.available ? `<p style="margin:0">${t('update_avail', esc(u.latest))} — ${t('update_how')}</p><div class="code"><code>curl -fsSL https://raw.githubusercontent.com/amirhosseintowfighi/tunnel/main/lane/install.sh | sudo bash</code><button class="iconbtn" data-copy="curl -fsSL https://raw.githubusercontent.com/amirhosseintowfighi/tunnel/main/lane/install.sh | sudo bash">${icon('copy')}</button></div>` : u && !u.error ? `<p class="msg ok" style="margin:0">${t('up_to_date')}</p>` : u?.error ? `<p class="msg err" style="margin:0">${esc(u.error)}</p>` : ''}
+          <div><button class="btn" id="yu">${t('check_update')}</button></div>`) +
+        card(t('restart_service'), `<div><button class="btn danger" id="yr">${icon('restart')}${t('restart_service')}</button></div>`);
+    },
+    bind(r) {
+      $('#yb', r).onclick = async () => { try { const x = await post('system/boost'); $('#ybm', r).className = 'msg ok'; $('#ybm', r).textContent = x.changed?.length ? t('boost_done') + ': ' + x.changed.join(', ') : t('nothing_changed'); refresh(); } catch (e) { msgOut($('#ybm', r), e); } };
+      $('#yu', r).onclick = async () => { try { S.update = await api('update'); } catch (e) { S.update = { error: e.message }; } paint(true); };
+      $('#yr', r).onclick = async () => { if (await confirmBox(t('restart_q'), t('restart_service'), true)) { await post('system/restart').catch(() => {}); toast(t('restarting')); setTimeout(() => location.reload(), 7000); } };
+    },
+  },
+};
+
+/* ---------------------------------------------------------------- wiring */
+const PAGEFN = { dash: Dash, exits: Exits, ports: Ports, stats: Stats, speed: Speed, commands: Commands, settings: Settings, logs: Logs };
+// check for a new release once per session, quietly
+setTimeout(async () => { if (S.ov) { try { S.update = await api('update'); } catch (e) {} } }, 4000);
+start();

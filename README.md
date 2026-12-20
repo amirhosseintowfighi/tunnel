@@ -8,7 +8,7 @@ FastLane is a multi-tunnel manager for two Linux servers, one inside Iran and on
 * The server in Iran (**entry**) keeps all of them up at once and sends your traffic through the best one.
 * When a tunnel is cut, traffic moves to the next working one within seconds.
 * Every minute it checks which tunnel is fastest and switches to it, within a daily test-traffic budget.
-* Everything can be managed from a web panel on the Iran server.
+* Everything can be managed from a web panel on the Iran server: live traffic map, port forwarding with sellable plans (traffic, time, speed, users), long-term statistics, speed tests, Telegram/webhook notifications and an API.
 
 ```
    users (WireGuard / OpenVPN / ...)                                   internet
@@ -335,23 +335,56 @@ encrypted.
 Address: `https://<Iran-server-IP>:2244`. The certificate is self-signed, so your browser warns once; accept it.
 If you open `http://` by mistake, you are redirected to `https://` (from v1.0.3).
 
-* **Dashboard:**
-  * each exit with every tunnel: up/down, which one is in use, download/upload speed, latency, loss, restarts;
-  * the speed-test plan and how much of the budget was used in the last 24 hours;
-  * buttons: **Use** (pin), **Test now**, **Back to automatic**;
-  * recent events, such as switches and failures.
-* **Exits & routing:**
-  * add an exit by pasting an invite; it starts right away;
-  * remove an exit;
-  * change which source or destination subnets use each exit.
-* **Settings:**
-  * speed test on/off;
-  * daily budget;
-  * check and test intervals, test size;
-  * switch threshold and strategy.
+From v1.1.0 the panel is new: Persian and English, dark and light, and it works on a phone (tab bar at the bottom).
 
-  The page shows what the settings will cost.
+* **Overview:**
+  * a live map of where traffic goes: each exit is a line in its own colour, thicker when it carries more,
+    dashed when it is down; click a line to open that exit;
+  * CPU (and the busiest core), memory, tunnel ping, network card speed, today's and this month's traffic;
+  * tunnel traffic over the last hour, server details (uptime, BBR, kernel), recent events.
+* **Exits:** one card per exit with download/upload, today's traffic, the active tunnel and every standby tunnel.
+  * **Test**, **Restart**, **Turn off/on** an exit without deleting it;
+  * details drawer: every tunnel with ping, loss and speed, **Use** (pin) / **Back to automatic**;
+  * **speed cap** (Mbit/s) and **monthly traffic limit** per exit; when the limit is reached the exit stops until next month;
+  * a name for each exit (for example "Germany · Hetzner"), routing (source/destination subnets), add and remove.
+* **Ports (port forwarding):** each port of this server can be sent to one exit server:
+  * one port, a range (`2053-2056`) or a list (`8080,8443`); TCP, UDP or both; another port on the exit if needed;
+  * **backup exits**: when the chosen exit has no working tunnel, the port moves to the next one, and comes back;
+  * download/upload speed, this month's traffic, open connections and the list of client IPs (with their traffic);
+  * **plans** to sell a port: customer name, traffic (GB) per period, a new period every N days, end date,
+    speed cap, maximum connections, maximum client IPs at once, pause; **Renew** adds days and can start a new period;
+  * when traffic runs out or the date passes, the port closes by itself, and a notification is sent;
+  * daily traffic chart and a CSV download for each port.
+* **Statistics:** 1 hour, 6 hours, 24 hours, 7, 30 and 90 days, or since the start; for the whole server,
+  one exit, or one port. Each point shows the average for its time slice and a light band up to the peak,
+  so short spikes are not hidden. Includes traffic, ping, CPU and memory, load, daily traffic, and a per-exit table.
+  History is kept in `/var/lib/fastlane` and survives restarts (minute detail for 24 hours, hourly for 90 days, daily for 3 years).
+* **Speed test:** choose an exit, a tunnel (or the active one), 5–30 seconds per direction and 1–32 connections;
+  a live gauge and chart; the first seconds (TCP warm-up) are left out of the result. **Compare all tunnels** tests each in turn.
+* **Commands:** the useful shell commands, ready to copy.
+* **Settings:**
+  * tunnel selection: speed tests on/off, daily budget, intervals, switch threshold, strategy;
+  * account: user name and password;
+  * panel address: port and a **secret path** (for example `https://IP:2244/k3x9…/`), so the panel is not found by scanners;
+  * language and theme;
+  * **notifications**: a **Telegram bot** (Persian or English messages) and/or a **webhook**: on an exit going down
+    or coming back, a tunnel switch, a port closing (traffic or date), and 3 days before a port's end date;
+  * **API tokens** with three levels: read only, ports (manage forwards and plans), full;
+  * **backup** (download the whole configuration as JSON) and **restore**;
+  * system: network tuning (BBR, buffers), update check, service restart.
 * **Logs:** the latest log lines.
+
+**API:** every page uses the same JSON API, so you can script it. Create a token in *Settings → API*, then:
+```bash
+curl -sk -H "Authorization: Bearer fl_..." https://IP:2244/api/overview
+curl -sk -H "Authorization: Bearer fl_..." -d '{"exit":"de","ports":"8443","proto":"tcp","plan":{"customer":"ali","quota_gb":100,"reset_days":30}}' https://IP:2244/api/forwards
+```
+Tokens are stored as hashes; a token can never change the password, tokens, notifications, backup or system settings.
+The webhook is a JSON `POST` signed with HMAC-SHA256 in the `X-FastLane-Signature: sha256=…` header; failed deliveries are retried 3 times.
+
+**How ports and limits work:** forwarding uses nftables (`table ip fastlane_fwd`): traffic to the port is sent to the exit's
+tunnel address and masqueraded, so replies come back the same way. Speed caps (`table ip fastlane_limits` and per port)
+drop what goes over the rate. Both tables are removed when the service stops. Ports 22, 7777 and the panel port cannot be forwarded.
 
 **Security:**
 * The password is stored as a bcrypt hash.

@@ -27,6 +27,8 @@ type CState struct {
 	Proto     string    `json:"proto"`
 	Wire      string    `json:"wire,omitempty"`
 	Dev       string    `json:"dev,omitempty"`
+	Peer      string    `json:"peer,omitempty"`
+	Local     string    `json:"local,omitempty"`
 	Up        bool      `json:"up"`
 	LossPct   float64   `json:"loss_pct"`
 	RTTms     float64   `json:"rtt_ms"`
@@ -48,6 +50,8 @@ type State struct {
 	Exit      string    `json:"exit"`
 	Host      string    `json:"host"`
 	Active    string    `json:"active"`
+	ActiveDev string    `json:"active_dev,omitempty"`
+	Peer      string    `json:"peer,omitempty"` // the exit's address on the active carrier
 	Pinned    string    `json:"pinned,omitempty"`
 	Since     time.Time `json:"since"`
 	Switches  int       `json:"switches"`
@@ -134,6 +138,9 @@ type Sup struct {
 	rr      int           // rotation position for challengers
 	plan    SpeedInfo
 	capLog  time.Time
+
+	// OnSwitch, if set before Run, is called after the active carrier changes.
+	OnSwitch func()
 }
 
 type use struct {
@@ -263,7 +270,7 @@ func Bring(ctx context.Context, e config.Exit, c config.Carrier, logf carrier.Lo
 		st.Note = err.Error()
 		return nil, st
 	}
-	st.Dev = h.Dev
+	st.Dev, st.Peer, st.Local = h.Dev, h.Peer, h.Local
 	deadline := time.Now().Add(20 * time.Second)
 	for time.Now().Before(deadline) && ctx.Err() == nil {
 		if loss, _ := speed.Probe(h.Local, h.Peer, 1); loss < 100 {
@@ -740,7 +747,12 @@ func (s *Sup) activate(sl *slot) error {
 	}
 	s.active = sl
 	s.st.Active, s.st.Since = sl.c.Name, time.Now()
+	s.st.ActiveDev, s.st.Peer = sl.h.Dev, sl.h.Peer
+	cb := s.OnSwitch
 	s.mu.Unlock()
+	if cb != nil {
+		go cb()
+	}
 	return nil
 }
 

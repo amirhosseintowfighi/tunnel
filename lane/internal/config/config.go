@@ -74,29 +74,88 @@ type Exit struct {
 	// optional routing on the entry
 	Sources []string `json:"sources,omitempty"` // route traffic from these CIDRs through this exit
 	Dests   []string `json:"dests,omitempty"`   // route traffic to these CIDRs through this exit
+
+	Label    string  `json:"label,omitempty"`     // display name (any language); Name stays the id
+	Disabled bool    `json:"disabled,omitempty"`  // turned off from the panel: carriers stopped, settings kept
+	RateMbit float64 `json:"rate_mbit,omitempty"` // speed cap per direction on this exit's tunnels (0 = none)
+	QuotaGB  float64 `json:"quota_gb,omitempty"`  // monthly traffic cap; the exit turns off until the 1st (0 = none)
+}
+
+// Forward sends one or more ports of the entry server through an exit's
+// tunnel to the same (or another) port on the exit server.
+type Forward struct {
+	ID      int      `json:"id"`
+	Exit    string   `json:"exit"`
+	Ports   string   `json:"ports"`        // "443", "2053-2056" or "8080,8443"
+	Proto   string   `json:"proto"`        // tcp | udp | both
+	To      int      `json:"to,omitempty"` // port on the exit (0 = same port)
+	Label   string   `json:"label,omitempty"`
+	Backups []string `json:"backups,omitempty"` // exits to use, in order, while Exit has no working tunnel
+	Off     bool     `json:"off,omitempty"`
+	Plan    *Plan    `json:"plan,omitempty"`
+}
+
+// Plan sells a forwarded port: traffic, time, speed and client limits.
+type Plan struct {
+	Customer   string  `json:"customer,omitempty"`
+	QuotaGB    float64 `json:"quota_gb,omitempty"`   // download + upload per period (0 = unlimited)
+	ResetDays  int     `json:"reset_days,omitempty"` // a new period every N days (0 = one period)
+	Expires    int64   `json:"expires,omitempty"`    // unix seconds (0 = never)
+	RateMbit   float64 `json:"rate_mbit,omitempty"`  // per direction, all clients together
+	MaxConns   int     `json:"max_conns,omitempty"`
+	MaxIPs     int     `json:"max_ips,omitempty"` // an IP counts until 5 minutes after its last packet
+	Paused     bool    `json:"paused,omitempty"`
+	PeriodFrom int64   `json:"period_from,omitempty"`
+}
+
+// Token lets a program use the panel API without the password.
+type Token struct {
+	Name     string `json:"name"`
+	Hash     string `json:"hash"`  // sha256 hex of the token
+	Scope    string `json:"scope"` // read | ports | full
+	Created  int64  `json:"created"`
+	LastUsed int64  `json:"last_used,omitempty"`
+}
+
+type Webhook struct {
+	URL    string `json:"url"`
+	Secret string `json:"secret"`
+}
+
+type Telegram struct {
+	BotToken string `json:"bot_token"`
+	ChatID   string `json:"chat_id"`
+	Lang     string `json:"lang,omitempty"` // fa | en
 }
 
 type Client struct {
-	Exits       []Exit  `json:"exits"`
-	Strategy    string  `json:"strategy"`               // fastest | ordered
-	CheckEvery  string  `json:"check_every"`            // liveness probe of every carrier, default 10s
-	SpeedEvery  string  `json:"speed_every"`            // speed test of every live carrier, default 1m
-	SpeedBytes  int     `json:"speed_bytes"`            // cap per speed test, default 2 MB
-	SpeedTest   *bool   `json:"speed_test,omitempty"`   // automatic speed tests, default on
-	SpeedBudget float64 `json:"speed_budget_gb"`        // speed-test traffic per day, all exits together, default 10 GB
-	ReevalEvery string  `json:"reeval_every,omitempty"` // legacy, ignored
-	Hysteresis  float64 `json:"hysteresis"`             // challenger must be this much faster, default 1.2
-	Standby     *bool   `json:"standby,omitempty"`      // keep every carrier up (instant failover), default true
-	Panel       *Panel  `json:"panel,omitempty"`
-	StatusFile  string  `json:"status_file,omitempty"`
+	Exits       []Exit    `json:"exits"`
+	Strategy    string    `json:"strategy"`               // fastest | ordered
+	CheckEvery  string    `json:"check_every"`            // liveness probe of every carrier, default 10s
+	SpeedEvery  string    `json:"speed_every"`            // speed test of every live carrier, default 1m
+	SpeedBytes  int       `json:"speed_bytes"`            // cap per speed test, default 2 MB
+	SpeedTest   *bool     `json:"speed_test,omitempty"`   // automatic speed tests, default on
+	SpeedBudget float64   `json:"speed_budget_gb"`        // speed-test traffic per day, all exits together, default 10 GB
+	ReevalEvery string    `json:"reeval_every,omitempty"` // legacy, ignored
+	Hysteresis  float64   `json:"hysteresis"`             // challenger must be this much faster, default 1.2
+	Standby     *bool     `json:"standby,omitempty"`      // keep every carrier up (instant failover), default true
+	Panel       *Panel    `json:"panel,omitempty"`
+	Forwards    []Forward `json:"forwards,omitempty"`
+	StatusFile  string    `json:"status_file,omitempty"`
 }
 
 type Panel struct {
-	Listen   string `json:"listen"` // e.g. 0.0.0.0:2244
+	Listen   string `json:"listen"`         // e.g. 0.0.0.0:2244
+	Path     string `json:"path,omitempty"` // secret path the panel lives under, e.g. /k7m2xq9p4d (empty = /)
 	User     string `json:"user"`
 	PassHash string `json:"pass_hash"` // bcrypt
 	CertPEM  string `json:"cert_pem,omitempty"`
 	KeyPEM   string `json:"key_pem,omitempty"`
+
+	Tokens   []Token   `json:"tokens,omitempty"`
+	Webhook  *Webhook  `json:"webhook,omitempty"`
+	Telegram *Telegram `json:"telegram,omitempty"`
+	Lang     string    `json:"lang,omitempty"` // default panel language: fa | en
 }
 
 // ServerCarrier is a carrier plus its private material.

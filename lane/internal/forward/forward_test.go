@@ -1,6 +1,7 @@
 package forward
 
 import (
+	"os"
 	"os/exec"
 	"strings"
 	"testing"
@@ -40,6 +41,9 @@ func TestOverlapsAndClosed(t *testing.T) {
 func TestRenderIsValidNft(t *testing.T) {
 	if _, err := exec.LookPath("nft"); err != nil {
 		t.Skip("no nft")
+	}
+	if os.Geteuid() != 0 {
+		t.Skip("nft -c needs root (the e2e tests cover this path)")
 	}
 	fs := []config.Forward{
 		{ID: 1, Exit: "de", Ports: "443", Proto: "both"},

@@ -84,6 +84,8 @@ type dialer func() (net.PacketConn, net.Addr, error)
 
 func clientWire(c config.Carrier, host string) (dialer, error) {
 	switch c.Wire {
+	case "raw-tcp", "spoof":
+		return rawWire(c, host)
 	case "udp", "dns":
 		port := c.Port
 		if c.Wire == "dns" && port == 0 {
@@ -480,12 +482,18 @@ func RunServer(ctx context.Context, s config.Server, logf Logf) error {
 			defer dev.Close()
 			switch p {
 			case "fastlane", "noise":
-				w, err := wire(sc, func(d *dnsShare) net.PacketConn {
-					if p == "noise" {
-						return d.noise
-					}
-					return d.dtls
-				})
+				var w net.PacketConn
+				var err error
+				if sc.Wire == "raw-tcp" || sc.Wire == "spoof" {
+					w, err = rawServerConn(sc.Carrier, entryIP)
+				} else {
+					w, err = wire(sc, func(d *dnsShare) net.PacketConn {
+						if p == "noise" {
+							return d.noise
+						}
+						return d.dtls
+					})
+				}
 				if err != nil {
 					errc <- fmt.Errorf("%s: %w", sc.Name, err)
 					return

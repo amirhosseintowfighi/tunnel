@@ -36,7 +36,14 @@ type Carrier struct {
 	LWUser    string            `json:"lw_user,omitempty"` // lightway
 	LWPass    string            `json:"lw_pass,omitempty"`
 	CACert    string            `json:"ca_cert,omitempty"` // lightway server CA (PEM)
-	Extra     map[string]string `json:"extra,omitempty"`
+	// Spoof (Wire == "spoof"): the forged source address each side stamps on
+	// its outgoing packets. The entry sends from SpoofEntry, the exit from
+	// SpoofExit; each expects the other as the source of what it receives.
+	// Operators set these to addresses the path's whitelist firewall passes
+	// (find them with `fastlane spoof-scan`).
+	SpoofEntry string            `json:"spoof_entry,omitempty"`
+	SpoofExit  string            `json:"spoof_exit,omitempty"`
+	Extra      map[string]string `json:"extra,omitempty"`
 }
 
 type SayehParams struct {

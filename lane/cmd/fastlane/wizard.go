@@ -224,6 +224,11 @@ func fillCarrierSecrets(c *config.ServerCarrier, host string, idx int) error {
 	case "gre":
 		c.GREKey = 4100 + idx
 	}
+	if c.Wire == "spoof" {
+		ui.Info("Spoof forges the source address of every packet. Each server needs a source address the path's firewall lets through; find working ones with: fastlane spoof-scan")
+		c.SpoofEntry = ui.Ask("Forged source address the Iran (entry) server stamps on its packets", "")
+		c.SpoofExit = ui.Ask("Forged source address this (exit) server stamps on its packets", host)
+	}
 	return nil
 }
 
@@ -241,6 +246,10 @@ func printPorts(s *config.Server) {
 			ui.Info("  %-12s IP protocol 47", c.Name)
 		case c.Proto == "khaymali", c.Proto == "lightway" && c.Wire == "tcp":
 			ui.Info("  %-12s TCP %d", c.Name, c.Port)
+		case c.Wire == "raw-tcp":
+			ui.Info("  %-12s raw TCP %d (allow TCP; no listening socket)", c.Name, c.Port)
+		case c.Wire == "spoof":
+			ui.Info("  %-12s spoofed UDP %d from %s (allow UDP; needs source-spoofing egress)", c.Name, c.Port, c.SpoofExit)
 		default:
 			p := c.Port
 			if c.Wire == "dns" && p == 0 {

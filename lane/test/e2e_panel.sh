@@ -146,11 +146,32 @@ sig=$(head -1 $T/hook 2>/dev/null); body=$(tail -n +2 $T/hook 2>/dev/null)
 want="sha256=$(printf '%s' "$body" | openssl dgst -sha256 -hmac 0123456789abcdef0123 | awk '{print $NF}')"
 ok $([ -n "$sig" ] && [ "$sig" = "$want" ] && echo 1) "webhook delivered and signed ($sig)"
 
-echo "### 12. backup"
+echo "### 12. users, roles, two-step, audit, metrics"
+ok $(P users '{"name":"watcher","pass":"watchpass123","role":"viewer"}' | grep -q '"ok"' && echo 1) "viewer account created"
+V="ip netns exec lcli curl -sk --max-time 8 -c $T/jarv -b $T/jarv"
+$V -o /dev/null -H 'X-FastLane: 1' -d '{"user":"watcher","pass":"watchpass123"}' $U/api/login
+ok $([ "$($V -s $U/api/overview | J "d['role']")" = viewer ] && echo 1) "viewer signs in and reads"
+ok $([ "$($V -o /dev/null -w '%{http_code}' -H 'X-FastLane: 1' -H 'Content-Type: application/json' -d '{"exit":"de","ports":"9100","proto":"tcp"}' $U/api/forwards)" = 403 ] && echo 1) "viewer cannot add a port"
+ok $([ "$($V -o /dev/null -w '%{http_code}' $U/api/users)" = 403 ] && echo 1) "viewer cannot list users"
+SEC=$($V -s -H 'X-FastLane: 1' -d '{}' $U/api/me/2fa/start | J "d['secret']")
+CODE=$(python3 -c "
+import base64,hmac,hashlib,struct,time,sys
+k=base64.b32decode(sys.argv[1]+'='*(-len(sys.argv[1])%8));c=struct.pack('>Q',int(time.time())//30)
+h=hmac.new(k,c,hashlib.sha1).digest();o=h[-1]&15;print('%06d'%((struct.unpack('>I',h[o:o+4])[0]&0x7fffffff)%1000000))" "$SEC")
+REC=$($V -s -H 'X-FastLane: 1' -H 'Content-Type: application/json' -d "{\"secret\":\"$SEC\",\"code\":\"$CODE\"}" $U/api/me/2fa/enable | J "d['recovery'][0]")
+ok $([ -n "$REC" ] && echo 1) "viewer turned on two-step sign-in"
+rm -f $T/jarv
+ok $([ "$($V -s -H 'X-FastLane: 1' -d '{"user":"watcher","pass":"watchpass123"}' $U/api/login | J "d.get('need_code')")" = True ] && echo 1) "password alone now asks for a code"
+ok $([ "$($V -o /dev/null -w '%{http_code}' -H 'X-FastLane: 1' -d "{\"user\":\"watcher\",\"pass\":\"watchpass123\",\"code\":\"$REC\"}" $U/api/login)" = 200 ] && echo 1) "recovery code signs in"
+ok $([ "$($V -o /dev/null -w '%{http_code}' -H 'X-FastLane: 1' -d "{\"user\":\"watcher\",\"pass\":\"watchpass123\",\"code\":\"$REC\"}" $U/api/login)" = 401 ] && echo 1) "recovery code works only once"
+ok $($C -s "$U/api/audit?n=50" | J "1 if any(x['action']=='POST /api/users' and x['who']=='admin' for x in d) else 0") "audit log records who added the user"
+ok $(T $RT $U/metrics >/dev/null; ip netns exec lcli curl -sk -H "Authorization: Bearer $RT" $U/metrics | grep -q '^fastlane_exit_up' && echo 1) "prometheus metrics for a token"
+
+echo "### 13. backup"
 $C -o $T/backup.json $U/api/backup
 ok $(J "1 if d['fastlane_backup']==1 and len(d['config']['client']['forwards'])>=1 else 0" < $T/backup.json) "backup holds the config and forwards"
 
-echo "### 13. stop: rules removed"
+echo "### 14. stop: rules removed"
 before=$(ip netns exec lcli nft list tables | tr '\n' ' ')
 pkill -x fastlane; for i in $(seq 1 15); do pgrep -x fastlane >/dev/null || break; sleep 1; done
 left=$(ip netns exec lcli nft list tables | grep -E 'fastlane_(fwd|limits)' | tr '\n' ' ')

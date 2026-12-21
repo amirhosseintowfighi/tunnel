@@ -6,13 +6,20 @@ const Settings = {
   enter() { Settings.load(); },
   async load() {
     try {
-      const [panel, tokens, hook, tg] = await Promise.all([api('settings/panel'), api('tokens'), api('settings/webhook'), api('telegram')]);
-      Settings.data = { panel, tokens, hook, tg };
+      const me = await api('me');
+      const adm = me.role === 'admin', none = Promise.resolve(null);
+      const [panel, tokens, hook, tg, users, audit] = await Promise.all(adm
+        ? [api('settings/panel'), api('tokens'), api('settings/webhook'), api('telegram'), api('users'), api('audit?n=300')]
+        : [none, none, none, none, none, none]);
+      Settings.data = Object.assign(Settings.data, { me, panel, tokens, hook, tg, users, audit });
       if (S.page === 'settings') paint(true);
     } catch (e) {}
   },
   html() {
-    const secs = [['failover', t('set_failover')], ['account', t('set_account')], ['access', t('set_access')], ['look', t('set_look')], ['notify', t('set_notify')], ['api', t('set_api')], ['backup', t('set_backup')], ['system', t('set_system')]];
+    const adm = (S.ov.role || 'admin') === 'admin';
+    const secs = adm ? [['failover', t('set_failover')], ['account', t('set_account')], ['users', t('set_users')], ['activity', t('set_activity')], ['access', t('set_access')], ['look', t('set_look')], ['notify', t('set_notify')], ['api', t('set_api')], ['backup', t('set_backup')], ['system', t('set_system')]]
+      : [['account', t('set_account')], ['look', t('set_look')]];
+    if (!secs.some(x => x[0] === Settings.sec)) Settings.sec = secs[0][0];
     return head(t('settings')) + `<div class="settings"><nav aria-label="${t('settings')}">${secs.map(([k, l]) => `<button data-sec2="${k}" aria-current="${k === Settings.sec}">${l}</button>`).join('')}</nav>
       <section id="secbody">${(SECS[Settings.sec] || SECS.failover).html()}</section></div>`;
   },
@@ -49,19 +56,86 @@ const SECS = {
     },
   },
   account: {
+    setup: null, codes: null,
     html() {
-      const p = Settings.data.panel || {};
-      return card(t('change_pass'), `<div class="row2">${fld('po', t('cur_pass'), 'type="password" autocomplete="current-password" dir="ltr"')}${fld('pn', t('new_pass'), 'type="password" autocomplete="new-password" minlength="8" dir="ltr"')}</div>
-          <div style="display:flex;gap:12px;align-items:center"><button class="btn pri" id="pc">${t('change_pass')}</button><span class="msg" id="pm"></span></div>`) +
-        card(t('change_user'), `<div class="row2">${fld('un', t('username'), `type="text" dir="ltr" value="${esc(p.user || S.ov.user || '')}"`)}</div>
-          <div style="display:flex;gap:12px;align-items:center"><button class="btn pri" id="uc">${t('save')}</button><span class="msg" id="um"></span></div>`);
+      const d = Settings.data, me = d.me || {}, p = d.panel || {}, A = SECS.account;
+      const adm = me.role === 'admin', main = adm && p.user && me.name === p.user;
+      const pass = card(t('change_pass'), `<div class="row2">${fld('po', t('cur_pass'), 'type="password" autocomplete="current-password" dir="ltr"')}${fld('pn', t('new_pass'), 'type="password" autocomplete="new-password" minlength="8" dir="ltr"')}</div>
+          <div style="display:flex;gap:12px;align-items:center"><button class="btn pri" id="pc">${t('change_pass')}</button><span class="msg" id="pm"></span></div>`,
+        me.name ? `${t('username')}: <b class="ltr">${esc(me.name)}</b> · ${t(me.role === 'viewer' ? 'r_viewer' : 'r_admin')}` : '');
+      let two;
+      if (A.codes) {
+        two = `<p style="margin:0">${t('rec_once')}</p><div class="codes ltr">${A.codes.map(c => `<code>${esc(c)}</code>`).join('')}</div>
+          <div style="display:flex;gap:8px"><button class="btn" data-copy="${esc(A.codes.join('\n'))}">${icon('copy')}${t('copy')}</button><button class="btn pri" id="tdone">${t('confirm')}</button></div>`;
+      } else if (A.setup) {
+        two = `<p style="margin:0">${t('two_scan')}</p>
+          <div class="field"><label>${t('two_secret')}</label><div class="secret"><code class="ltr" style="flex:1;word-break:break-all;letter-spacing:.08em">${esc(A.setup.secret.replace(/(.{4})/g, '$1 ').trim())}</code><button class="iconbtn" data-copy="${esc(A.setup.secret)}" aria-label="${t('copy')}">${icon('copy')}</button></div></div>
+          <div class="field"><label>${t('two_link')}</label><div class="secret"><a class="ltr" style="flex:1;word-break:break-all;font-size:12.5px" href="${esc(A.setup.uri)}">${esc(A.setup.uri)}</a><button class="iconbtn" data-copy="${esc(A.setup.uri)}" aria-label="${t('copy')}">${icon('copy')}</button></div></div>
+          <div class="row2">${fld('tcode', t('two_code'), 'type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" dir="ltr" placeholder="123456"')}</div>
+          <div style="display:flex;gap:8px;align-items:center"><button class="btn pri" id="ten">${t('two_enable')}</button><button class="btn ghost" id="tcan">${t('cancel')}</button><span class="msg" id="tmm"></span></div>`;
+      } else if (me.two_step) {
+        two = `<p style="margin:0"><span class="tag ok">${t('two_on')}</span> <span class="mute">${t('rec_left', me.recovery_left)}</span></p>
+          <div class="row2">${fld('tpass', t('cur_pass'), 'type="password" autocomplete="current-password" dir="ltr"')}</div>
+          <div style="display:flex;gap:8px;align-items:center"><button class="btn danger" id="toff">${t('two_disable')}</button><span class="msg" id="tmm"></span></div>`;
+      } else {
+        two = `<p style="margin:0"><span class="tag">${t('two_off')}</span></p><div style="display:flex;gap:8px;align-items:center"><button class="btn pri" id="tst">${t('two_start')}</button><span class="msg" id="tmm"></span></div>`;
+      }
+      return pass + card(t('two_step'), two, t('two_hint')) +
+        (adm ? card(t('sessions_l'), `<div class="row2">${fld('idm', t('idle_l'), `type="number" min="5" max="1440" dir="ltr" value="${me.idle_minutes || 60}"`, t('idle_hint'))}</div>
+          <div style="display:flex;gap:12px;align-items:center"><button class="btn pri" id="ids">${t('save')}</button><span class="msg" id="idmm"></span></div>`) : '') +
+        (main ? card(t('change_user'), `<div class="row2">${fld('un', t('username'), `type="text" dir="ltr" value="${esc(p.user || '')}"`)}</div>
+          <div style="display:flex;gap:12px;align-items:center"><button class="btn pri" id="uc">${t('save')}</button><span class="msg" id="um"></span></div>`) : '');
     },
     bind(r) {
-      $('#pc', r).onclick = async () => {
-        try { await post('settings/password', { old: $('#po', r).value, new: $('#pn', r).value }); toast(t('pass_changed')); setTimeout(showLogin, 900); } catch (e) { msgOut($('#pm', r), e); }
+      const A = SECS.account, q = id => $(id, r);
+      q('#pc').onclick = async () => {
+        try { await post('me/password', { old: q('#po').value, new: q('#pn').value }); toast(t('pass_changed')); setTimeout(showLogin, 900); } catch (e) { msgOut(q('#pm'), e); }
       };
-      $('#uc', r).onclick = async () => { try { await post('settings/user', { user: $('#un', r).value }); msgOut($('#um', r)); } catch (e) { msgOut($('#um', r), e); } };
+      q('#tst') && (q('#tst').onclick = async () => { try { A.setup = await post('me/2fa/start'); paint(true); } catch (e) { msgOut(q('#tmm'), e); } });
+      q('#tcan') && (q('#tcan').onclick = () => { A.setup = null; paint(true); });
+      if (q('#ten')) {
+        q('#tcode').focus();
+        const go2 = async () => { try { const x = await post('me/2fa/enable', { secret: A.setup.secret, code: q('#tcode').value.trim() }); A.setup = null; A.codes = x.recovery; await Settings.load(); paint(true); } catch (e) { msgOut(q('#tmm'), e); } };
+        q('#ten').onclick = go2;
+        q('#tcode').onkeydown = e => { if (e.key === 'Enter') go2(); };
+      }
+      q('#tdone') && (q('#tdone').onclick = () => { A.codes = null; paint(true); });
+      q('#toff') && (q('#toff').onclick = async () => { try { await post('me/2fa/disable', { pass: q('#tpass').value }); await Settings.load(); toast(t('saved')); } catch (e) { msgOut(q('#tmm'), e); } });
+      q('#ids') && (q('#ids').onclick = async () => { try { await post('settings/idle', { minutes: +q('#idm').value }); msgOut(q('#idmm')); Settings.load(); } catch (e) { msgOut(q('#idmm'), e); } });
+      q('#uc') && (q('#uc').onclick = async () => { try { await post('settings/user', { user: q('#un').value }); msgOut(q('#um')); Settings.load(); } catch (e) { msgOut(q('#um'), e); } });
     },
+  },
+  users: {
+    html() {
+      const us = Settings.data.users || [], me = Settings.data.me || {};
+      return card(t('add_user'), `<div class="row3">${fld('nun', t('username'), 'type="text" dir="ltr" maxlength="32" autocomplete="off"')}${fld('nup', t('password'), 'type="password" dir="ltr" autocomplete="new-password" minlength="8"')}
+          <div class="field"><label for="nur">${t('role')}</label><select id="nur"><option value="viewer">${t('r_viewer')}</option><option value="admin">${t('r_admin')}</option></select></div></div>
+          <div style="display:flex;gap:12px;align-items:center"><button class="btn pri" id="nua">${t('add_user')}</button><span class="msg" id="num"></span></div>`, t('users_hint')) +
+        `<div class="panel"><div class="scroll"><table class="tbl"><thead><tr><th>${t('username')}</th><th>${t('role')}</th><th>${t('two_step')}</th><th>${t('created')}</th><th></th></tr></thead><tbody>
+          ${us.map(u => `<tr><td><b class="ltr">${esc(u.name)}</b>${u.name === me.name ? ` <span class="mute">(${t('you')})</span>` : ''}${u.main ? ` <span class="tag">${t('u_main')}</span>` : ''}</td>
+            <td><span class="tag ${u.role === 'admin' ? '' : 'mute'}">${t('r_' + u.role)}</span></td>
+            <td>${u.two_step ? `<span class="tag ok">${t('two_on')}</span>` : `<span class="mute">${t('two_off')}</span>`}</td>
+            <td>${u.created ? dateStr(u.created) : '—'}</td>
+            <td class="end">${!u.main && u.two_step ? `<button class="btn sm ghost" data-ur2="${esc(u.name)}">${t('reset2')}</button>` : ''}${!u.main && u.name !== me.name ? `<button class="btn sm ghost danger" data-urm="${esc(u.name)}" aria-label="${t('remove')}">${icon('trash')}</button>` : ''}</td></tr>`).join('')}
+          </tbody></table></div></div>`;
+    },
+    bind(r) {
+      $('#nua', r).onclick = async () => {
+        try { await post('users', { name: $('#nun', r).value.trim(), pass: $('#nup', r).value, role: $('#nur', r).value }); toast(t('saved')); await Settings.load(); } catch (e) { msgOut($('#num', r), e); }
+      };
+      $$('[data-urm]', r).forEach(b => b.onclick = async () => { if (await confirmBox(`${t('remove')}: ${b.dataset.urm}`, t('remove'), true)) { await post('users/remove', { name: b.dataset.urm }).catch(e => toast(e.message, true)); Settings.load(); } });
+      $$('[data-ur2]', r).forEach(b => b.onclick = async () => { if (await confirmBox(`${t('reset2')}: ${b.dataset.ur2}`, t('reset2'), true)) { await post('users/reset-2fa', { name: b.dataset.ur2 }).catch(e => toast(e.message, true)); Settings.load(); } });
+    },
+  },
+  activity: {
+    html() {
+      const xs = (Settings.data.audit || []).slice().reverse();
+      return `<div class="panel"><header><h2>${t('set_activity')}</h2><button class="btn sm" id="aref">${icon('restart')}</button></header><div class="body" style="padding-bottom:0"><p class="mute" style="margin:0">${t('activity_hint')}</p></div>
+        <div class="scroll">${xs.length ? `<table class="tbl"><thead><tr><th>${t('act_when')}</th><th>${t('act_who')}</th><th>${t('act_what')}</th><th>${t('act_ip')}</th><th>${t('act_res')}</th></tr></thead><tbody>
+        ${xs.map(x => `<tr><td>${dtStr(x.t)}</td><td class="ltr">${esc(x.who || '—')}</td><td class="ltr"><code>${esc(x.action)}</code>${x.detail ? ` <span class="mute">${esc(x.detail)}</span>` : ''}</td><td class="ltr mute">${esc(x.ip)}</td>
+          <td>${x.status ? `<span class="tag ${x.status < 400 ? 'ok' : 'bad'}">${x.status}</span>` : ''}</td></tr>`).join('')}</tbody></table>` : `<div class="empty">${t('no_activity')}</div>`}</div></div>`;
+    },
+    bind(r) { $('#aref', r).onclick = () => Settings.load(); },
   },
   access: {
     html() {

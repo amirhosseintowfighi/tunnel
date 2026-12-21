@@ -64,6 +64,17 @@ const I18N = {
     auto_speed: 'تست سرعت خودکار', auto_speed_hint: 'روشن: ترافیک روی سریع‌ترین تانل. خاموش: روی کم‌پینگ‌ترین (جابه‌جایی هنگام قطعی همچنان کار می‌کند).',
     budget: 'سقف حجم تست در روز (GB، همه‌ی خروجی‌ها)', check_every: 'بررسی سلامت هر', speed_every: 'تست سرعت هر', speed_bytes: 'حجم هر تست (بایت)', hysteresis: 'جابه‌جایی فقط اگر این‌قدر سریع‌تر باشد', strategy: 'روش', s_fastest: 'سریع‌ترین', s_ordered: 'اولین تانل سالم به ترتیب',
     cur_pass: 'رمز فعلی', new_pass: 'رمز تازه', change_pass: 'تغییر رمز', pass_changed: 'رمز عوض شد؛ دوباره وارد شوید.', change_user: 'تغییر نام کاربری',
+    code_l: 'کد تأیید', need_code: 'کد ۶ رقمی برنامه‌ی تأیید، یا یکی از کدهای بازیابی را وارد کنید.',
+    set_users: 'کاربران', set_activity: 'فعالیت‌ها', two_step: 'ورود دو مرحله‌ای', two_on: 'روشن است', two_off: 'خاموش است',
+    two_hint: 'بعد از رمز، یک کد ۶ رقمی از برنامه‌ی تأیید روی گوشی هم لازم می‌شود.', two_start: 'روشن کردن ورود دو مرحله‌ای',
+    two_scan: 'این کلید را در Google Authenticator، Aegis یا هر برنامه‌ی TOTP وارد کنید (یا لینک را روی گوشی باز کنید)، بعد کدی که نشان می‌دهد را بنویسید.',
+    two_secret: 'کلید', two_link: 'لینک برای برنامه', two_code: 'کد ۶ رقمی', two_enable: 'تأیید و روشن کردن', two_disable: 'خاموش کردن',
+    rec_codes: 'کدهای بازیابی', rec_once: 'این کدها فقط همین یک بار نشان داده می‌شوند. هر کد یک بار به جای کد برنامه کار می‌کند؛ جایی امن نگهشان دارید.',
+    rec_left: '{0} کد بازیابی باقی مانده', idle_l: 'خروج خودکار بعد از بی‌کاری (دقیقه)', idle_hint: 'از ۵ تا ۱۴۴۰ دقیقه، برای همه‌ی کاربران.',
+    users_hint: 'مدیر همه کار می‌کند. ناظر فقط می‌بیند و چیزی را تغییر نمی‌دهد.', add_user: 'افزودن کاربر', role: 'نقش', r_admin: 'مدیر', r_viewer: 'ناظر',
+    u_main: 'حساب اصلی', reset2: 'برداشتن ورود دو مرحله‌ای', viewer_ro: 'این حساب فقط خواندنی است.', two_tag: 'دو مرحله‌ای',
+    act_when: 'زمان', act_who: 'کاربر', act_what: 'کار', act_ip: 'آی‌پی', act_res: 'نتیجه', no_activity: 'هنوز فعالیتی ثبت نشده.',
+    activity_hint: 'هر ورود، خروج و هر تغییری که از پنل یا API انجام شود این‌جا ثبت می‌شود.', you: 'شما', sessions_l: 'نشست‌ها',
     panel_port: 'پورت پنل', secret_path: 'مسیر مخفی', secret_hint: 'پنل فقط روی این مسیر باز می‌شود؛ بقیه‌ی آدرس‌ها ۴۰۴ می‌دهند. خالی = ریشه.', apply_restart: 'ذخیره و ری‌استارت پنل', new_addr: 'آدرس تازه‌ی پنل:',
     language: 'زبان پیش‌فرض پنل', theme_l: 'تم', dark: 'تیره', light: 'روشن',
     tg: 'تلگرام', tg_hint: 'از @BotFather یک ربات بسازید و توکنش را بدهید. شناسه‌ی چت را از @userinfobot بگیرید و یک بار به ربات پیام بدهید.', bot_token: 'توکن ربات', chat_id: 'شناسه‌ی چت', msg_lang: 'زبان پیام‌ها', send_test: 'ارسال آزمایشی', sent: 'فرستاده شد', disable: 'غیرفعال کردن',
@@ -133,6 +144,17 @@ const I18N = {
     auto_speed: 'Automatic speed tests', auto_speed_hint: 'On: traffic uses the fastest tunnel. Off: the lowest-latency one (failover still works).',
     budget: 'Daily speed-test traffic cap (GB, all exits)', check_every: 'Health check every', speed_every: 'Speed test every', speed_bytes: 'Bytes per test', hysteresis: 'Switch only if faster by', strategy: 'Strategy', s_fastest: 'Fastest', s_ordered: 'First working, in order',
     cur_pass: 'Current password', new_pass: 'New password', change_pass: 'Change password', pass_changed: 'Password changed. Sign in again.', change_user: 'Change username',
+    code_l: 'Verification code', need_code: 'Enter the 6-digit code from your authenticator app, or one of your recovery codes.',
+    set_users: 'Users', set_activity: 'Activity', two_step: 'Two-step sign-in', two_on: 'On', two_off: 'Off',
+    two_hint: 'After your password, sign-in also asks for a 6-digit code from an authenticator app on your phone.', two_start: 'Turn on two-step sign-in',
+    two_scan: 'Add this key to Google Authenticator, Aegis or any TOTP app (or open the link on your phone), then type the code it shows.',
+    two_secret: 'Key', two_link: 'Link for the app', two_code: '6-digit code', two_enable: 'Verify and turn on', two_disable: 'Turn off',
+    rec_codes: 'Recovery codes', rec_once: 'These codes are shown only this once. Each works one time in place of an app code. Keep them somewhere safe.',
+    rec_left: '{0} recovery codes left', idle_l: 'Sign out after idle (minutes)', idle_hint: '5 to 1440 minutes, for every user.',
+    users_hint: 'Admins can do everything. Viewers can look but cannot change anything.', add_user: 'Add user', role: 'Role', r_admin: 'Admin', r_viewer: 'Viewer',
+    u_main: 'Main account', reset2: 'Remove two-step sign-in', viewer_ro: 'This account is read-only.', two_tag: 'Two-step',
+    act_when: 'When', act_who: 'User', act_what: 'Action', act_ip: 'IP', act_res: 'Result', no_activity: 'No activity recorded yet.',
+    activity_hint: 'Every sign-in, sign-out and change made from the panel or the API is recorded here.', you: 'you', sessions_l: 'Sessions',
     panel_port: 'Panel port', secret_path: 'Secret path', secret_hint: 'The panel opens only under this path; every other address answers 404. Empty = root.', apply_restart: 'Save and restart the panel', new_addr: 'New panel address:',
     language: 'Default panel language', theme_l: 'Theme', dark: 'Dark', light: 'Light',
     tg: 'Telegram', tg_hint: 'Create a bot with @BotFather and paste its token. Get your chat id from @userinfobot, and send your bot one message first.', bot_token: 'Bot token', chat_id: 'Chat id', msg_lang: 'Message language', send_test: 'Send a test', sent: 'Sent', disable: 'Turn off',
@@ -229,7 +251,7 @@ async function api(path, opt = {}) {
   let j = {};
   try { j = await r.json(); } catch (e) {}
   if (r.status === 401 && path !== 'login') { showLogin(); throw new Error(j.error || 'login required'); }
-  if (!r.ok) throw new Error(j.error || r.statusText);
+  if (!r.ok) { const er = new Error(j.error || r.statusText); er.data = j; er.status = r.status; throw er; }
   return j;
 }
 const post = (p, body = {}) => api(p, { method: 'POST', body });
@@ -268,6 +290,7 @@ function showLogin() {
     <form class="panel form" id="lf">
       <div class="field"><label for="lu">${t('username')}</label><input type="text" id="lu" autocomplete="username" dir="ltr" required></div>
       <div class="field"><label for="lp">${t('password')}</label><input type="password" id="lp" autocomplete="current-password" dir="ltr" required></div>
+      <div class="field hide" id="lcw"><label for="lc">${t('code_l')}</label><input type="text" id="lc" autocomplete="one-time-code" inputmode="numeric" dir="ltr" maxlength="9" placeholder="123456"><span class="hint">${t('need_code')}</span></div>
       <button class="btn pri" style="justify-content:center">${t('signin')}</button>
       <div class="msg err" id="lm"></div>
     </form>
@@ -280,7 +303,12 @@ function showLogin() {
   $('#lf').onsubmit = async e => {
     e.preventDefault();
     $('#lm').textContent = '';
-    try { await post('login', { user: $('#lu').value, pass: $('#lp').value }); start(); } catch (er) { $('#lm').textContent = er.message; }
+    const need = !$('#lcw').classList.contains('hide');
+    try { await post('login', { user: $('#lu').value, pass: $('#lp').value, code: need ? $('#lc').value.trim() : '' }); start(); } catch (er) {
+      if (er.data?.need_code && !need) { $('#lcw').classList.remove('hide'); $('#lc').focus(); return; }
+      $('#lm').textContent = er.message;
+      if (need) { $('#lc').value = ''; $('#lc').focus(); }
+    }
   };
   $('#llang').onclick = () => { setLang(LANG === 'fa' ? 'en' : 'fa'); showLogin(); };
   $('#ltheme').onclick = toggleTheme;
@@ -408,6 +436,7 @@ function go() {
 async function start() {
   try { S.ov = await api('overview'); } catch (e) { return showLogin(); }
   if (!localStorage.getItem('fl.lang') && S.ov.lang && S.ov.lang !== LANG) setLang(S.ov.lang);
+  document.body.dataset.role = S.ov.role || 'admin';
   shell();
   go();
   clearInterval(S.timer);

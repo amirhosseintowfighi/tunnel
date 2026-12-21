@@ -18,6 +18,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -45,56 +46,9 @@ type Server struct {
 	Version string
 
 	mu       sync.Mutex
-	sessions map[string]time.Time
-	fails    map[string][]time.Time
-}
-
-func (s *Server) newSession() string {
-	b := make([]byte, 24)
-	rand.Read(b)
-	t := hex.EncodeToString(b)
-	s.mu.Lock()
-	s.sessions[t] = time.Now().Add(12 * time.Hour)
-	s.mu.Unlock()
-	return t
-}
-
-func (s *Server) sessionOK(r *http.Request) bool {
-	c, err := r.Cookie(cookieName)
-	if err != nil {
-		return false
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	exp, ok := s.sessions[c.Value]
-	if !ok || time.Now().After(exp) {
-		delete(s.sessions, c.Value)
-		return false
-	}
-	return true
-}
-
-func (s *Server) dropSessions() {
-	s.mu.Lock()
-	s.sessions = map[string]time.Time{}
-	s.mu.Unlock()
-}
-
-// throttled reports whether ip had >= 5 failed logins in the last 10 minutes.
-func (s *Server) throttled(ip string, fail bool) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var keep []time.Time
-	for _, t := range s.fails[ip] {
-		if time.Since(t) < 10*time.Minute {
-			keep = append(keep, t)
-		}
-	}
-	if fail {
-		keep = append(keep, time.Now())
-	}
-	s.fails[ip] = keep
-	return len(keep) >= 5
+	sessions map[string]*session
+	locks    map[string]*lock
+	audit    *auditLog
 }
 
 func (s *Server) panelCfg() config.Panel {
@@ -149,20 +103,20 @@ func reply(w http.ResponseWriter, err error) {
 func hashToken(t string) string { h := sha256.Sum256([]byte(t)); return hex.EncodeToString(h[:]) }
 
 // tokenScope returns the scope of a valid bearer token ("" = none).
-func (s *Server) tokenScope(r *http.Request) (string, bool) {
+func (s *Server) tokenScope(r *http.Request) (string, string, bool) {
 	a := r.Header.Get("Authorization")
 	if !strings.HasPrefix(a, "Bearer ") {
-		return "", false
+		return "", "", false
 	}
 	h := hashToken(strings.TrimSpace(strings.TrimPrefix(a, "Bearer ")))
-	var scope string
+	var scope, name string
 	s.M.Update(func(c *config.Client) error {
 		if c.Panel == nil {
 			return errors.New("no panel")
 		}
 		for i, t := range c.Panel.Tokens {
 			if subtle.ConstantTimeCompare([]byte(t.Hash), []byte(h)) == 1 {
-				scope = t.Scope
+				scope, name = t.Scope, t.Name
 				if time.Now().Unix()-t.LastUsed > 60 {
 					c.Panel.Tokens[i].LastUsed = time.Now().Unix()
 					return nil
@@ -172,13 +126,13 @@ func (s *Server) tokenScope(r *http.Request) (string, bool) {
 		}
 		return errors.New("no token")
 	})
-	return scope, scope != ""
+	return scope, name, scope != ""
 }
 
 // tokenAllowed: what a token with scope may do. No token reaches the
 // panel's own settings, backups, tokens, notifications or updates.
 func tokenAllowed(scope, method, path string) bool {
-	for _, p := range []string{"/api/settings", "/api/backup", "/api/tokens", "/api/telegram", "/api/update", "/api/system", "/api/logout"} {
+	for _, p := range []string{"/api/settings", "/api/backup", "/api/tokens", "/api/telegram", "/api/update", "/api/system", "/api/logout", "/api/users", "/api/me", "/api/audit"} {
 		if strings.HasPrefix(path, p) {
 			return false
 		}
@@ -200,7 +154,10 @@ func tokenAllowed(scope, method, path string) bool {
 // Handler returns the panel's HTTP handler.
 func (s *Server) Handler() http.Handler {
 	if s.sessions == nil {
-		s.sessions, s.fails = map[string]time.Time{}, map[string][]time.Time{}
+		s.sessions, s.locks = map[string]*session{}, map[string]*lock{}
+	}
+	if s.audit == nil {
+		s.audit = &auditLog{path: filepath.Join(s.M.dataDir, "audit.log")}
 	}
 	static, _ := fs.Sub(webFS, "web")
 	files := http.FileServer(http.FS(static))
@@ -215,20 +172,36 @@ func (s *Server) Handler() http.Handler {
 
 	api := http.NewServeMux()
 	s.routes(api)
+	serve := func(w http.ResponseWriter, r *http.Request, c who) {
+		r = r.WithContext(context.WithValue(r.Context(), whoKey{}, c))
+		if r.Method == http.MethodGet {
+			api.ServeHTTP(w, r)
+			return
+		}
+		sw := &statusWriter{ResponseWriter: w, code: 200}
+		api.ServeHTTP(sw, r)
+		ip, _, _ := net.SplitHostPort(r.RemoteAddr)
+		name := c.Name
+		if c.Role == "token" {
+			name = "token:" + c.Name
+		}
+		s.audit.add(AuditEntry{T: time.Now().Unix(), Who: name, IP: ip, Action: r.Method + " " + r.URL.Path, Status: sw.code})
+	}
 	root.Handle("/api/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if scope, ok := s.tokenScope(r); ok {
+		if scope, name, ok := s.tokenScope(r); ok {
 			if !tokenAllowed(scope, r.Method, r.URL.Path) {
 				errOut(w, 403, errors.New("this token may not do that"))
 				return
 			}
-			api.ServeHTTP(w, r)
+			serve(w, r, who{Name: name, Role: "token", Scope: scope})
 			return
 		}
 		if r.Header.Get("Authorization") != "" {
 			errOut(w, 401, errors.New("invalid token"))
 			return
 		}
-		if !s.sessionOK(r) {
+		ss, ok := s.session(r)
+		if !ok {
 			errOut(w, 401, errors.New("login required"))
 			return
 		}
@@ -237,8 +210,13 @@ func (s *Server) Handler() http.Handler {
 			errOut(w, 403, errors.New("missing X-FastLane header"))
 			return
 		}
-		api.ServeHTTP(w, r)
+		if ss.role == "viewer" && !viewerAllowed(r.Method, r.URL.Path) {
+			errOut(w, 403, errors.New("this account can only look"))
+			return
+		}
+		serve(w, r, who{Name: ss.user, Role: ss.role})
 	}))
+	root.HandleFunc("GET /metrics", s.metrics)
 
 	// the panel may live under a secret path
 	h := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -264,29 +242,40 @@ func (s *Server) Handler() http.Handler {
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
-	if s.throttled(ip, false) {
-		errOut(w, 429, errors.New("too many failed logins, wait 10 minutes"))
+	if d := s.locked(ip); d > 0 {
+		errOut(w, 429, fmt.Errorf("too many failed logins, wait %d minutes", int(d.Minutes())+1))
 		return
 	}
-	var req struct{ User, Pass string }
+	var req struct{ User, Pass, Code string }
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req) != nil {
 		errOut(w, 400, errors.New("bad request"))
 		return
 	}
-	p := s.panelCfg()
-	userOK := subtle.ConstantTimeCompare([]byte(req.User), []byte(p.User)) == 1
-	passOK := bcrypt.CompareHashAndPassword([]byte(p.PassHash), []byte(req.Pass)) == nil
-	if !userOK || !passOK {
-		s.throttled(ip, true)
-		time.Sleep(time.Second)
-		s.M.logf("[panel] failed login from %s", ip)
-		errOut(w, 401, errors.New("wrong username or password"))
+	a, err := s.checkLogin(req.User, req.Pass, req.Code)
+	if err == errNeedCode {
+		jsonOut(w, 401, map[string]any{"error": err.Error(), "need_code": true})
 		return
 	}
-	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: s.newSession(), Path: "/", HttpOnly: true,
+	if err != nil {
+		s.failed(ip)
+		time.Sleep(time.Second)
+		s.M.logf("[panel] failed login from %s", ip)
+		s.audit.add(AuditEntry{T: time.Now().Unix(), Who: req.User, IP: ip, Action: "login", Status: 401, Detail: err.Error()})
+		errOut(w, 401, err)
+		return
+	}
+	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: s.newSessionFor(a.name, a.role), Path: "/", HttpOnly: true,
 		Secure: r.TLS != nil, SameSite: http.SameSiteStrictMode, MaxAge: 12 * 3600})
-	s.M.logf("[panel] login from %s", ip)
+	s.M.logf("[panel] login of %s from %s", a.name, ip)
+	s.audit.add(AuditEntry{T: time.Now().Unix(), Who: a.name, IP: ip, Action: "login", Status: 200})
 	jsonOut(w, 200, okJSON)
+}
+
+type whoKey struct{}
+
+func caller(r *http.Request) who {
+	c, _ := r.Context().Value(whoKey{}).(who)
+	return c
 }
 
 func (s *Server) settingsView() SettingsReq {
@@ -301,12 +290,15 @@ var ranges = map[string]time.Duration{"1h": time.Hour, "6h": 6 * time.Hour, "24h
 
 func (s *Server) routes(api *http.ServeMux) {
 	m := s.M
+	s.accountRoutes(api)
 	api.HandleFunc("POST /api/logout", func(w http.ResponseWriter, r *http.Request) {
 		if c, err := r.Cookie(cookieName); err == nil {
 			s.mu.Lock()
 			delete(s.sessions, c.Value)
 			s.mu.Unlock()
 		}
+		ip, _, _ := net.SplitHostPort(r.RemoteAddr)
+		s.audit.add(AuditEntry{T: time.Now().Unix(), Who: caller(r).Name, IP: ip, Action: "logout", Status: 200})
 		http.SetCookie(w, &http.Cookie{Name: cookieName, Value: "", Path: "/", MaxAge: -1})
 		jsonOut(w, 200, okJSON)
 	})
@@ -321,7 +313,7 @@ func (s *Server) routes(api *http.ServeMux) {
 		jsonOut(w, 200, map[string]any{
 			"version": s.Version, "node": m.Sys.Last(), "exits": m.Exits(), "forwards": m.Forwards(),
 			"settings": s.settingsView(), "events": m.Note.Recent(), "now": time.Now().Unix(),
-			"user": p.User, "lang": or(p.Lang, "fa"), "service_uptime": int64(time.Since(m.start).Seconds()),
+			"user": caller(r).Name, "role": caller(r).Role, "lang": or(p.Lang, "fa"), "service_uptime": int64(time.Since(m.start).Seconds()),
 			"cpu_hour": cpu, "rtt_hour": rtt, "nic_today": m.sum("nic", time.Now(), time.Now()),
 			"nic_month": m.sum("nic", monthStart(time.Now()), time.Now()),
 		})

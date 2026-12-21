@@ -311,3 +311,10 @@ main:focus,main:focus-visible{outline:none}
 .bad-t{color:var(--bad)}
 .mtbl td,.mtbl th{padding:6px 6px}
 .mtbl input[type=number]{width:72px;height:32px}
+
+/* two-step recovery codes */
+.codes{direction:ltr;display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px}
+.codes code{padding:8px 10px;border:1px solid var(--line2);border-radius:8px;background:var(--raise);text-align:center;font-size:14px;letter-spacing:.04em}
+/* viewer accounts: hide controls that change things (the server refuses them anyway) */
+body[data-role=viewer] :is(#addExit,#addExit2,#newFwd,#newFwd2,#srun,#scmp,#rsv,#mls,#ls,#sstop,#prm,#mdel,#mreset,#mtest,#pfbn,#rn,#crs,#ac,#fc,#pcx,#frand,
+  [data-restart],[data-power],[data-plan],[data-pin],[data-drain],[data-standby],[data-edit],[data-del],[data-act]){display:none!important}

@@ -176,6 +176,21 @@ type Panel struct {
 	Webhook  *Webhook  `json:"webhook,omitempty"`
 	Telegram *Telegram `json:"telegram,omitempty"`
 	Lang     string    `json:"lang,omitempty"` // default panel language: fa | en
+
+	TOTP        string   `json:"totp,omitempty"`     // two-step login secret of the main account (base32)
+	Recovery    []string `json:"recovery,omitempty"` // sha256 of unused recovery codes
+	Users       []User   `json:"users,omitempty"`    // more accounts
+	IdleMinutes int      `json:"idle_minutes,omitempty"`
+}
+
+// User is an extra panel account. A viewer can look but not change anything.
+type User struct {
+	Name     string   `json:"name"`
+	PassHash string   `json:"pass_hash"`
+	Role     string   `json:"role"` // admin | viewer
+	TOTP     string   `json:"totp,omitempty"`
+	Recovery []string `json:"recovery,omitempty"`
+	Created  int64    `json:"created,omitempty"`
 }
 
 // ServerCarrier is a carrier plus its private material.

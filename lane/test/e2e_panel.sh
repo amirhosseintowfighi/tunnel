@@ -17,7 +17,7 @@ ip -n lsrv addr add 10.0.2.2/24 dev s0; ip -n lsrv link set s0 up; ip -n lsrv ro
 ip netns exec lmid sysctl -qw net.ipv4.ip_forward=1
 strip(){ sed 's/\x1b\[[0-9;]*m//g'; }
 pass=0; fail=0
-ok(){ if [ "$1" = 1 ]; then echo "  ✔ $2"; pass=$((pass+1)); else echo "  ✘ $2"; fail=$((fail+1)); fi; }
+ok(){ if [ $# -ge 2 ] && [ "$1" = 1 ]; then echo "  ✔ $2"; pass=$((pass+1)); else echo "  ✘ ${2:-$1}"; fail=$((fail+1)); fi; }
 
 echo "### setup: exit (fastlane, fastlane-dns) + entry with panel"
 printf '1\n10.0.2.2\n1\n1,2\n\ny\ns0\nentry\nn\n' | ip netns exec lsrv $BIN setup -c $T/exit.json > $T/wiz-exit.out 2>&1

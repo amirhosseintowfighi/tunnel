@@ -93,6 +93,26 @@ type Forward struct {
 	Backups []string `json:"backups,omitempty"` // exits to use, in order, while Exit has no working tunnel
 	Off     bool     `json:"off,omitempty"`
 	Plan    *Plan    `json:"plan,omitempty"`
+
+	// A pool: the port is served by several exits at once (Members). Mode is
+	// failover, balance, sticky, latency or least; empty means one exit
+	// (Exit, then Backups).
+	Mode           string   `json:"mode,omitempty"`
+	Members        []Member `json:"members,omitempty"`
+	Check          string   `json:"check,omitempty"`       // "tcp": connect through the tunnel to the service
+	CheckEvery     int      `json:"check_every,omitempty"` // seconds (default 5)
+	ManualFailback bool     `json:"manual_failback,omitempty"`
+}
+
+// Member is one exit serving a pool.
+type Member struct {
+	Exit     string `json:"exit"`
+	Weight   int    `json:"weight,omitempty"`   // balance, sticky and least (default 1)
+	Priority int    `json:"priority,omitempty"` // failover: lowest first
+	Standby  bool   `json:"standby,omitempty"`  // used only when no other member can take traffic
+	Drain    bool   `json:"drain,omitempty"`    // no new connections
+	MaxConns int    `json:"max_conns,omitempty"`
+	Port     int    `json:"port,omitempty"` // port on this exit (0 = the forward's)
 }
 
 // Plan sells a forwarded port: traffic, time, speed and client limits.

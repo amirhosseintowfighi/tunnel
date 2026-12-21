@@ -285,15 +285,16 @@ const Ports = {
         const quota = p?.quota_gb ? p.quota_gb * 2 ** 30 : 0;
         const pct = quota ? Math.min(100, 100 * used / quota) : 0;
         const daysLeft = p?.expires ? Math.ceil((p.expires - Date.now() / 1000) / 86400) : null;
-        const stTag = f.closed ? `<span class="tag ${f.closed === 'paused' ? 'warn' : 'bad'}">${closedLabel(f.closed)}</span>` : !f.peer ? `<span class="tag bad">${t('no_tunnel')}</span>` : `<span class="tag ok">${t('open')}</span>`;
+        const stTag = f.closed ? `<span class="tag ${f.closed === 'paused' ? 'warn' : 'bad'}">${closedLabel(f.closed)}</span>` : !f.peer && !(f.pool || []).some(x => x.state === 'active') ? `<span class="tag bad">${t('no_tunnel')}</span>` : `<span class="tag ok">${t('open')}</span>`;
         return `<tr>
         <td class="portcell"><b class="ltr">${esc(f.ports)}</b>${f.to ? ` <span class="mute ltr">→ ${f.to}</span>` : ''}<div class="faint" style="font-size:12.5px"><span class="ltr">${esc(f.proto === 'both' ? 'TCP + UDP' : f.proto.toUpperCase())}</span>${f.label ? ' · ' + esc(f.label) : ''}${p?.customer ? ' · ' + esc(p.customer) : ''}</div></td>
-        <td><div class="via"><span class="swatch" style="background:${routeVar(f.via || f.exit)}"></span>${esc(exitLabel(e) || f.exit)}${f.via && f.via !== f.exit ? ` <span class="tag warn">${t('backup_via')}</span>` : ''}</div><div class="faint ltr" style="font-size:12.5px">${esc(f.peer || '')}${f.peer ? ':' + esc(f.to || f.ports) : ''}</div></td>
+        <td>${f.mode ? poolCell(f) : `<div class="via"><span class="swatch" style="background:${routeVar(f.via || f.exit)}"></span>${esc(exitLabel(e) || f.exit)}${f.via && f.via !== f.exit ? ` <span class="tag warn">${t('backup_via')}</span>` : ''}</div><div class="faint ltr" style="font-size:12.5px">${esc(f.peer || '')}${f.peer ? ':' + esc(f.to || f.ports) : ''}</div>`}</td>
         <td style="min-width:170px"><div class="num">↓ ${Rt(f.rx_bps)} · ↑ ${Rt(f.tx_bps)}</div>
           ${quota ? `<div class="bar" style="margin:5px 0 3px"><i class="${pct > 90 ? 'bad' : pct > 70 ? 'warn' : ''}" style="width:${pct}%"></i></div><div class="faint num" style="font-size:12.5px">${Bt(used)} / ${p.quota_gb} GB</div>` : `<div class="faint" style="font-size:12.5px">${t('month')} <span class="num">${Bt(f.month.rx + f.month.tx)}</span></div>`}</td>
         <td>${stTag}${daysLeft !== null ? `<div class="faint" style="font-size:12.5px;margin-top:3px">${daysLeft > 0 ? t('days_left', daysLeft) : t('ended')}</div>` : ''}</td>
         <td class="end"><div style="display:inline-flex;gap:4px;flex-wrap:wrap">
           <button class="btn sm" data-plan="${f.id}">${icon('tag')}${t('plan')}</button>
+          ${f.mode ? `<button class="btn sm ghost" data-pool="${f.id}" title="${t('pool')}">${icon('pool')}</button>` : ''}
           <button class="btn sm ghost" data-clients="${f.id}" title="${t('clients')}">${icon('users')}</button>
           <button class="btn sm ghost" data-edit="${f.id}" title="${t('edit')}">${icon('edit')}</button>
           <button class="btn sm ghost danger" data-del="${f.id}" title="${t('remove')}">${icon('trash')}</button></div></td></tr>`;
@@ -306,6 +307,7 @@ const Ports = {
     $$('[data-edit]', root).forEach(b => b.onclick = () => fwdModal(S.ov.forwards.find(f => f.id == b.dataset.edit)));
     $$('[data-plan]', root).forEach(b => b.onclick = () => planModal(S.ov.forwards.find(f => f.id == b.dataset.plan)));
     $$('[data-clients]', root).forEach(b => b.onclick = () => clientsDrawer(S.ov.forwards.find(f => f.id == b.dataset.clients)));
+    $$('[data-pool]', root).forEach(b => b.onclick = () => poolDrawer(+b.dataset.pool));
     $$('[data-del]', root).forEach(b => b.onclick = async () => {
       const f = S.ov.forwards.find(x => x.id == b.dataset.del);
       if (await confirmBox(t('remove_fwd_q', f.ports), t('remove'), true)) act(() => post('forwards/remove', { id: f.id }));
@@ -324,13 +326,21 @@ function fwdModal(f) {
         <span class="hint">${t('ports_hint')}</span></div>
         <div class="field"><label for="ft">${t('dest_port')}</label><input type="number" id="ft" dir="ltr" min="1" max="65535" value="${cur.to || ''}"><span class="hint">${t('dest_hint')}</span></div></div>
       <div class="field"><label>${t('proto')}</label>${seg('proto', cur.proto, [['tcp', 'TCP'], ['udp', 'UDP'], ['both', 'TCP + UDP']])}</div>
+      ${ex.length > 1 ? `<div class="field"><label>${t('served_by')}</label>${seg('kind', cur.mode ? 'pool' : 'one', [['one', t('one_exit')], ['pool', t('pool_exits')]])}</div>` : ''}
+      <div id="kone" ${cur.mode ? 'hidden' : ''}>
       <div class="field"><label for="fe">${t('exit_l')}</label><select id="fe">${ex.map(e => `<option value="${esc(e.name)}" ${e.name === cur.exit ? 'selected' : ''}>${esc(exitLabel(e))} (${esc(e.host)})</option>`).join('')}</select></div>
       ${ex.length > 1 ? `<div class="field"><label>${t('backups')}</label><div class="carriers" id="fb">${ex.map(e => `<label class="chip" style="cursor:pointer"><input type="checkbox" value="${esc(e.name)}" ${(cur.backups || []).includes(e.name) ? 'checked' : ''}> ${esc(exitLabel(e))}</label>`).join('')}</div><span class="hint">${t('backups_hint')}</span></div>` : ''}
+      </div>
+      <div id="kpool" ${cur.mode ? '' : 'hidden'}>${poolFields(cur)}</div>
       <div class="field"><label for="fl">${t('note')}</label><input type="text" id="fl" maxlength="60" value="${esc(cur.label || '')}"></div>
       <div class="msg err" id="fm"></div>
       <div class="foot"><button type="button" class="btn" id="fc">${t('cancel')}</button><button class="btn pri">${t('save')}</button></div>
     </form>`, m => {
-    $$('[data-seg] button', m).forEach(b => b.onclick = () => { $$('button', b.parentElement).forEach(x => x.setAttribute('aria-pressed', x === b)); });
+    $$('[data-seg] button', m).forEach(b => b.onclick = () => {
+      $$('button', b.parentElement).forEach(x => x.setAttribute('aria-pressed', x === b));
+      if (b.parentElement.dataset.seg === 'kind') { $('#kone', m).hidden = b.dataset.v !== 'one'; $('#kpool', m).hidden = b.dataset.v !== 'pool'; }
+    });
+    bindPoolFields(m);
     $('#fc', m).onclick = closeOverlay;
     $('#frand', m).onclick = async () => { const proto = $('[data-seg=proto] [aria-pressed=true]', m).dataset.v; try { $('#fp', m).value = (await api('ports/random?proto=' + proto)).port; } catch (e) {} };
     $('#ff', m).onsubmit = async e => {
@@ -338,9 +348,87 @@ function fwdModal(f) {
       const exit = $('#fe', m).value;
       const body = { id: f?.id || 0, ports: $('#fp', m).value.trim(), to: +$('#ft', m).value || 0, proto: $('[data-seg=proto] [aria-pressed=true]', m).dataset.v, exit, label: $('#fl', m).value.trim(),
         backups: $$('#fb input:checked', m).map(i => i.value).filter(v => v !== exit), off: f?.off || false };
+      if ($('[data-seg=kind] [aria-pressed=true]', m)?.dataset.v === 'pool') {
+        Object.assign(body, readPoolFields(m));
+        if (!body.members.length) { $('#fm', m).textContent = t('pool_need'); return; }
+        body.exit = body.members[0].exit; body.backups = [];
+      }
       try { await post(f ? 'forwards/update' : 'forwards', body); closeOverlay(); toast(t('saved')); refresh(); } catch (er) { $('#fm', m).textContent = er.message; }
     };
   });
+}
+
+/* ---- pools: one port served by several exits ---- */
+const POOL_MODES = ['failover', 'balance', 'sticky', 'latency', 'least'];
+function poolFields(cur) {
+  const ex = S.ov.exits;
+  const mem = Object.fromEntries((cur.members || []).map(x => [x.exit, x]));
+  const mode = cur.mode || 'failover';
+  return `<div class="field"><label for="pmode">${t('pool_mode')}</label><select id="pmode">${POOL_MODES.map(x => `<option value="${x}" ${x === mode ? 'selected' : ''}>${t('pm_' + x)}</option>`).join('')}</select>
+      <span class="hint" id="pmh">${t('pmh_' + mode)}</span></div>
+    <div class="field"><label>${t('pool_members')}</label>
+    <div class="scroll"><table class="tbl mtbl"><thead><tr><th></th><th>${t('exit_l')}</th><th>${t('weight')}</th><th>${t('priority')}</th><th>${t('max_conns')}</th><th>${t('port')}</th><th>${t('standby')}</th></tr></thead><tbody>
+    ${ex.map(e => { const x = mem[e.name]; return `<tr data-m="${esc(e.name)}">
+      <td><input type="checkbox" class="min" ${x ? 'checked' : ''} aria-label="${esc(exitLabel(e))}"></td>
+      <td><span class="via"><span class="swatch" style="background:${routeVar(e.name)}"></span>${esc(exitLabel(e))}</span></td>
+      <td><input type="number" class="mw" min="1" max="100" dir="ltr" value="${x?.weight || 1}"></td>
+      <td><input type="number" class="mp" min="0" max="99" dir="ltr" value="${x?.priority ?? 0}"></td>
+      <td><input type="number" class="mc" min="0" dir="ltr" value="${x?.max_conns || ''}" placeholder="∞"></td>
+      <td><input type="number" class="mo" min="0" max="65535" dir="ltr" value="${x?.port || ''}" placeholder="="></td>
+      <td><input type="checkbox" class="ms" ${x?.standby ? 'checked' : ''} aria-label="${t('standby')}"></td></tr>`; }).join('')}
+    </tbody></table></div><span class="hint">${t('pool_members_hint')}</span></div>
+    <div class="row2"><label style="display:flex;gap:10px;align-items:center"><input type="checkbox" id="pchk" ${cur.check === 'tcp' ? 'checked' : ''}> ${t('svc_check')}</label>
+      <div class="field"><label for="pevery">${t('check_every_s')}</label><input type="number" id="pevery" min="1" max="600" dir="ltr" value="${cur.check_every || 5}"></div></div>
+    <span class="hint">${t('svc_check_hint')}</span>
+    <label style="display:flex;gap:10px;align-items:center;margin-top:8px" id="pmfb"><input type="checkbox" id="pfb" ${cur.manual_failback ? 'checked' : ''}> ${t('manual_failback')}</label>`;
+}
+function bindPoolFields(m) {
+  const sel = $('#pmode', m);
+  if (!sel) return;
+  const upd = () => { $('#pmh', m).textContent = t('pmh_' + sel.value); $('#pmfb', m).hidden = sel.value !== 'failover'; };
+  sel.onchange = upd; upd();
+}
+function readPoolFields(m) {
+  const members = $$('tr[data-m]', m).filter(r => $('.min', r).checked).map(r => ({
+    exit: r.dataset.m, weight: +$('.mw', r).value || 1, priority: +$('.mp', r).value || 0, max_conns: +$('.mc', r).value || 0,
+    port: +$('.mo', r).value || 0, standby: $('.ms', r).checked,
+    drain: (S.ov.forwards.flatMap(f => f.members || []).find(x => x.exit === r.dataset.m)?.drain) || false }));
+  return { mode: $('#pmode', m).value, members, check: $('#pchk', m).checked ? 'tcp' : '', check_every: +$('#pevery', m).value || 5, manual_failback: $('#pfb', m).checked };
+}
+const POOL_TAG = { active: 'ok', ready: '', standby: '', drain: 'warn', full: 'warn', down: 'bad' };
+function poolCell(f) {
+  const pool = f.pool || [];
+  return `<div class="via"><span class="tag">${t('pool')} · ${t('pm_' + f.mode)}</span></div>
+    <div class="poolbar" title="${esc(pool.map(x => `${x.exit}: ${Math.round(x.share * 100)}%`).join(', '))}">${pool.map(x => `<i style="flex:${Math.max(x.share, 0.0001)};background:${routeVar(x.exit)}"></i>`).join('')}</div>
+    <div class="faint" style="font-size:12.5px">${pool.map(x => `<span class="${x.state === 'down' ? 'bad-t' : ''}">${esc(exitLabel(exitByName(x.exit)) || x.exit)}</span>`).join(' · ')}</div>`;
+}
+function poolDrawer(id) {
+  const d = drawer(`${t('pool')} · <span class="ltr">${esc(S.ov.forwards.find(x => x.id === id)?.ports || '')}</span>`, [['p', t('pool')]], () => {
+    const f = S.ov.forwards.find(x => x.id === id);
+    if (!f) return '';
+    const pool = f.pool || [];
+    return `<p class="mute">${t('pm_' + f.mode)} — ${t('pmh_' + f.mode)}</p>
+      ${f.mode === 'failover' && f.manual_failback ? `<button class="btn sm" id="pfbn" style="margin-bottom:12px">${t('failback_now')}</button>` : ''}
+      <div class="grid" style="gap:10px">${pool.map(x => `<section class="panel body member" style="border-inline-start:3px solid ${routeVar(x.exit)}">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><b>${esc(exitLabel(exitByName(x.exit)) || x.exit)}</b>
+          <span class="tag ${POOL_TAG[x.state] || ''}">${t('ms_' + x.state)}</span>${x.standby && x.state !== 'standby' ? `<span class="tag">${t('standby')}</span>` : ''}<span class="sp" style="flex:1"></span>
+          <span class="num mute">${Math.round(x.share * 100)}%</span></div>
+        ${x.why ? `<div class="faint" style="font-size:12.5px">${esc(x.why)}</div>` : ''}
+        <div class="bar" style="margin:8px 0"><i style="width:${x.share * 100}%;background:${routeVar(x.exit)}"></i></div>
+        <div class="faint" style="font-size:12.5px">${t('conns')}: <span class="num">${x.conns}${x.max_conns ? ' / ' + x.max_conns : ''}</span> · ${t('ping')}: <span class="num">${x.rtt_ms ? fmtN(x.rtt_ms, 0) + ' ms' : '—'}</span> · ${t('weight')} <span class="num">${x.weight || 1}</span>${f.mode === 'failover' ? ` · ${t('priority')} <span class="num">${x.priority || 0}</span>` : ''}</div>
+        <div style="display:flex;gap:6px;margin-top:10px"><button class="btn sm" data-drain="${esc(x.exit)}">${x.drain ? t('resume') : t('drain')}</button>
+          <button class="btn sm ghost" data-standby="${esc(x.exit)}">${x.standby ? t('make_normal') : t('make_standby')}</button></div></section>`).join('')}</div>
+      <p class="faint" style="font-size:12.5px;margin-top:12px">${t('drain_hint')}</p>`;
+  }, {
+    bind(c) {
+      const f = () => S.ov.forwards.find(x => x.id === id);
+      const set = (exit, fn) => { const mb = { ...f().members.find(x => x.exit === exit) }; fn(mb); act(() => post('forwards/member', { id, member: mb }), t('saved')); };
+      $$('[data-drain]', c).forEach(b => b.onclick = () => set(b.dataset.drain, mb => mb.drain = !mb.drain));
+      $$('[data-standby]', c).forEach(b => b.onclick = () => set(b.dataset.standby, mb => mb.standby = !mb.standby));
+      $('#pfbn', c) && ($('#pfbn', c).onclick = () => act(() => post('forwards/failback', { id }), t('saved')));
+    },
+  });
+  return d;
 }
 
 function planModal(f) {

@@ -86,6 +86,8 @@ type Manager struct {
 	applyMu   sync.Mutex
 	lastSave  time.Time
 	dataDir   string
+	pool      pools
+	poolView  map[int][]MemberView
 }
 
 // DataDir is where history and port usage are kept.
@@ -132,6 +134,7 @@ func (m *Manager) Start(ctx context.Context) {
 	m.Sys.Sample()
 	m.applyForwards()
 	go m.loop(ctx)
+	go m.poolLoop(ctx)
 }
 
 func (m *Manager) startExit(e config.Exit) {
@@ -498,6 +501,9 @@ func (m *Manager) reservedPorts() []int {
 const speedPort = 7777
 
 func (m *Manager) checkForward(f config.Forward, skipID int) error {
+	if f.Mode != "" && len(f.Members) > 0 {
+		f.Exit = f.Members[0].Exit
+	}
 	if err := forward.Validate(f, m.reservedPorts()); err != nil {
 		return err
 	}
@@ -511,6 +517,11 @@ func (m *Manager) checkForward(f config.Forward, skipID int) error {
 	for _, b := range f.Backups {
 		if !names[b] || b == f.Exit {
 			return fmt.Errorf("bad backup exit %q", b)
+		}
+	}
+	for _, mb := range f.Members {
+		if !names[mb.Exit] {
+			return fmt.Errorf("no exit %q", mb.Exit)
 		}
 	}
 	for _, o := range m.f.Client.Forwards {
@@ -528,6 +539,7 @@ func (m *Manager) AddForward(f config.Forward) (int, error) {
 	if f.Proto == "" {
 		f.Proto = "tcp"
 	}
+	normPool(&f)
 	if err := m.checkForward(f, 0); err != nil {
 		m.mu.Unlock()
 		return 0, err
@@ -556,6 +568,7 @@ func (m *Manager) AddForward(f config.Forward) (int, error) {
 func (m *Manager) UpdateForward(f config.Forward) error {
 	m.mu.Lock()
 	f.Ports = strings.ReplaceAll(f.Ports, " ", "")
+	normPool(&f)
 	i := m.fwdIndex(f.ID)
 	if i < 0 {
 		m.mu.Unlock()
@@ -720,7 +733,18 @@ func (m *Manager) routes() map[int]forward.Route {
 		return "", false
 	}
 	out := map[int]forward.Route{}
+	peers, rtt := m.exitPeers()
+	views := map[int][]MemberView{}
+	defer func() {
+		m.lmu.Lock()
+		m.poolView = views
+		m.lmu.Unlock()
+	}()
 	for _, f := range m.Client().Forwards {
+		if f.Mode != "" && len(f.Members) > 0 {
+			out[f.ID], views[f.ID] = m.poolRoute(f, peers, rtt)
+			continue
+		}
 		r := forward.Route{Exit: f.Exit}
 		for _, n := range append([]string{f.Exit}, f.Backups...) {
 			if p, ok := working(n); ok {
@@ -761,21 +785,22 @@ func (m *Manager) applyForwards() error {
 // ForwardView is a forward plus its live state, for the panel and the API.
 type ForwardView struct {
 	config.Forward
-	Key        string  `json:"key"`
-	Via        string  `json:"via"`  // exit the traffic uses now
-	Peer       string  `json:"peer"` // its address
-	Closed     string  `json:"closed,omitempty"`
-	Rx         int64   `json:"rx"`
-	Tx         int64   `json:"tx"`
-	Today      RT      `json:"today"`
-	Month      RT      `json:"month"`
-	LastMonth  RT      `json:"last_month"`
-	Since      int64   `json:"counted_since"`
-	Period     RT      `json:"period"`
-	PeriodFrom int64   `json:"period_from"`
-	PeriodEnd  int64   `json:"period_end"`
-	RxBps      float64 `json:"rx_bps"`
-	TxBps      float64 `json:"tx_bps"`
+	Key        string       `json:"key"`
+	Via        string       `json:"via"`  // exit the traffic uses now
+	Peer       string       `json:"peer"` // its address
+	Closed     string       `json:"closed,omitempty"`
+	Rx         int64        `json:"rx"`
+	Tx         int64        `json:"tx"`
+	Today      RT           `json:"today"`
+	Month      RT           `json:"month"`
+	LastMonth  RT           `json:"last_month"`
+	Since      int64        `json:"counted_since"`
+	Period     RT           `json:"period"`
+	PeriodFrom int64        `json:"period_from"`
+	PeriodEnd  int64        `json:"period_end"`
+	RxBps      float64      `json:"rx_bps"`
+	TxBps      float64      `json:"tx_bps"`
+	Pool       []MemberView `json:"pool,omitempty"`
 }
 
 type RT struct {
@@ -813,14 +838,14 @@ func (m *Manager) periods(key string, now time.Time) (today, month, last RT) {
 func (m *Manager) Forwards() []ForwardView {
 	now := time.Now()
 	m.lmu.Lock()
-	rt, cl := m.fwdRoute, m.fwdClosed
+	rt, cl, pv := m.fwdRoute, m.fwdClosed, m.poolView
 	m.lmu.Unlock()
 	var out []ForwardView
 	for _, f := range m.Client().Forwards {
 		u := m.Fwd.U(f.ID)
 		key := fmt.Sprintf("port.%d", f.ID)
 		v := ForwardView{Forward: f, Key: f.Proto + "/" + f.Ports, Via: rt[f.ID].Exit, Peer: rt[f.ID].Peer, Closed: cl[f.ID],
-			Rx: u.Rx, Tx: u.Tx, Since: u.Since, Period: RT{u.PRx, u.PTx}}
+			Rx: u.Rx, Tx: u.Tx, Since: u.Since, Period: RT{u.PRx, u.PTx}, Pool: pv[f.ID]}
 		v.Today, v.Month, v.LastMonth = m.periods(key, now)
 		if f.Plan != nil {
 			v.PeriodFrom, v.PeriodEnd = f.Plan.PeriodFrom, forward.PeriodEnd(f.Plan)
@@ -1083,7 +1108,7 @@ func (m *Manager) tick(now time.Time) {
 	m.lmu.Unlock()
 	rtNew := m.routes()
 	for id, r := range rtNew {
-		if rtOld[id] != r {
+		if routeSig(rtOld[id]) != routeSig(r) {
 			changed = true
 		}
 	}
@@ -1205,5 +1230,18 @@ func (m *Manager) applyLimits() {
 	c.Stdin = strings.NewReader(script.String())
 	if out, err := c.CombinedOutput(); err != nil {
 		m.logf("[panel] speed limits: %v %s", err, strings.TrimSpace(string(out)))
+	}
+}
+
+// normPool keeps a pool's Exit field (used for statistics and older clients)
+// on its first member, and drops pool fields from single-exit forwards.
+func normPool(f *config.Forward) {
+	if f.Mode == "" {
+		f.Members, f.Check, f.CheckEvery, f.ManualFailback = nil, "", 0, false
+		return
+	}
+	f.Backups = nil
+	if len(f.Members) > 0 {
+		f.Exit = f.Members[0].Exit
 	}
 }

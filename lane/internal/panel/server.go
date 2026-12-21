@@ -500,6 +500,23 @@ func (s *Server) routes(api *http.ServeMux) {
 		}
 		reply(w, m.Renew(req.ID, req.Days, req.Reset))
 	})
+	api.HandleFunc("POST /api/forwards/failback", func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ ID int }
+		if !decode(w, r, &req, 1024) {
+			return
+		}
+		reply(w, m.Failback(req.ID))
+	})
+	api.HandleFunc("POST /api/forwards/member", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ID     int
+			Member config.Member
+		}
+		if !decode(w, r, &req, 4096) {
+			return
+		}
+		reply(w, m.SetMember(req.ID, req.Member))
+	})
 	api.HandleFunc("GET /api/forwards/clients", func(w http.ResponseWriter, r *http.Request) {
 		id, _ := strconv.Atoi(r.URL.Query().Get("id"))
 		open, list := m.Fwd.Clients(id)

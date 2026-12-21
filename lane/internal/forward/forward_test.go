@@ -50,9 +50,18 @@ func TestRenderIsValidNft(t *testing.T) {
 		{ID: 2, Exit: "de", Ports: "8443", Proto: "tcp", To: 443, Plan: &config.Plan{RateMbit: 50, MaxConns: 100, MaxIPs: 2}},
 		{ID: 3, Exit: "nl", Ports: "2053-2056,3000", Proto: "udp"},
 		{ID: 4, Exit: "nl", Ports: "9000", Proto: "tcp"},
+		{ID: 5, Ports: "8080", Proto: "tcp", Mode: "balance", Members: []config.Member{{Exit: "de"}, {Exit: "nl", Port: 80}}},
+		{ID: 6, Ports: "7000-7010", Proto: "both", Mode: "sticky", Members: []config.Member{{Exit: "de"}, {Exit: "nl"}}},
 	}
-	routes := map[int]Route{1: {"de", "10.77.1.1"}, 2: {"de", "10.77.1.1"}, 3: {"nl", "10.77.2.1"}}
+	routes := map[int]Route{1: {Exit: "de", Peer: "10.77.1.1"}, 2: {Exit: "de", Peer: "10.77.1.1"}, 3: {Exit: "nl", Peer: "10.77.2.1"},
+		5: {Exit: "de", Peer: "10.77.1.1", Targets: []Target{{"de", "10.77.1.1", 0, 2}, {"nl", "10.77.2.1", 80, 1}}},
+		6: {Exit: "de", Peer: "10.77.1.1", Sticky: true, Targets: []Target{{"de", "10.77.1.1", 0, 1}, {"nl", "10.77.2.1", 0, 3}}}}
 	s := Render(fs, routes, map[int]string{1: "", 4: ""})
+	for _, want := range []string{"numgen random mod 3 map { 0-1 : 10.77.1.1 . 8080, 2 : 10.77.2.1 . 80 }", "jhash ip saddr mod 4 seed 0x464c map { 0 : 10.77.1.1, 1-3 : 10.77.2.1 }"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("missing %q in\n%s", want, s)
+		}
+	}
 	c := exec.Command("nft", "-c", "-f", "-")
 	c.Stdin = strings.NewReader(s)
 	if out, err := c.CombinedOutput(); err != nil {

@@ -232,7 +232,39 @@ func Validate(f config.Forward, reserved []int) error {
 			}
 		}
 	}
-	if f.Exit == "" {
+	if f.Mode != "" {
+		switch f.Mode {
+		case "failover", "balance", "sticky", "latency", "least":
+		default:
+			return errors.New("pool mode must be failover, balance, sticky, latency or least")
+		}
+		if len(f.Members) == 0 {
+			return errors.New("a pool needs at least one exit")
+		}
+		if len(f.Members) > 16 {
+			return errors.New("16 exits per pool at most")
+		}
+		single := len(rs) == 1 && rs[0].Lo == rs[0].Hi
+		seen := map[string]bool{}
+		for _, m := range f.Members {
+			if m.Exit == "" || seen[m.Exit] {
+				return errors.New("each exit can be in a pool once")
+			}
+			seen[m.Exit] = true
+			if m.Weight < 0 || m.Weight > 100 || m.MaxConns < 0 || m.Priority < 0 || m.Priority > 99 {
+				return errors.New("weight 0-100, priority 0-99, connection limit not negative")
+			}
+			if m.Port < 0 || m.Port > 65535 || (m.Port > 0 && !single) {
+				return errors.New("a member's own port works only with a single port")
+			}
+		}
+		if f.Check != "" && f.Check != "tcp" {
+			return errors.New("service check must be tcp or off")
+		}
+		if f.CheckEvery < 0 || f.CheckEvery > 600 {
+			return errors.New("check interval: 1-600 seconds")
+		}
+	} else if f.Exit == "" {
 		return errors.New("choose an exit")
 	}
 	if p := f.Plan; p != nil {
@@ -280,6 +312,69 @@ func PeriodEnd(p *config.Plan) int64 {
 type Route struct {
 	Exit string // the exit actually used (may be a backup)
 	Peer string // its tunnel address on the active carrier ("" = no working tunnel)
+	// A pool spreads new connections over several targets; when it has more
+	// than one, Exit and Peer are those of the first.
+	Targets []Target
+	Sticky  bool // a client (source IP) always lands on the same target
+}
+
+// Target is one place a pool sends connections.
+type Target struct {
+	Exit   string `json:"exit"`
+	Peer   string `json:"peer"`
+	Port   int    `json:"port,omitempty"` // 0 = the port the client used
+	Weight int    `json:"weight"`
+}
+
+// dnatExpr builds the "dnat ..." statement of a route.
+func dnatExpr(rt Route, to int) string {
+	ts := rt.Targets
+	if len(ts) <= 1 {
+		peer, port := rt.Peer, to
+		if len(ts) == 1 {
+			peer = ts[0].Peer
+			if ts[0].Port > 0 {
+				port = ts[0].Port
+			}
+		}
+		if port > 0 {
+			return fmt.Sprintf("dnat to %s:%d", peer, port)
+		}
+		return "dnat to " + peer
+	}
+	withPort := to > 0
+	for _, t := range ts {
+		if t.Port > 0 {
+			withPort = true
+		}
+	}
+	total := 0
+	var elems []string
+	for _, t := range ts {
+		w := max(t.Weight, 1)
+		r := strconv.Itoa(total)
+		if w > 1 {
+			r += "-" + strconv.Itoa(total+w-1)
+		}
+		total += w
+		if withPort {
+			p := t.Port
+			if p == 0 {
+				p = to
+			}
+			elems = append(elems, fmt.Sprintf("%s : %s . %d", r, t.Peer, p))
+		} else {
+			elems = append(elems, fmt.Sprintf("%s : %s", r, t.Peer))
+		}
+	}
+	sel := fmt.Sprintf("numgen random mod %d", total)
+	if rt.Sticky {
+		sel = fmt.Sprintf("jhash ip saddr mod %d seed 0x464c", total)
+	}
+	if withPort {
+		return fmt.Sprintf("dnat ip to %s map { %s }", sel, strings.Join(elems, ", "))
+	}
+	return fmt.Sprintf("dnat to %s map { %s }", sel, strings.Join(elems, ", "))
 }
 
 // Render builds the nftables ruleset. closed gives each forward's state.
@@ -310,21 +405,21 @@ func Render(fs []config.Forward, routes map[int]Route, closed map[int]string) st
 		switch {
 		case closed[id] != "":
 			ch = append(ch, "drop")
-		case rt.Peer == "":
+		case rt.Peer == "" && len(rt.Targets) == 0:
 			ch = append(ch, "drop") // no working tunnel: refuse rather than answer locally
 		default:
 			if p != nil && p.MaxConns > 0 {
 				ch = append(ch, fmt.Sprintf("ct count over %d drop", p.MaxConns))
 			}
-			to := rt.Peer
-			if f.To > 0 {
-				to += ":" + strconv.Itoa(f.To)
+			to := f.To
+			if to == 0 && len(rt.Targets) > 1 && len(rs) == 1 && rs[0].Lo == rs[0].Hi {
+				to = rs[0].Lo
 			}
 			ips := ""
 			if p != nil && p.MaxIPs > 0 {
 				ips = fmt.Sprintf("update @ips_%d { ip saddr } ", id)
 			}
-			ch = append(ch, fmt.Sprintf("%s %sct mark set %s dnat to %s", l4, ips, mark, to))
+			ch = append(ch, fmt.Sprintf("%s %sct mark set %s %s", l4, ips, mark, dnatExpr(rt, to)))
 			if ips != "" {
 				ch = append(ch, "drop")
 			}
@@ -540,6 +635,48 @@ func conntrack() map[int]map[string]*Client {
 			c.Tx += bytes[0]
 			c.Rx += bytes[1]
 		}
+	}
+	return out
+}
+
+// PeerConns counts the open connections of each forward by the address they
+// were sent to (the exit's tunnel address).
+func PeerConns() map[int]map[string]int {
+	out := map[int]map[string]int{}
+	f, err := os.Open("/proc/net/nf_conntrack")
+	if err != nil {
+		return out
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 64<<10), 1<<20)
+	for sc.Scan() {
+		line := sc.Text()
+		if strings.Contains(line, "TIME_WAIT") || strings.Contains(line, "CLOSE") {
+			continue
+		}
+		var srcs []string
+		mark := int64(-1)
+		for _, w := range strings.Fields(line) {
+			k, v, ok := strings.Cut(w, "=")
+			if !ok {
+				continue
+			}
+			switch k {
+			case "src":
+				srcs = append(srcs, v)
+			case "mark":
+				mark, _ = strconv.ParseInt(v, 10, 64)
+			}
+		}
+		if mark < 0 || mark&^0xffffff != markBase || len(srcs) < 2 {
+			continue
+		}
+		id := int(mark & 0xffffff)
+		if out[id] == nil {
+			out[id] = map[string]int{}
+		}
+		out[id][srcs[1]]++
 	}
 	return out
 }

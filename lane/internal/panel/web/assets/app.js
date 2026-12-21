@@ -9,6 +9,17 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 /* ---------------------------------------------------------------- i18n */
 const I18N = {
   fa: {
+    served_by: 'سرور خارج', one_exit: 'یک خروجی', pool_exits: 'چند خروجی (پول)', pool: 'پول', pool_mode: 'روش پخش', pool_members: 'خروجی‌های پول', pool_need: 'دست‌کم یک خروجی انتخاب کنید.',
+    pool_members_hint: 'وزن: سهم هر خروجی. اولویت: در حالت جایگزین، عدد کمتر اول. سقف اتصال: بعد از آن اتصال تازه به بقیه می‌رود. پورت: اگر روی این خروجی پورت دیگری است. رزرو: فقط وقتی بقیه در دسترس نیستند.',
+    pm_failover: 'جایگزین', pm_balance: 'تقسیم با وزن', pm_sticky: 'ثابت برای هر کاربر', pm_latency: 'کم‌پینگ‌ترین', pm_least: 'کم‌اتصال‌ترین',
+    pmh_failover: 'همه از اولین خروجی سالم می‌روند؛ اگر قطع شد، بعدی جای آن را می‌گیرد.', pmh_balance: 'هر اتصال تازه به‌طور تصادفی به یکی از خروجی‌ها می‌رود، به نسبت وزن.',
+    pmh_sticky: 'هر کاربر (IP) همیشه از یک خروجی ثابت می‌رود؛ برای سایت‌هایی که IP عوض‌شونده را دوست ندارند.', pmh_latency: 'همه از خروجی با کمترین پینگ می‌روند؛ فقط وقتی دیگری واضحاً سریع‌تر باشد جابه‌جا می‌شود.',
+    pmh_least: 'اتصال تازه به خروجی‌ای می‌رود که کمترین اتصال باز را (به نسبت وزن) دارد؛ مناسب اتصال‌های طولانی مثل VLESS.',
+    weight: 'وزن', priority: 'اولویت', standby: 'رزرو', svc_check: 'بررسی سرویس پشت تانل (TCP)', check_every_s: 'هر چند ثانیه',
+    svc_check_hint: 'پنل از داخل تانل به همان پورت روی سرور خارج وصل می‌شود. اگر سرویس (مثلاً xray) از کار افتاده باشد، آن خروجی بعد از ۳ خطای پشت‌سرهم کنار می‌رود و بعد از ۳ موفقیت برمی‌گردد.',
+    manual_failback: 'برگشت دستی: بعد از جابه‌جایی، روی خروجی رزرو بماند تا خودم برگردانم', failback_now: 'برگرداندن به خروجی اول',
+    ms_active: 'فعال', ms_ready: 'آماده', ms_standby: 'رزرو', ms_drain: 'در حال تخلیه', ms_full: 'پر', ms_down: 'قطع', conns: 'اتصال',
+    drain: 'تخلیه', resume: 'ادامه', make_standby: 'رزرو کن', make_normal: 'عادی کن', drain_hint: 'تخلیه: این خروجی اتصال تازه نمی‌گیرد و اتصال‌های باز تمام می‌شوند؛ برای تعمیر سرور بدون قطع کاربرها.',
     dash: 'نمای کلی', exits: 'خروجی‌ها', ports: 'پورت‌ها', stats: 'آمار', speed: 'تست سرعت', commands: 'دستورها', settings: 'تنظیمات', logs: 'گزارش‌ها', more: 'بیشتر',
     live: 'زنده', paused: 'متوقف', pause_live: 'توقف به‌روزرسانی زنده', resume_live: 'ادامه‌ی به‌روزرسانی زنده', theme: 'تم روشن/تیره', lang_switch: 'English', signout: 'خروج',
     signin: 'ورود', username: 'نام کاربری', password: 'رمز عبور', login_sub: 'پنل مدیریت تانل‌ها',
@@ -67,6 +78,17 @@ const I18N = {
     ago_s: 'همین الان', ago_m: '{0} دقیقه پیش', ago_h: '{0} ساعت پیش', ago_d: '{0} روز پیش',
   },
   en: {
+    served_by: 'Served by', one_exit: 'One exit', pool_exits: 'Several exits (pool)', pool: 'Pool', pool_mode: 'How to spread', pool_members: 'Exits in the pool', pool_need: 'Choose at least one exit.',
+    pool_members_hint: 'Weight: each exit\'s share. Priority: in failover, lowest first. Max connections: past it, new connections go to the others. Port: when this exit uses another port. Standby: only when the others cannot take traffic.',
+    pm_failover: 'Failover', pm_balance: 'Balance by weight', pm_sticky: 'Sticky per user', pm_latency: 'Lowest ping', pm_least: 'Least connections',
+    pmh_failover: 'Everything goes through the first healthy exit; if it fails, the next takes over.', pmh_balance: 'Each new connection goes to a random exit, in proportion to the weights.',
+    pmh_sticky: 'Each user (IP) always goes through the same exit; for sites that dislike a changing IP.', pmh_latency: 'Everything goes through the exit with the lowest ping; it moves only when another is clearly faster.',
+    pmh_least: 'New connections go to the exit with the fewest open connections (per weight); good for long connections such as VLESS.',
+    weight: 'Weight', priority: 'Priority', standby: 'Standby', svc_check: 'Check the service behind the tunnel (TCP)', check_every_s: 'Every (seconds)',
+    svc_check_hint: 'The panel connects through the tunnel to the same port on the exit. If the service (xray, for example) is down, that exit is taken out after 3 failures in a row and comes back after 3 passes.',
+    manual_failback: 'Manual failback: after a switch, stay on the standby exit until I move it back', failback_now: 'Go back to the first exit',
+    ms_active: 'active', ms_ready: 'ready', ms_standby: 'standby', ms_drain: 'draining', ms_full: 'full', ms_down: 'down', conns: 'Connections',
+    drain: 'Drain', resume: 'Resume', make_standby: 'Make standby', make_normal: 'Make normal', drain_hint: 'Drain: the exit takes no new connections while open ones finish; for server maintenance without cutting users.',
     dash: 'Overview', exits: 'Exits', ports: 'Ports', stats: 'Statistics', speed: 'Speed test', commands: 'Commands', settings: 'Settings', logs: 'Logs', more: 'More',
     live: 'Live', paused: 'Paused', pause_live: 'Pause live updates', resume_live: 'Resume live updates', theme: 'Light/dark theme', lang_switch: 'فارسی', signout: 'Sign out',
     signin: 'Sign in', username: 'Username', password: 'Password', login_sub: 'Tunnel control panel',
@@ -153,6 +175,7 @@ const ICONS = {
   tag: '<path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L2 12V2h10l8.6 8.6a2 2 0 0 1 0 2.8z"/><circle cx="7" cy="7" r="1.5"/>',
   down: '<path d="M12 4v16M6 14l6 6 6-6"/>',
   globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/>',
+  pool: '<circle cx="5" cy="6" r="2"/><circle cx="5" cy="18" r="2"/><circle cx="19" cy="12" r="2"/><path d="M7 6c5 0 5 6 10 6M7 18c5 0 5-6 10-6"/>',
   lang: '<path d="M4 5h9M8.5 3v2M6 5c0 4 3 7 6 8M11 5c-1 4-4 7-7 8"/><path d="m13 21 4-9 4 9M14.5 18h5"/>',
 };
 const icon = (n, cls = '') => `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n] || ''}</svg>`;

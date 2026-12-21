@@ -1,6 +1,7 @@
 package carrier
 
 import (
+	"bufio"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -23,9 +24,13 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
+	"lane/internal/addon"
 	"lane/internal/config"
 	"lane/internal/ops"
 	"lane/internal/raw"
+	"lane/internal/tun"
+	"lane/internal/web"
+	"lane/internal/xray"
 )
 
 // RunDir holds generated configs for external programs.
@@ -573,4 +578,84 @@ func fourInSix(ctx context.Context, dev, local6, remote6, cidr string, lg Logf) 
 	}
 	go func() { <-ctx.Done(); ops.Run("ip", "link", "del", dev) }()
 	return nil
+}
+
+// ---- stream pipe (plaintext framed packets over a TCP stream) --------------
+
+var pipeOpts = web.PumpOpts{Keepalive: 5 * time.Second, Idle: 30 * time.Second}
+
+// pipeServe accepts TCP connections on addr and pumps each to dev. Used as the
+// local hand-off point for an external transport (Xray, FRP) on the exit.
+func pipeServe(ctx context.Context, addr string, dev tun.Device, lg Logf) error {
+	l, err := net.Listen("tcp", addr)
+	if err != nil {
+		return err
+	}
+	go func() { <-ctx.Done(); l.Close() }()
+	for {
+		c, err := l.Accept()
+		if err != nil {
+			return err
+		}
+		go web.Pump(ctx, c, bufio.NewReader(c), dev, pipeOpts)
+	}
+}
+
+// pipeDial connects to addr and pumps it to dev, reconnecting until ctx ends.
+func pipeDial(ctx context.Context, addr string, dev tun.Device, lg Logf) {
+	for ctx.Err() == nil {
+		c, err := net.DialTimeout("tcp", addr, 10*time.Second)
+		if err == nil {
+			web.Pump(ctx, c, bufio.NewReader(c), dev, pipeOpts)
+		}
+		sleepCtx(ctx, 2*time.Second)
+	}
+}
+
+// ---- xray (VLESS / Reality) ------------------------------------------------
+
+// xrayClient runs Xray-core as a Reality outbound to the exit and bridges the
+// FastLane TUN into its local inbound.
+func xrayClient(ctx context.Context, e config.Exit, c config.Carrier, dev tun.Device, idx int, lg Logf) error {
+	if c.Xray == nil {
+		return errors.New("xray carrier is missing its Reality parameters")
+	}
+	bin, err := addon.Ensure(ctx, "xray", lg)
+	if err != nil {
+		return err
+	}
+	local := 29000 + idx%1000
+	k := xrayKeys(c.Xray, "")
+	cfg := xray.ClientConfig(k, e.Host, c.Port, local)
+	path := filepath.Join(RunDir, "xray-"+c.Name+".json")
+	if err := writeFile(path, cfg, 0o600); err != nil {
+		return err
+	}
+	go supervise(ctx, lg, nil, nil, nil, bin, "run", "-c", path)
+	go pipeDial(ctx, fmt.Sprintf("127.0.0.1:%d", local), dev, lg)
+	return nil
+}
+
+// xrayServer runs Xray-core's Reality inbound and bridges it to the FastLane TUN.
+func xrayServer(ctx context.Context, sc config.ServerCarrier, bind string, dev tun.Device, idx int, lg Logf) error {
+	if sc.Xray == nil || sc.XrayPriv == "" {
+		return errors.New("xray carrier is missing its Reality key")
+	}
+	bin, err := addon.Ensure(ctx, "xray", lg)
+	if err != nil {
+		return err
+	}
+	fl := 28000 + idx%1000
+	k := xrayKeys(sc.Xray, sc.XrayPriv)
+	cfg := xray.ServerConfig(k, bind, sc.Port, fl)
+	path := filepath.Join(RunDir, "xray-"+sc.Name+".json")
+	if err := writeFile(path, cfg, 0o600); err != nil {
+		return err
+	}
+	go supervise(ctx, lg, nil, nil, nil, bin, "run", "-c", path)
+	return pipeServe(ctx, fmt.Sprintf("127.0.0.1:%d", fl), dev, lg)
+}
+
+func xrayKeys(p *config.XrayParams, priv string) xray.Keys {
+	return xray.Keys{UUID: p.UUID, PublicKey: p.PublicKey, PrivateKey: priv, ShortID: p.ShortID, SNI: p.SNI}
 }

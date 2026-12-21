@@ -43,9 +43,18 @@ type Carrier struct {
 	// Operators set these to addresses the path's whitelist firewall passes
 	// (find them with `fastlane spoof-scan`).
 	SSHPool    int               `json:"ssh_pool,omitempty"` // ssh carrier: number of pooled connections
+	Xray       *XrayParams       `json:"xray,omitempty"`     // xray carrier: Reality public parameters
 	SpoofEntry string            `json:"spoof_entry,omitempty"`
 	SpoofExit  string            `json:"spoof_exit,omitempty"`
 	Extra      map[string]string `json:"extra,omitempty"`
+}
+
+// XrayParams is the public half of a Reality identity, carried in the invite.
+type XrayParams struct {
+	UUID      string `json:"uuid"`
+	PublicKey string `json:"public_key"`
+	ShortID   string `json:"short_id"`
+	SNI       string `json:"sni"`
 }
 
 type SayehParams struct {
@@ -250,6 +259,7 @@ type ServerCarrier struct {
 	LWCert     string `json:"lw_cert,omitempty"`
 	LWKey      string `json:"lw_key,omitempty"`
 	SSHHostKey string `json:"ssh_host_key,omitempty"` // ssh carrier: exit host private key (PEM)
+	XrayPriv   string `json:"xray_priv,omitempty"`    // xray carrier: Reality private key (exit only)
 }
 
 type Server struct {

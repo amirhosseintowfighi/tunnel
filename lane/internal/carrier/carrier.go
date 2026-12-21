@@ -270,6 +270,12 @@ func StartClient(parent context.Context, e config.Exit, c config.Carrier, logf L
 			if ctx.Err() == nil {
 				lg("ssh ended: %v", err)
 			}
+		case "xray":
+			if err := xrayClient(ctx, e, c, dev, e.Index, lg); err != nil {
+				lg("xray: %v", err)
+				return
+			}
+			<-ctx.Done()
 		default:
 			lg("unknown proto %q", c.Proto)
 		}
@@ -571,6 +577,8 @@ func RunServer(ctx context.Context, s config.Server, logf Logf) error {
 					}
 				}
 				errc <- sshcarrier.Serve(ctx, l, sc.SSHHostKey, authKeys, dev, lg)
+			case "xray":
+				errc <- xrayServer(ctx, sc, bind, dev, s.Index, lg)
 			default:
 				errc <- errors.New("unknown proto " + sc.Proto)
 			}

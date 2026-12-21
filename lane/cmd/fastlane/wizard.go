@@ -21,6 +21,7 @@ import (
 	"lane/internal/sayeh"
 	"lane/internal/secure"
 	"lane/internal/sshcarrier"
+	"lane/internal/xray"
 	"lane/internal/sup"
 	"lane/internal/ui"
 )
@@ -251,6 +252,14 @@ func fillCarrierSecrets(c *config.ServerCarrier, host string, idx int) error {
 		if c.SSHPool == 0 {
 			c.SSHPool = 4
 		}
+	case "xray":
+		sni := ui.Ask("Reality disguise site (a real HTTPS site that is reachable and unrelated to you)", "www.microsoft.com")
+		k, err := xray.GenKeys(sni)
+		if err != nil {
+			return err
+		}
+		c.Xray = &config.XrayParams{UUID: k.UUID, PublicKey: k.PublicKey, ShortID: k.ShortID, SNI: k.SNI}
+		c.XrayPriv = k.PrivateKey
 	}
 	if c.Wire == "spoof" {
 		ui.Info("Spoof forges the source address of every packet. Each server needs a source address the path's firewall lets through; find working ones with: fastlane spoof-scan")
@@ -280,6 +289,8 @@ func printPorts(s *config.Server) {
 			ui.Info("  %-12s TCP %d", c.Name, c.Port)
 		case c.Proto == "ssh":
 			ui.Info("  %-12s TCP %d (SSH)", c.Name, c.Port)
+		case c.Proto == "xray":
+			ui.Info("  %-12s TCP %d (Xray/Reality)", c.Name, c.Port)
 		case c.Wire == "raw-tcp":
 			ui.Info("  %-12s raw TCP %d (allow TCP; no listening socket)", c.Name, c.Port)
 		case c.Wire == "spoof":

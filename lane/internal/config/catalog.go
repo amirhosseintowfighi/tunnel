@@ -38,6 +38,8 @@ var Catalog = []Template{
 		Desc: "FastLane stack in forged-source UDP (mutual IP spoofing, for source-IP whitelist firewalls)"},
 	{Name: "ssh", Short: "ssh", Proto: "ssh", Port: 22, RandomPort: true,
 		Desc: "a pool of SSH connections (OpenSSH banner, pinned host key) - for paths where only SSH gets through"},
+	{Name: "xray", Short: "xr", Proto: "xray", Port: 443,
+		Desc: "Xray VLESS + Reality: looks like a real HTTPS visit to a borrowed SNI (Xray-core fetched on demand)"},
 	{Name: "lightway", Short: "lw", Proto: "lightway", Wire: "udp", Port: 27690, NeedsBinary: "lightway-server / lightway-client",
 		Desc: "Lightway + wolfSSL (ExpressVPN open-source protocol, DTLS)"},
 	{Name: "khaymali", Short: "kh", Proto: "khaymali", Port: 4443, NeedsBinary: "khaymali",

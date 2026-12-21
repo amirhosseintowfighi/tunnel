@@ -152,6 +152,14 @@ type Telegram struct {
 	Users []TGUser `json:"users,omitempty"`
 }
 
+// Backup makes copies of the configuration on a schedule.
+type Backup struct {
+	EveryHours int    `json:"every_hours,omitempty"` // 0 = only by hand
+	Keep       int    `json:"keep,omitempty"`        // files to keep (default 7)
+	Pass       string `json:"pass,omitempty"`        // encrypt with this password
+	Telegram   bool   `json:"telegram,omitempty"`    // also send each one to Telegram
+}
+
 // TGUser is a Telegram account paired with the bot.
 type TGUser struct {
 	ID     int64  `json:"id"`
@@ -194,6 +202,11 @@ type Panel struct {
 	Recovery    []string `json:"recovery,omitempty"` // sha256 of unused recovery codes
 	Users       []User   `json:"users,omitempty"`    // more accounts
 	IdleMinutes int      `json:"idle_minutes,omitempty"`
+	Backup      *Backup  `json:"backup,omitempty"`
+	// Domain gets a Let's Encrypt certificate (HTTP-01 on port 80); the
+	// self-signed one still answers for the IP address.
+	Domain    string `json:"domain,omitempty"`
+	ACMEEmail string `json:"acme_email,omitempty"`
 }
 
 // User is an extra panel account. A viewer can look but not change anything.

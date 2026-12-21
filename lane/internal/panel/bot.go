@@ -253,6 +253,7 @@ func (s *Server) startBot() {
 		codes: map[string]pairCode{}, fails: map[int64][]time.Time{}, asks: map[int64]apiAsk{}}
 	s.M.Note.SetTelegramClient(&http.Client{Transport: n, Timeout: 25 * time.Second})
 	go s.bot.loop(s.M.context())
+	go s.backupLoop(s.M.context())
 }
 
 func (b *tgBot) loop(ctx context.Context) {

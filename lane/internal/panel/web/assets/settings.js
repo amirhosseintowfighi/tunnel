@@ -8,10 +8,10 @@ const Settings = {
     try {
       const me = await api('me');
       const adm = me.role === 'admin', none = Promise.resolve(null);
-      const [panel, tokens, hook, tg, users, audit] = await Promise.all(adm
-        ? [api('settings/panel'), api('tokens'), api('settings/webhook'), api('telegram'), api('users'), api('audit?n=300')]
-        : [none, none, none, none, none, none]);
-      Settings.data = Object.assign(Settings.data, { me, panel, tokens, hook, tg, users, audit });
+      const [panel, tokens, hook, tg, users, audit, bk] = await Promise.all(adm
+        ? [api('settings/panel'), api('tokens'), api('settings/webhook'), api('telegram'), api('users'), api('audit?n=300'), api('backups')]
+        : [none, none, none, none, none, none, none]);
+      Settings.data = Object.assign(Settings.data, { me, panel, tokens, hook, tg, users, audit, bk });
       if (S.page === 'settings') paint(true);
     } catch (e) {}
   },
@@ -143,9 +143,23 @@ const SECS = {
       const port = (p.listen || '').split(':').pop();
       return card(t('set_access'), `<div class="row2">${fld('ap', t('panel_port'), `type="number" min="1024" max="65535" dir="ltr" value="${esc(port)}"`)}
           ${fld('aq', t('secret_path'), `type="text" dir="ltr" value="${esc((p.path || '').replace(/^\//, ''))}" placeholder="k7m2xq9p4d"`, t('secret_hint'))}</div>
-          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="btn pri" id="as">${t('apply_restart')}</button><button class="btn" id="ag">${t('random')}</button><span class="msg" id="am"></span></div>`);
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="btn pri" id="as">${t('apply_restart')}</button><button class="btn" id="ag">${t('random')}</button><span class="msg" id="am"></span></div>`) +
+        card(t('le_title'), `<div class="row2">${fld('dd', t('le_domain'), `type="text" dir="ltr" value="${esc(p.domain || '')}" placeholder="panel.example.com"`)}${fld('de', t('le_email'), `type="text" inputmode="email" dir="ltr" value="${esc(p.acme_email || '')}" placeholder="you@example.com"`, t('le_email_hint'))}</div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="btn pri" id="ds">${t('apply_restart')}</button><span class="msg" id="dm"></span></div>`, t('le_hint'));
     },
     bind(r) {
+      $('#ds', r).onclick = async () => {
+        const send = async force => {
+          await post('settings/domain', { domain: $('#dd', r).value.trim(), email: $('#de', r).value.trim(), force });
+          const d = $('#dd', r).value.trim(), port = (Settings.data.panel?.listen || '').split(':').pop(), path = (Settings.data.panel?.path || '').replace(/^\//, '');
+          const url = d ? `https://${d}:${port}/${path ? path + '/' : ''}` : location.href;
+          modal(`<h2>${t('saved')}</h2><p>${t('le_wait')}</p><div class="code"><code>${esc(url)}</code><button class="iconbtn" data-copy="${esc(url)}">${icon('copy')}</button></div><div class="foot"><a class="btn pri" href="${esc(url)}">${t('confirm')}</a></div>`);
+        };
+        try { await send(false); } catch (e) {
+          if (e.data?.can_force && await confirmBox(e.message + '\n\n' + t('le_force'), t('apply_restart'), true)) { try { await send(true); } catch (e2) { msgOut($('#dm', r), e2); } return; }
+          msgOut($('#dm', r), e);
+        }
+      };
       $('#ag', r).onclick = () => { const a = 'abcdefghjkmnpqrstuvwxyz23456789'; $('#aq', r).value = Array.from(crypto.getRandomValues(new Uint8Array(10)), b => a[b % a.length]).join(''); };
       $('#as', r).onclick = async () => {
         const port = +$('#ap', r).value, path = $('#aq', r).value.trim().replace(/^\/|\/$/g, '');
@@ -233,29 +247,75 @@ const SECS = {
   },
   backup: {
     html() {
+      const b = Settings.data.bk || { files: [] }, every = b.every_hours || 0;
+      const opts = [[0, t('bk_off')], [6, t('bk_h', 6)], [12, t('bk_h', 12)], [24, t('bk_day')], [72, t('bk_d', 3)], [168, t('bk_week')]];
+      if (!opts.some(o => o[0] === every)) opts.push([every, t('bk_h', every)]);
       return card(t('set_backup'), `<div style="display:flex;gap:8px;flex-wrap:wrap"><a class="btn pri" href="api/backup" download>${icon('down')}${t('download_backup')}</a>
-        <label class="btn">${t('restore')}<input type="file" id="bf" accept=".json,application/json" class="hide"></label></div><span class="msg" id="bm"></span>`, t('backup_hint'));
+          <label class="btn">${t('restore')}<input type="file" id="bf" accept=".json,.enc,application/json" class="hide"></label></div>
+          <div class="row2">${fld('brp', t('bk_restore_pass'), 'type="password" dir="ltr" autocomplete="off"', t('bk_restore_pass_hint'))}</div><span class="msg" id="bm"></span>`, t('backup_hint')) +
+        card(t('bk_auto'), `<div class="row3"><div class="field"><label for="bke">${t('bk_every')}</label><select id="bke">${opts.map(([v, l]) => `<option value="${v}" ${v === every ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+            ${fld('bkk', t('bk_keep'), `type="number" min="1" max="365" dir="ltr" value="${b.keep || 7}"`)}
+            ${fld('bkp', t('bk_pass'), `type="password" dir="ltr" autocomplete="new-password" placeholder="${b.has_pass ? '••••••••' : ''}"`, b.has_pass ? t('bk_pass_keep') : t('bk_pass_hint'))}</div>
+          <label style="display:flex;gap:12px;align-items:center"><button type="button" class="switch" role="switch" id="bkt" aria-checked="${!!b.telegram}"></button><span><b>${t('bk_tg')}</b><br><span class="mute" style="font-size:13px">${t('bk_tg_hint')}</span></span></label>
+          ${b.has_pass ? `<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="bkc"> ${t('bk_clear_pass')}</label>` : ''}
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button class="btn pri" id="bks">${t('save')}</button><button class="btn" id="bkn">${t('bk_now')}</button><span class="msg" id="bkm"></span></div>`) +
+        `<div class="panel"><header><h2>${t('bk_files')}</h2></header><div class="scroll">${b.files.length ? `<table class="tbl"><thead><tr><th>${t('bk_file')}</th><th>${t('created')}</th><th class="num">${t('bk_size')}</th><th></th></tr></thead><tbody>
+          ${b.files.map(f => `<tr><td class="ltr"><code>${esc(f.name)}</code>${f.name.endsWith('.enc') ? ` <span class="tag ok">${t('bk_enc')}</span>` : ''}</td><td>${dtStr(f.time)}</td><td class="num"><span class="ltr">${Bt(f.size)}</span></td>
+            <td class="end"><a class="btn sm ghost" href="api/backups/file?name=${encodeURIComponent(f.name)}" download aria-label="${t('download_backup')}">${icon('down')}</a><button class="btn sm ghost danger" data-bkrm="${esc(f.name)}" aria-label="${t('remove')}">${icon('trash')}</button></td></tr>`).join('')}
+          </tbody></table>` : `<div class="empty">${t('bk_none')}</div>`}</div></div>`;
     },
     bind(r) {
       $('#bf', r).onchange = async e => {
         const f = e.target.files[0];
         if (!f || !(await confirmBox(t('restore_q'), t('restore'), true))) return;
-        try { await api('backup/restore', { method: 'POST', body: await f.text() }); toast(t('restoring')); setTimeout(() => location.reload(), 6000); } catch (er) { toast(er.message, true); }
+        try {
+          await api('backup/restore', { method: 'POST', body: await f.text(), headers: { 'X-Backup-Pass': $('#brp', r).value } });
+          toast(t('restoring')); setTimeout(() => location.reload(), 6000);
+        } catch (er) { msgOut($('#bm', r), er); }
       };
+      $('#bkt', r).onclick = e => e.currentTarget.setAttribute('aria-checked', e.currentTarget.getAttribute('aria-checked') !== 'true');
+      $('#bks', r).onclick = async () => {
+        try {
+          await post('backups/settings', { every_hours: +$('#bke', r).value, keep: +$('#bkk', r).value, pass: $('#bkp', r).value, clear_pass: !!$('#bkc', r)?.checked, telegram: $('#bkt', r).getAttribute('aria-checked') === 'true' });
+          msgOut($('#bkm', r)); Settings.load();
+        } catch (e) { msgOut($('#bkm', r), e); }
+      };
+      $('#bkn', r).onclick = async () => { try { await post('backups/now'); toast(t('bk_made')); Settings.load(); } catch (e) { msgOut($('#bkm', r), e); } };
+      $$('[data-bkrm]', r).forEach(b => b.onclick = async () => { if (await confirmBox(`${t('remove')}: ${b.dataset.bkrm}`, t('remove'), true)) { await post('backups/remove', { name: b.dataset.bkrm }).catch(e => toast(e.message, true)); Settings.load(); } });
     },
   },
   system: {
+    log: null,
     html() {
       const u = S.update;
       return card(t('boost'), `<div><button class="btn pri" id="yb">${t('boost')}</button> <span class="msg" id="ybm"></span></div>`, t('boost_hint')) +
         card(t('version'), `<dl class="kv"><dt>${t('version')}</dt><dd class="ltr">${esc(S.ov.version)}</dd>${u?.latest ? `<dt>GitHub</dt><dd class="ltr">${esc(u.latest)}</dd>` : ''}</dl>
-          ${u?.available ? `<p style="margin:0">${t('update_avail', esc(u.latest))} — ${t('update_how')}</p><div class="code"><code>curl -fsSL https://raw.githubusercontent.com/amirhosseintowfighi/tunnel/main/lane/install.sh | sudo bash</code><button class="iconbtn" data-copy="curl -fsSL https://raw.githubusercontent.com/amirhosseintowfighi/tunnel/main/lane/install.sh | sudo bash">${icon('copy')}</button></div>` : u && !u.error ? `<p class="msg ok" style="margin:0">${t('up_to_date')}</p>` : u?.error ? `<p class="msg err" style="margin:0">${esc(u.error)}</p>` : ''}
+          ${u?.available ? `<p style="margin:0">${t('update_avail', esc(u.latest))}</p><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" id="yup">${t('update_now')}</button></div><p class="mute" style="margin:0">${t('update_safe')} ${t('update_or')}</p><div class="code"><code>sudo fastlane update</code><button class="iconbtn" data-copy="sudo fastlane update">${icon('copy')}</button></div>` : u && !u.error ? `<p class="msg ok" style="margin:0">${t('up_to_date')}</p>` : u?.error ? `<p class="msg err" style="margin:0">${esc(u.error)}</p>` : ''}
+          ${SECS.system.log ? `<pre class="ulog ltr">${esc(SECS.system.log.join('\n'))}</pre>` : ''}
           <div><button class="btn" id="yu">${t('check_update')}</button></div>`) +
         card(t('restart_service'), `<div><button class="btn danger" id="yr">${icon('restart')}${t('restart_service')}</button></div>`);
     },
     bind(r) {
       $('#yb', r).onclick = async () => { try { const x = await post('system/boost'); $('#ybm', r).className = 'msg ok'; $('#ybm', r).textContent = x.changed?.length ? t('boost_done') + ': ' + x.changed.join(', ') : t('nothing_changed'); refresh(); } catch (e) { msgOut($('#ybm', r), e); } };
       $('#yu', r).onclick = async () => { try { S.update = await api('update'); } catch (e) { S.update = { error: e.message }; } paint(true); };
+      $('#yup', r) && ($('#yup', r).onclick = async () => {
+        if (!(await confirmBox(t('update_q', esc(S.update.latest)), t('update_now')))) return;
+        try { await post('update/apply', { version: S.update.latest }); } catch (e) { return toast(e.message, true); }
+        SECS.system.log = [t('update_started')]; paint(true);
+        const until = Date.now() + 6 * 60e3;
+        const tick = async () => {
+          try {
+            const x = await api('update/log');
+            if (x.lines.length) SECS.system.log = x.lines;
+            if (S.page === 'settings' && Settings.sec === 'system') paint(true);
+            const last = x.lines[x.lines.length - 1] || '';
+            if (/DONE:/.test(last)) { toast(t('update_done')); setTimeout(() => location.reload(), 3000); return; }
+            if (/FAILED:/.test(last)) { toast(last.replace(/^.*FAILED: /, ''), true); return; }
+          } catch (e) { /* the service is restarting */ }
+          if (Date.now() < until) setTimeout(tick, 2000);
+        };
+        setTimeout(tick, 1500);
+      });
       $('#yr', r).onclick = async () => { if (await confirmBox(t('restart_q'), t('restart_service'), true)) { await post('system/restart').catch(() => {}); toast(t('restarting')); setTimeout(() => location.reload(), 7000); } };
     },
   },

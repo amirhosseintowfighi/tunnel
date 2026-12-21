@@ -18,6 +18,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -586,7 +587,7 @@ func (s *Server) routes(api *http.ServeMux) {
 	})
 	api.HandleFunc("GET /api/settings/panel", func(w http.ResponseWriter, r *http.Request) {
 		p := s.panelCfg()
-		jsonOut(w, 200, map[string]any{"user": p.User, "listen": p.Listen, "path": p.Path, "lang": or(p.Lang, "fa"), "tls": p.CertPEM != ""})
+		jsonOut(w, 200, map[string]any{"user": p.User, "listen": p.Listen, "path": p.Path, "lang": or(p.Lang, "fa"), "tls": p.CertPEM != "", "domain": p.Domain, "acme_email": p.ACMEEmail})
 	})
 	api.HandleFunc("POST /api/settings/password", func(w http.ResponseWriter, r *http.Request) {
 		var req struct{ Old, New string }
@@ -609,6 +610,34 @@ func (s *Server) routes(api *http.ServeMux) {
 			m.logf("[panel] password changed")
 		}
 		reply(w, err)
+	})
+	api.HandleFunc("POST /api/settings/domain", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Domain, Email string
+			Force         bool
+		}
+		if !decode(w, r, &req, 1024) {
+			return
+		}
+		dom := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(req.Domain), "."))
+		if dom != "" {
+			if !domainRe.MatchString(dom) {
+				errOut(w, 400, errors.New("a domain looks like panel.example.com"))
+				return
+			}
+			if err := checkDomain(r.Context(), dom, localIPs()); err != nil && !req.Force {
+				jsonOut(w, 400, map[string]any{"error": err.Error(), "can_force": true})
+				return
+			}
+		}
+		err := s.editPanel(func(p *config.Panel) error { p.Domain, p.ACMEEmail = dom, strings.TrimSpace(req.Email); return nil })
+		if err != nil {
+			errOut(w, 400, err)
+			return
+		}
+		m.logf("[panel] domain set to %q: restarting the panel", dom)
+		jsonOut(w, 200, map[string]any{"ok": true, "restart": true})
+		go restartSoon()
 	})
 	api.HandleFunc("POST /api/settings/user", func(w http.ResponseWriter, r *http.Request) {
 		var req struct{ User string }
@@ -912,12 +941,24 @@ func (s *Server) routes(api *http.ServeMux) {
 		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=fastlane-backup-%s.json", time.Now().Format("20060102-1504")))
 		json.NewEncoder(w).Encode(map[string]any{"fastlane_backup": 1, "created": time.Now().Unix(), "version": s.Version, "config": f})
 	})
+	s.backupRoutes(api)
 	api.HandleFunc("POST /api/backup/restore", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Backup int         `json:"fastlane_backup"`
 			Config config.File `json:"config"`
 		}
-		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<20)).Decode(&req) != nil || req.Backup != 1 {
+		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 8<<20))
+		if err != nil {
+			errOut(w, 400, err)
+			return
+		}
+		if isEncrypted(raw) {
+			if raw, err = decryptBackup(raw, r.Header.Get("X-Backup-Pass")); err != nil {
+				errOut(w, 400, err)
+				return
+			}
+		}
+		if json.Unmarshal(raw, &req) != nil || req.Backup != 1 {
 			errOut(w, 400, errors.New("not a FastLane backup file"))
 			return
 		}
@@ -949,6 +990,28 @@ func (s *Server) routes(api *http.ServeMux) {
 		m.logf("[panel] service restart requested")
 		jsonOut(w, 200, okJSON)
 		go restartSoon()
+	})
+	api.HandleFunc("POST /api/update/apply", func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Version string }
+		if !decode(w, r, &req, 1024) {
+			return
+		}
+		if req.Version != "" && vparts(req.Version) == nil {
+			errOut(w, 400, errors.New("version looks like v1.2.3"))
+			return
+		}
+		reply(w, s.startUpdate(req.Version))
+	})
+	api.HandleFunc("GET /api/update/log", func(w http.ResponseWriter, r *http.Request) {
+		b, _ := os.ReadFile(filepath.Join(m.dataDir, "update.log"))
+		lines := strings.Split(strings.TrimRight(string(b), "\n"), "\n")
+		if len(lines) > 60 {
+			lines = lines[len(lines)-60:]
+		}
+		if len(b) == 0 {
+			lines = []string{}
+		}
+		jsonOut(w, 200, map[string]any{"lines": lines, "version": s.Version})
 	})
 	api.HandleFunc("GET /api/update", func(w http.ResponseWriter, r *http.Request) {
 		latest, url, err := latestRelease(r.Context())
@@ -1128,6 +1191,9 @@ func (s *Server) Serve(ctx context.Context) error {
 			return err
 		}
 		tc := &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12, NextProtos: []string{"h2", "http/1.1"}}
+		if p.Domain != "" {
+			tc.GetCertificate = s.acmeCerts(ctx, p, &cert)
+		}
 		srv.TLSConfig = tc
 		err = srv.Serve(newSniffListener(l, tc))
 		if errors.Is(err, http.ErrServerClosed) {
@@ -1140,4 +1206,35 @@ func (s *Server) Serve(ctx context.Context) error {
 		return nil
 	}
 	return err
+}
+
+// startUpdate runs "fastlane update" outside the service, so restarting the
+// service does not stop it; it rolls back by itself if the new version fails.
+func (s *Server) startUpdate(version string) error {
+	bin, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	logPath := filepath.Join(s.M.dataDir, "update.log")
+	os.WriteFile(logPath, nil, 0o600)
+	args := []string{"update", "-y", "-log", logPath}
+	if version != "" {
+		args = append(args, "-version", version)
+	}
+	if p, err := exec.LookPath("systemd-run"); err == nil {
+		unit := fmt.Sprintf("fastlane-update-%d", time.Now().Unix())
+		out, err := exec.Command(p, append([]string{"--unit", unit, "--collect", "--quiet", bin}, args...)...).CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("systemd-run: %v %s", err, strings.TrimSpace(string(out)))
+		}
+	} else {
+		cmd := exec.Command(bin, args...)
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		if err := cmd.Start(); err != nil {
+			return err
+		}
+		go cmd.Wait()
+	}
+	s.M.logf("[panel] update started (%s)", or(version, "latest"))
+	return nil
 }

@@ -31,9 +31,10 @@ type Carrier struct {
 	Secret    string       `json:"secret,omitempty"`     // web HMAC secret, golden-gre / vxlan key material
 	SNI       string       `json:"sni,omitempty"`
 	Sayeh     *SayehParams `json:"sayeh,omitempty"`
-	VNI       int          `json:"vni,omitempty"`     // vxlan
-	GREKey    int          `json:"gre_key,omitempty"` // gre / golden-gre
-	LWUser    string       `json:"lw_user,omitempty"` // lightway
+	VNI       int          `json:"vni,omitempty"`       // vxlan
+	GREKey    int          `json:"gre_key,omitempty"`   // gre / golden-gre / 6to4 / 4in6
+	RemoteV6  string       `json:"remote_v6,omitempty"` // 4in6: the exit's public IPv6
+	LWUser    string       `json:"lw_user,omitempty"`   // lightway
 	LWPass    string       `json:"lw_pass,omitempty"`
 	CACert    string       `json:"ca_cert,omitempty"` // lightway server CA (PEM)
 	// Spoof (Wire == "spoof"): the forged source address each side stamps on
@@ -69,9 +70,10 @@ type Identity struct {
 	RakhshPin string `json:"rakhsh_pin"`
 	SayehPriv string `json:"sayeh_priv,omitempty"` // base64 WireGuard key
 	SayehPub  string `json:"sayeh_pub,omitempty"`
-	SSHKey    string `json:"ssh_key,omitempty"`   // ssh carrier: this client's private key (PEM)
-	SSHPub    string `json:"ssh_pub,omitempty"`   // ssh carrier: this client's authorized public line
-	PublicIP  string `json:"public_ip,omitempty"` // entry address, needed by vxlan / gre / golden-gre on the exit
+	SSHKey    string `json:"ssh_key,omitempty"`    // ssh carrier: this client's private key (PEM)
+	SSHPub    string `json:"ssh_pub,omitempty"`    // ssh carrier: this client's authorized public line
+	PublicIP6 string `json:"public_ip6,omitempty"` // 4in6: the entry's public IPv6, needed on the exit
+	PublicIP  string `json:"public_ip,omitempty"`  // entry address, needed by vxlan / gre / golden-gre on the exit
 }
 
 // Exit is a foreign server as seen from an entry.

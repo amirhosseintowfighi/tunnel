@@ -168,6 +168,22 @@ func StartClient(parent context.Context, e config.Exit, c config.Carrier, logf L
 		}
 		finish()
 		return h, nil
+	case "6to4":
+		local := e.ID.PublicIP
+		if local == "" {
+			local = localSrcFor(e.Host)
+		}
+		if err := sixToFour(ctx, h.Dev, local, e.Host, cliIP+"/30", c.GREKey, true, lg); err != nil {
+			return fail(err)
+		}
+		finish()
+		return h, nil
+	case "4in6":
+		if err := fourInSix(ctx, h.Dev, e.ID.PublicIP6, c.RemoteV6, cliIP+"/30", lg); err != nil {
+			return fail(err)
+		}
+		finish()
+		return h, nil
 	case "sayeh":
 		dial, err := clientWire(c, e.Host)
 		if err != nil {
@@ -423,6 +439,18 @@ func RunServer(ctx context.Context, s config.Server, logf Logf) error {
 				id = sc.GREKey
 			}
 			err = kernelLink(ctx, p, devName, "", entryIP, sc.Port, id, srvIP+"/30", lg)
+		case "6to4":
+			if entryIP == "" {
+				err = errors.New("6to4 needs the entry's public IP (set it in the wizard)")
+				break
+			}
+			err = sixToFour(ctx, devName, s.Host, entryIP, srvIP+"/30", sc.GREKey, false, lg)
+		case "4in6":
+			entry6 := ""
+			if len(s.Clients) > 0 {
+				entry6 = s.Clients[0].PublicIP6
+			}
+			err = fourInSix(ctx, devName, sc.RemoteV6, entry6, srvIP+"/30", lg)
 		default:
 			external = false
 		}

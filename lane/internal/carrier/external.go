@@ -92,6 +92,20 @@ func writeFile(path, data string, mode os.FileMode) error {
 	return os.WriteFile(path, []byte(data), mode)
 }
 
+func localSrc6For(host string) string {
+	out, err := ops.Run("ip", "-6", "route", "get", host)
+	if err != nil {
+		return ""
+	}
+	f := strings.Fields(out)
+	for i, w := range f {
+		if w == "src" && i+1 < len(f) {
+			return f[i+1]
+		}
+	}
+	return ""
+}
+
 func localSrcFor(host string) string {
 	out, err := ops.Run("ip", "-4", "route", "get", host)
 	if err != nil {
@@ -497,4 +511,66 @@ func rawServerConn(c config.Carrier, entryIP string) (net.PacketConn, error) {
 	}
 	undo := raw.Prepare(cfg.Mode, peer)
 	return &rawPC{Conn: rc, undo: undo}, nil
+}
+
+// ---- 6to4 / 4in6 (IPv6-carried GRE) ---------------------------------------
+
+// ula returns the two private IPv6 /64 endpoints 6to4 uses for GRE key k.
+func ula(k int) (exit6, entry6 string) {
+	return fmt.Sprintf("fd77:%x::1", k&0xffff), fmt.Sprintf("fd77:%x::2", k&0xffff)
+}
+
+// sixToFour carries GRE over a private IPv6 /64 that itself rides inside IPv4
+// protocol 41 (a sit tunnel), for paths that drop protocol 47 but pass 41.
+// The ip6gre device keeps the inner IPv4 /30, so the stack above is unchanged.
+func sixToFour(ctx context.Context, dev, localV4, remoteV4, cidr string, greKey int, entrySide bool, lg Logf) error {
+	var err error
+	if localV4, err = ipv4(localV4); err != nil {
+		return err
+	}
+	if remoteV4, err = ipv4(remoteV4); err != nil {
+		return err
+	}
+	sit := dev + "s"
+	exit6, entry6 := ula(greKey)
+	local6, remote6 := exit6, entry6
+	if entrySide {
+		local6, remote6 = entry6, exit6
+	}
+	ops.Run("ip", "link", "del", dev)
+	ops.Run("ip", "link", "del", sit)
+	if _, err = ops.Run("ip", "link", "add", sit, "type", "sit", "local", localV4, "remote", remoteV4, "ttl", "64"); err != nil {
+		return fmt.Errorf("6to4 sit: %w", err)
+	}
+	if _, err = ops.Run("ip", "addr", "add", local6+"/64", "dev", sit); err != nil {
+		return err
+	}
+	if _, err = ops.Run("ip", "link", "set", sit, "up"); err != nil {
+		return err
+	}
+	if _, err = ops.Run("ip", "link", "add", dev, "type", "ip6gre", "local", local6, "remote", remote6, "ttl", "64"); err != nil {
+		return fmt.Errorf("6to4 ip6gre: %w", err)
+	}
+	if err = ops.SetupTun(dev, cidr, 1280); err != nil {
+		return err
+	}
+	go func() { <-ctx.Done(); ops.Run("ip", "link", "del", dev); ops.Run("ip", "link", "del", sit) }()
+	return nil
+}
+
+// fourInSix carries GRE (ip6gre) directly between the two servers' public IPv6
+// addresses, for when the IPv4 path is blocked or slow but IPv6 works.
+func fourInSix(ctx context.Context, dev, local6, remote6, cidr string, lg Logf) error {
+	if local6 == "" || remote6 == "" {
+		return errors.New("4in6 needs both servers' public IPv6 addresses")
+	}
+	ops.Run("ip", "link", "del", dev)
+	if _, err := ops.Run("ip", "link", "add", dev, "type", "ip6gre", "local", local6, "remote", remote6, "ttl", "64"); err != nil {
+		return fmt.Errorf("4in6 ip6gre: %w", err)
+	}
+	if err := ops.SetupTun(dev, cidr, 1280); err != nil {
+		return err
+	}
+	go func() { <-ctx.Done(); ops.Run("ip", "link", "del", dev) }()
+	return nil
 }

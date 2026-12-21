@@ -122,6 +122,7 @@ func wizardExit(path string, existing *config.File) {
 
 	s := &config.Server{Host: host, Index: idx, Bind: "0.0.0.0", NAT: true}
 	needEntryIP := false
+	needV6 := false
 	for slot, i := range sel {
 		t := config.Catalog[i]
 		c := config.ServerCarrier{Carrier: config.Carrier{Name: t.Name, Short: t.Short, Proto: t.Proto, Wire: t.Wire, Port: t.Port, Subnet: subnetFor(idx, slot)}}
@@ -134,6 +135,9 @@ func wizardExit(path string, existing *config.File) {
 		}
 		if t.NeedsEntryIP {
 			needEntryIP = true
+		}
+		if t.NeedsV6 {
+			needV6 = true
 		}
 		if err := fillCarrierSecrets(&c, host, idx); err != nil {
 			die("%s: %v", t.Name, err)
@@ -158,8 +162,12 @@ func wizardExit(path string, existing *config.File) {
 		die("%v", err)
 	}
 	if needEntryIP {
-		ui.Info("GRE / VXLAN / Golden-GRE are stateless: this exit must know the entry's public IPv4.")
+		ui.Info("GRE / VXLAN / Golden-GRE / 6to4 / 4in6 are stateless: this exit must know the entry's public address.")
 		id.PublicIP = ui.Ask("Public IPv4 of the entry (Iran) server", "")
+	}
+	if needV6 {
+		ui.Info("4in6 travels over IPv6: this exit must know the entry's public IPv6.")
+		id.PublicIP6 = ui.Ask("Public IPv6 of the entry (Iran) server", "")
 	}
 	s.Clients = append(s.Clients, id)
 
@@ -229,6 +237,11 @@ func fillCarrierSecrets(c *config.ServerCarrier, host string, idx int) error {
 		c.VNI = 4200 + idx
 	case "gre":
 		c.GREKey = 4100 + idx
+	case "6to4":
+		c.GREKey = 60 + idx
+	case "4in6":
+		c.GREKey = 60 + idx
+		c.RemoteV6 = ui.Ask("Public IPv6 of this (exit) server", "")
 	case "ssh":
 		hk, pin, err := sshcarrier.GenHostKey()
 		if err != nil {
@@ -259,6 +272,10 @@ func printPorts(s *config.Server) {
 			ui.Info("  %-12s ICMP echo (Golden-GRE relay) + its loopback ports", c.Name)
 		case c.Proto == "gre":
 			ui.Info("  %-12s IP protocol 47", c.Name)
+		case c.Proto == "6to4":
+			ui.Info("  %-12s IP protocol 41", c.Name)
+		case c.Proto == "4in6":
+			ui.Info("  %-12s IP protocol 47 over IPv6", c.Name)
 		case c.Proto == "khaymali", c.Proto == "lightway" && c.Wire == "tcp":
 			ui.Info("  %-12s TCP %d", c.Name, c.Port)
 		case c.Proto == "ssh":

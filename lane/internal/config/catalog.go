@@ -8,6 +8,7 @@ type Template struct {
 	Recommended              bool
 	NeedsEntryIP             bool   // exit must know the entry's public IP (stateless L2/L3 encapsulations)
 	NeedsBinary              string // external program that must be installed on both ends
+	NeedsV6                  bool   // both servers must know each other's public IPv6
 	RandomPort               bool   // the wizard suggests a random high port instead of Port
 }
 
@@ -47,4 +48,8 @@ var Catalog = []Template{
 		Desc: "plain VXLAN (kernel, no encryption) - fast where nothing is filtered"},
 	{Name: "gre", Short: "gr", Proto: "gre", NeedsEntryIP: true,
 		Desc: "plain GRE (kernel, no encryption) - IP proto 47, cut on many Iranian paths"},
+	{Name: "6to4", Short: "s64", Proto: "6to4", NeedsEntryIP: true,
+		Desc: "GRE over a private IPv6 carried in IP proto 41 (kernel) - for paths that drop 47 but pass 41"},
+	{Name: "4in6", Short: "f46", Proto: "4in6", NeedsEntryIP: true, NeedsV6: true,
+		Desc: "GRE between the servers' public IPv6 addresses (kernel) - when the IPv4 path is blocked"},
 }

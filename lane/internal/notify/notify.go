@@ -30,16 +30,20 @@ type Event struct {
 }
 
 type Webhook struct{ URL, Secret string }
-type Telegram struct{ Token, Chat, Lang string }
+type Telegram struct {
+	Token, Chat, Lang string
+	Extra             []string // paired bot users who get alerts too
+}
 
 type Sender struct {
-	mu     sync.Mutex
-	hook   *Webhook
-	tg     *Telegram
-	node   string
-	client *http.Client
-	recent []Event
-	logf   func(string, ...any)
+	mu       sync.Mutex
+	hook     *Webhook
+	tg       *Telegram
+	node     string
+	client   *http.Client
+	tgClient *http.Client
+	recent   []Event
+	logf     func(string, ...any)
 }
 
 func New(node string, logf func(string, ...any)) *Sender {
@@ -146,10 +150,31 @@ func (s *Sender) telegram(t Telegram, ev Event) error {
 		icon = "⏸"
 	}
 	msg := fmt.Sprintf("%s <b>%s</b>\n%s", icon, esc(s.node), esc(text))
-	v := url.Values{"chat_id": {t.Chat}, "text": {msg}, "parse_mode": {"HTML"}, "disable_web_page_preview": {"true"}}
-	r, err := s.client.PostForm("https://api.telegram.org/bot"+t.Token+"/sendMessage", v)
+	var first error
+	seen := map[string]bool{}
+	for _, chat := range append([]string{t.Chat}, t.Extra...) {
+		if chat == "" || seen[chat] {
+			continue
+		}
+		seen[chat] = true
+		if err := s.tgSend(t.Token, chat, msg); err != nil && first == nil {
+			first = err
+		}
+	}
+	return first
+}
+
+func (s *Sender) tgSend(token, chat, msg string) error {
+	v := url.Values{"chat_id": {chat}, "text": {msg}, "parse_mode": {"HTML"}, "disable_web_page_preview": {"true"}}
+	s.mu.Lock()
+	c := s.tgClient
+	s.mu.Unlock()
+	if c == nil {
+		c = s.client
+	}
+	r, err := c.PostForm("https://api.telegram.org/bot"+token+"/sendMessage", v)
 	if err != nil {
-		return errString(strings.ReplaceAll(err.Error(), t.Token, "***"))
+		return errString(strings.ReplaceAll(err.Error(), token, "***"))
 	}
 	defer r.Body.Close()
 	var j struct {
@@ -161,6 +186,13 @@ func (s *Sender) telegram(t Telegram, ev Event) error {
 		return fmt.Errorf("telegram: %s", j.Description)
 	}
 	return nil
+}
+
+// SetTelegramClient makes alerts use c, which may reach Telegram through a tunnel.
+func (s *Sender) SetTelegramClient(c *http.Client) {
+	s.mu.Lock()
+	s.tgClient = c
+	s.mu.Unlock()
 }
 
 // TestTelegram sends a test message.

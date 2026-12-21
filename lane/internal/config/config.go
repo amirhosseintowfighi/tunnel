@@ -146,6 +146,19 @@ type Telegram struct {
 	BotToken string `json:"bot_token"`
 	ChatID   string `json:"chat_id"`
 	Lang     string `json:"lang,omitempty"` // fa | en
+	// Bot answers commands and buttons from paired Telegram accounts.
+	Bot   bool     `json:"bot,omitempty"`
+	Route string   `json:"route,omitempty"` // auto (default) | direct | tunnel
+	Users []TGUser `json:"users,omitempty"`
+}
+
+// TGUser is a Telegram account paired with the bot.
+type TGUser struct {
+	ID     int64  `json:"id"`
+	Name   string `json:"name"`
+	Role   string `json:"role"` // admin | viewer
+	Muted  bool   `json:"muted,omitempty"`
+	Paired int64  `json:"paired"`
 }
 
 type Client struct {

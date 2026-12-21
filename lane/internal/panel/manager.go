@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -116,9 +117,26 @@ func (m *Manager) configureNotify() {
 		}
 		if p.Telegram != nil && p.Telegram.BotToken != "" {
 			t = &notify.Telegram{Token: p.Telegram.BotToken, Chat: p.Telegram.ChatID, Lang: p.Telegram.Lang}
+			if p.Telegram.Bot {
+				for _, u := range p.Telegram.Users {
+					if !u.Muted {
+						t.Extra = append(t.Extra, strconv.FormatInt(u.ID, 10))
+					}
+				}
+			}
 		}
 	}
 	m.Note.Configure(h, t)
+}
+
+// context is the manager's lifetime (set by Start).
+func (m *Manager) context() context.Context {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.ctx == nil {
+		return context.Background()
+	}
+	return m.ctx
 }
 
 func (m *Manager) Start(ctx context.Context) {

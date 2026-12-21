@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"io"
 	"net"
+	"strconv"
 	"time"
 )
 
@@ -29,6 +30,10 @@ func Serve(ctx context.Context, addr string) error {
 			defer c.Close()
 			var h [2]byte
 			if _, err := io.ReadFull(c, h[:]); err != nil {
+				return
+			}
+			if h[0] == 'T' {
+				relayTelegram(c)
 				return
 			}
 			d := time.Duration(h[1]) * time.Second
@@ -207,4 +212,57 @@ func ServeWhenReady(ctx context.Context, addr string) {
 		case <-time.After(2 * time.Second):
 		}
 	}
+}
+
+// TelegramAPI is the one place the 'T' relay connects to. Telegram is
+// blocked in some countries; an entry server there reaches the bot API
+// through the tunnel instead. The address is fixed, so the relay is not a
+// general proxy, and the speed port listens on the tunnel address only.
+const TelegramAPI = "api.telegram.org:443"
+
+func relayTelegram(c net.Conn) {
+	up, err := net.DialTimeout("tcp", TelegramAPI, 10*time.Second)
+	if err != nil {
+		return
+	}
+	defer up.Close()
+	idle := func(a net.Conn) { a.SetDeadline(time.Now().Add(2 * time.Minute)) }
+	idle(c)
+	idle(up)
+	done := make(chan struct{}, 2)
+	pipe := func(dst, src net.Conn) {
+		buf := make([]byte, 32<<10)
+		for {
+			n, err := src.Read(buf)
+			if n > 0 {
+				idle(c)
+				idle(up)
+				if _, werr := dst.Write(buf[:n]); werr != nil {
+					break
+				}
+			}
+			if err != nil {
+				break
+			}
+		}
+		done <- struct{}{}
+	}
+	go pipe(up, c)
+	go pipe(c, up)
+	<-done
+}
+
+// DialTelegram opens a connection to the Telegram bot API that goes through
+// the tunnel to the exit at peer and leaves from there.
+func DialTelegram(ctx context.Context, peer string) (net.Conn, error) {
+	d := net.Dialer{Timeout: 5 * time.Second}
+	c, err := d.DialContext(ctx, "tcp", net.JoinHostPort(peer, strconv.Itoa(Port)))
+	if err != nil {
+		return nil, err
+	}
+	if _, err := c.Write([]byte{'T', 0}); err != nil {
+		c.Close()
+		return nil, err
+	}
+	return c, nil
 }

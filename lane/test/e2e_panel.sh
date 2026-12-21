@@ -5,7 +5,7 @@
 set -u
 cd "$(dirname "$0")/.."
 BIN=$PWD/bin/fastlane; T=$(mktemp -d)
-cleanup(){ pkill -x fastlane 2>/dev/null; pkill -f 'fl-e2e-web' 2>/dev/null; pkill iperf3 2>/dev/null; for n in lcli lmid lsrv; do ip netns del $n 2>/dev/null; done; rm -rf /run/fastlane; }
+cleanup(){ pkill -x fastlane 2>/dev/null; pkill -f 'fl-e2e-web' 2>/dev/null; pkill iperf3 2>/dev/null; for n in lcli lmid lsrv; do ip netns del $n 2>/dev/null; done; rm -rf /run/fastlane /etc/netns/lsrv; }
 cleanup; trap cleanup EXIT
 for n in lcli lmid lsrv; do ip netns add $n; ip netns exec $n ip link set lo up; done
 ip link add c0 type veth peer name m0; ip link set c0 netns lcli; ip link set m0 netns lmid
@@ -22,6 +22,8 @@ ok(){ if [ $# -ge 2 ] && [ "$1" = 1 ]; then echo "  ✔ $2"; pass=$((pass+1)); e
 echo "### setup: exit (fastlane, fastlane-dns) + entry with panel"
 printf '1\n10.0.2.2\n1\n1,2\n\ny\ns0\nentry\nn\n' | ip netns exec lsrv $BIN setup -c $T/exit.json > $T/wiz-exit.out 2>&1
 INV=$(grep -o 'FL[12]:[A-Za-z0-9_-]*' $T/wiz-exit.out | head -1); [ -n "$INV" ] || { strip < $T/wiz-exit.out | tail; exit 1; }
+# the exit resolves api.telegram.org to a stand-in on itself (for the Telegram relay test)
+mkdir -p /etc/netns/lsrv; { cat /etc/hosts; echo '10.0.2.2 api.telegram.org'; } > /etc/netns/lsrv/hosts
 ip netns exec lsrv $BIN run -c $T/exit.json > $T/exit.log 2>&1 &
 sleep 2
 printf '2\n%s\nde\n1\n10.8.0.0/24\n1\ny\n1m\n10\ny\n0.0.0.0:2244\nn\nn\n' "$INV" | ip netns exec lcli $BIN setup -c $T/entry.json > $T/wiz-entry.out 2>&1
@@ -166,6 +168,21 @@ ok $([ "$($V -o /dev/null -w '%{http_code}' -H 'X-FastLane: 1' -d "{\"user\":\"w
 ok $([ "$($V -o /dev/null -w '%{http_code}' -H 'X-FastLane: 1' -d "{\"user\":\"watcher\",\"pass\":\"watchpass123\",\"code\":\"$REC\"}" $U/api/login)" = 401 ] && echo 1) "recovery code works only once"
 ok $($C -s "$U/api/audit?n=50" | J "1 if any(x['action']=='POST /api/users' and x['who']=='admin' for x in d) else 0") "audit log records who added the user"
 ok $(T $RT $U/metrics >/dev/null; ip netns exec lcli curl -sk -H "Authorization: Bearer $RT" $U/metrics | grep -q '^fastlane_exit_up' && echo 1) "prometheus metrics for a token"
+
+echo "### 12b. Telegram bot and its route through the tunnel"
+ip netns exec lsrv python3 -c "
+import socket
+l=socket.socket();l.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1);l.bind(('10.0.2.2',443));l.listen(1)
+c,_=l.accept();c.sendall(b'echo:'+c.recv(100))" &
+sleep 0.5
+PEER=$($C -s $U/api/overview | J "d['exits'][0]['peer']")
+got=$(ip netns exec lcli python3 -c "
+import socket;s=socket.create_connection(('$PEER',7777),5);s.sendall(b'T\x00hello-tg');s.settimeout(5);print(s.recv(100).decode())" 2>&1)
+ok $([ "$got" = "echo:hello-tg" ] && echo 1) "exit relays to api.telegram.org, through the tunnel only ($PEER:7777 -> $got)"
+ok $(P telegram '{"bot_token":"1:fake","bot":true,"route":"tunnel"}' | grep -q '"ok"' && echo 1) "bot turned on without a chat id"
+ok $([ "$(P telegram/pair '{"role":"viewer"}' | J "len(d['code'])")" = 8 ] && echo 1) "pairing code made"
+ok $([ "$($C -s $U/api/telegram | J "d['route']+','+str(d['bot'])")" = "tunnel,True" ] && echo 1) "telegram settings read back"
+P telegram '{"off":true}' >/dev/null
 
 echo "### 13. backup"
 $C -o $T/backup.json $U/api/backup

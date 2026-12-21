@@ -170,21 +170,43 @@ const SECS = {
     },
   },
   notify: {
+    pairing: null,
     html() {
       const g = Settings.data.tg || {}, h = Settings.data.hook || {};
-      return card(t('tg'), `<div class="row2">${fld('tt', t('bot_token'), `type="password" dir="ltr" placeholder="${g.has_token ? '••••••••' : '123456:ABC…'}"`)}${fld('tc', t('chat_id'), `type="text" dir="ltr" value="${esc(g.chat_id || '')}"`)}</div>
-          <div class="field"><label>${t('msg_lang')}</label><div class="seg" data-g="tl"><button data-v="fa" aria-pressed="${(g.lang || 'fa') === 'fa'}">فارسی</button><button data-v="en" aria-pressed="${g.lang === 'en'}">English</button></div></div>
+      const st = g.status || {}, route = g.route || 'auto', P = SECS.notify.pairing;
+      const botState = !g.bot ? '' : st.running ? `<span class="tag ok">${t('bot_running')}</span>${st.username ? ` <a class="ltr" href="https://t.me/${esc(st.username)}" target="_blank" rel="noopener">@${esc(st.username)}</a>` : ''}${st.via ? ` <span class="mute">· ${t('bot_via')}: <span class="ltr">${esc(st.via.startsWith('tunnel') ? t('rt_tunnel') + ' (' + st.via.slice(7) + ')' : t('rt_direct'))}</span></span>` : ''}`
+        : `<span class="tag ${st.error ? 'bad' : 'warn'}">${st.error ? t('bot_error') : t('bot_starting')}</span>${st.error ? ` <span class="mute ltr">${esc(st.error)}</span>` : ''}`;
+      return card(t('tg'), `<div class="row2">${fld('tt', t('bot_token'), `type="password" dir="ltr" placeholder="${g.has_token ? '••••••••' : '123456:ABC…'}"`)}${fld('tc', t('chat_id'), `type="text" dir="ltr" value="${esc(g.chat_id || '')}"`, t('chat_opt'))}</div>
+          <div class="row2"><div class="field"><label>${t('msg_lang')}</label><div class="seg" data-g="tl"><button data-v="fa" aria-pressed="${(g.lang || 'fa') === 'fa'}">فارسی</button><button data-v="en" aria-pressed="${g.lang === 'en'}">English</button></div></div>
+          <div class="field"><label>${t('tg_route')}</label><div class="seg" data-g="tr">${['auto', 'direct', 'tunnel'].map(v => `<button data-v="${v}" aria-pressed="${route === v}">${t('rt_' + v)}</button>`).join('')}</div><span class="hint">${t('tg_route_hint')}</span></div></div>
+          <label style="display:flex;gap:12px;align-items:center"><button type="button" class="switch" role="switch" id="tb" aria-checked="${!!g.bot}"></button><span><b>${t('bot_on')}</b><br><span class="mute" style="font-size:13px">${t('bot_on_hint')}</span></span></label>
+          ${botState ? `<p style="margin:0">${botState}</p>` : ''}
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button class="btn pri" id="ts">${t('save')}</button><button class="btn" id="tx" ${g.has_token ? '' : 'disabled'}>${t('send_test')}</button>${g.has_token ? `<button class="btn ghost danger" id="to">${t('disable')}</button>` : ''}<span class="msg" id="tm"></span></div>`, t('tg_hint')) +
+        (g.bot ? card(t('tg_accounts'), `<div class="row2"><div class="field"><label for="tpr">${t('role')}</label><select id="tpr"><option value="admin">${t('r_admin')}</option><option value="viewer">${t('r_viewer')}</option></select></div>
+            <div class="field"><label>&nbsp;</label><button class="btn pri" id="tpc">${t('pair_new')}</button></div></div>
+          ${P ? `<div><p style="margin:0 0 6px">${t('pair_how')}</p><div class="secret"><code class="ltr" style="flex:1">/pair ${esc(P.code)}</code><button class="iconbtn" data-copy="/pair ${esc(P.code)}" aria-label="${t('copy')}">${icon('copy')}</button></div>
+            ${P.link ? `<p style="margin:8px 0 0"><a class="btn sm" href="${esc(P.link)}" target="_blank" rel="noopener">${t('pair_open')}</a></p>` : ''}</div>` : ''}
+          <span class="msg" id="tpm"></span>
+          ${(g.users || []).length ? `<div class="scroll"><table class="tbl"><thead><tr><th>${t('username')}</th><th>${t('role')}</th><th>${t('alerts')}</th><th>${t('created')}</th><th></th></tr></thead><tbody>
+            ${g.users.map(u => `<tr><td><b class="ltr">${esc(u.name || String(u.id))}</b> <span class="mute ltr">${u.id}</span></td><td><span class="tag">${t('r_' + u.role)}</span></td><td>${u.muted ? `<span class="mute">${t('two_off')}</span>` : t('two_on')}</td><td>${u.paired ? dateStr(u.paired) : '—'}</td>
+              <td class="end"><button class="btn sm ghost danger" data-tgrm="${u.id}" aria-label="${t('remove')}">${icon('trash')}</button></td></tr>`).join('')}</tbody></table></div>` : `<p class="mute" style="margin:0">${t('no_tg_users')}</p>`}`, t('tg_accounts_hint')) : '') +
         card(t('webhook'), `${fld('wu', t('url'), `type="url" dir="ltr" value="${esc(h.url || '')}" placeholder="https://example.com/hook"`)}
           ${fld('ws', t('sign_secret'), 'type="password" dir="ltr"', h.has_secret ? t('keep_secret') : '')}
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button class="btn pri" id="wsv">${t('save')}</button><button class="btn" id="wt" ${h.url ? '' : 'disabled'}>${t('send_test')}</button><span class="msg" id="wm"></span></div>`, t('webhook_hint')) +
         `<div class="panel"><header><h2>${t('events')}</h2></header><div class="body">${eventList(S.ov.events, 20)}</div></div>`;
     },
     bind(r) {
-      $$('[data-g=tl] button', r).forEach(b => b.onclick = () => $$('[data-g=tl] button', r).forEach(x => x.setAttribute('aria-pressed', x === b)));
+      ['tl', 'tr'].forEach(g => $$(`[data-g=${g}] button`, r).forEach(b => b.onclick = () => $$(`[data-g=${g}] button`, r).forEach(x => x.setAttribute('aria-pressed', x === b))));
+      $('#tb', r).onclick = e => e.currentTarget.setAttribute('aria-checked', e.currentTarget.getAttribute('aria-checked') !== 'true');
       $('#ts', r).onclick = async () => {
-        try { await post('telegram', { bot_token: $('#tt', r).value.trim(), chat_id: $('#tc', r).value.trim(), lang: $('[data-g=tl] [aria-pressed=true]', r).dataset.v }); msgOut($('#tm', r)); Settings.load(); } catch (e) { msgOut($('#tm', r), e); }
+        try {
+          await post('telegram', { bot_token: $('#tt', r).value.trim(), chat_id: $('#tc', r).value.trim(), lang: $('[data-g=tl] [aria-pressed=true]', r).dataset.v,
+            route: $('[data-g=tr] [aria-pressed=true]', r).dataset.v, bot: $('#tb', r).getAttribute('aria-checked') === 'true' });
+          msgOut($('#tm', r)); Settings.load(); setTimeout(() => S.page === 'settings' && Settings.sec === 'notify' && Settings.load(), 4000);
+        } catch (e) { msgOut($('#tm', r), e); }
       };
+      $('#tpc', r) && ($('#tpc', r).onclick = async () => { try { SECS.notify.pairing = await post('telegram/pair', { role: $('#tpr', r).value }); paint(true); } catch (e) { msgOut($('#tpm', r), e); } });
+      $$('[data-tgrm]', r).forEach(b => b.onclick = async () => { if (await confirmBox(`${t('remove')}: ${b.dataset.tgrm}`, t('remove'), true)) { await post('telegram/users/remove', { id: +b.dataset.tgrm }).catch(e => toast(e.message, true)); Settings.load(); } });
       $('#tx', r).onclick = async () => { try { await post('telegram/test'); $('#tm', r).className = 'msg ok'; $('#tm', r).textContent = t('sent'); } catch (e) { msgOut($('#tm', r), e); } };
       $('#to', r) && ($('#to', r).onclick = async () => { try { await post('telegram', { off: true }); Settings.load(); } catch (e) { msgOut($('#tm', r), e); } });
       $('#wsv', r).onclick = async () => { try { await post('settings/webhook', { url: $('#wu', r).value.trim(), secret: $('#ws', r).value }); msgOut($('#wm', r)); Settings.load(); } catch (e) { msgOut($('#wm', r), e); } };

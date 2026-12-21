@@ -272,6 +272,15 @@ you out of SSH.
 | 11 | `golden-gre` | Golden-GRE: GRE over FOU, shaped as ICMP | ICMP |
 | 12 | `vxlan` | kernel VXLAN, **not encrypted** | UDP 4789 |
 | 13 | `gre` | kernel GRE, **not encrypted** | IP proto 47 |
+| 14 | `fastlane-raw` | the FastLane stack carried **inside raw TCP segments** with no kernel socket, so a filter that keys on handshakes or connection tracking has nothing to match (raket-style) | raw TCP |
+| 15 | `fastlane-spoof` | the FastLane stack inside **forged-source UDP**: each server stamps a different source address, so a source-IP whitelist firewall sees two unrelated one-way flows (mutual IP spoofing). Find addresses the path passes with `fastlane spoof-scan` | spoofed UDP |
+| 16 | `ssh` | a **pool of SSH connections** (OpenSSH banner, pinned host key); the tunnel's packets are spread across the pool | TCP (SSH) |
+| 17 | `6to4` | GRE over a private IPv6 carried in **IP protocol 41** — for paths that drop 47 but pass 41 | IP proto 41 |
+| 18 | `4in6` | GRE between the two servers' **public IPv6** addresses — when the IPv4 path is blocked | IP proto 47 over IPv6 |
+
+Carriers 14–16 need the entry's public IPv4 (the exit addresses its return packets to it); the wizard asks.
+`fastlane-spoof` only works where the servers' provider lets them send packets with a forged source address, and
+`6to4` / `4in6` need the `sit` / `ip6gre` kernel modules and (for `4in6`) a public IPv6 on both servers.
 
 **Which ones to pick for Iran?** Offer several. The entry keeps them all up and uses whichever works.
 * Public measurements of Iranian networks suggest that plain UDP and TLS often get cut after a short time,
@@ -461,6 +470,7 @@ sudo fastlane panel-passwd && sudo systemctl restart fastlane
 | `fastlane panel-passwd [-c FILE]` | entry | sets a new panel password (or enables the panel) |
 | `fastlane update [-version vX.Y.Z] [-y]` | both | installs a release after checking it against the release's `SHA256SUMS`, restarts the service, and puts the old version back if the new one does not stay up |
 | `fastlane update -rollback` | both | puts back the version kept by the last update |
+| `fastlane spoof-scan recv` / `send -to IP -ips LIST` | both | find which forged source addresses a path passes, to set up the `fastlane-spoof` carrier (run `recv` on one server, `send` on the other, then swap) |
 | `fastlane uninstall [-y] [-keep-config]` | both | removes FastLane from this server (see [Uninstall](#uninstall)) |
 | `fastlane version` | both | prints the version |
 

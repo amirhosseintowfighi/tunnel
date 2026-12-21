@@ -659,3 +659,117 @@ func xrayServer(ctx context.Context, sc config.ServerCarrier, bind string, dev t
 func xrayKeys(p *config.XrayParams, priv string) xray.Keys {
 	return xray.Keys{UUID: p.UUID, PublicKey: p.PublicKey, PrivateKey: priv, ShortID: p.ShortID, SNI: p.SNI}
 }
+
+// ---- frp (fast reverse proxy) ----------------------------------------------
+//
+// frp carries one TCP stream between the two servers. The exit runs frps and
+// the entry runs frpc, so the control connection goes entry -> exit like every
+// other FastLane carrier. The entry registers its local FastLane listener
+// (127.0.0.1:L, pipeServe) as a tcp proxy; frps exposes it on the exit's
+// loopback (127.0.0.1:R, proxyBindAddr) where the exit's pipeDial reaches it.
+// FastLane frames flow in both directions over that one connection.
+
+func frpClient(ctx context.Context, e config.Exit, c config.Carrier, dev tun.Device, idx int, lg Logf) error {
+	bin, err := addon.Ensure(ctx, "frpc", lg)
+	if err != nil {
+		return err
+	}
+	local, remote := 29000+idx%1000, 28000+idx%1000
+	cfg := fmt.Sprintf(`serverAddr = %q
+serverPort = %d
+auth.method = "token"
+auth.token = %q
+log.to = "console"
+log.level = "warn"
+
+[[proxies]]
+name = "fastlane-%s"
+type = "tcp"
+localIP = "127.0.0.1"
+localPort = %d
+remotePort = %d
+`, e.Host, c.Port, c.Token, c.Name, local, remote)
+	path := filepath.Join(RunDir, "frpc-"+c.Name+".toml")
+	if err := writeFile(path, cfg, 0o600); err != nil {
+		return err
+	}
+	go supervise(ctx, lg, nil, nil, nil, bin, "-c", path)
+	return pipeServe(ctx, fmt.Sprintf("127.0.0.1:%d", local), dev, lg)
+}
+
+func frpServer(ctx context.Context, sc config.ServerCarrier, bind string, dev tun.Device, idx int, lg Logf) error {
+	bin, err := addon.Ensure(ctx, "frps", lg)
+	if err != nil {
+		return err
+	}
+	remote := 28000 + idx%1000
+	cfg := fmt.Sprintf(`bindAddr = %q
+bindPort = %d
+proxyBindAddr = "127.0.0.1"
+auth.method = "token"
+auth.token = %q
+log.to = "console"
+log.level = "warn"
+`, bind, sc.Port, sc.Token)
+	path := filepath.Join(RunDir, "frps-"+sc.Name+".toml")
+	if err := writeFile(path, cfg, 0o600); err != nil {
+		return err
+	}
+	go supervise(ctx, lg, nil, nil, nil, bin, "-c", path)
+	pipeDial(ctx, fmt.Sprintf("127.0.0.1:%d", remote), dev, lg) // blocks until ctx ends
+	return nil
+}
+
+// ---- backhaul --------------------------------------------------------------
+//
+// Backhaul is wired exactly like frp: the exit is the backhaul server, the
+// entry the backhaul client. The server opens R on its own loopback and maps
+// it to the entry-side FastLane listener (127.0.0.1:L); the exit's pipeDial
+// drives traffic into R.
+
+func backhaulClient(ctx context.Context, e config.Exit, c config.Carrier, dev tun.Device, idx int, lg Logf) error {
+	bin, err := addon.Ensure(ctx, "backhaul", lg)
+	if err != nil {
+		return err
+	}
+	local := 29000 + idx%1000
+	cfg := fmt.Sprintf(`[client]
+remote_addr = "%s:%d"
+transport = "tcp"
+token = %q
+connection_pool = 8
+web_port = 0
+log_level = "warn"
+`, e.Host, c.Port, c.Token)
+	path := filepath.Join(RunDir, "backhaul-client-"+c.Name+".toml")
+	if err := writeFile(path, cfg, 0o600); err != nil {
+		return err
+	}
+	go supervise(ctx, lg, nil, nil, nil, bin, "-c", path)
+	return pipeServe(ctx, fmt.Sprintf("127.0.0.1:%d", local), dev, lg)
+}
+
+func backhaulServer(ctx context.Context, sc config.ServerCarrier, bind string, dev tun.Device, idx int, lg Logf) error {
+	bin, err := addon.Ensure(ctx, "backhaul", lg)
+	if err != nil {
+		return err
+	}
+	local, remote := 29000+idx%1000, 28000+idx%1000
+	cfg := fmt.Sprintf(`[server]
+bind_addr = "%s:%d"
+transport = "tcp"
+token = %q
+web_port = 0
+log_level = "warn"
+ports = [
+    "127.0.0.1:%d=127.0.0.1:%d"
+]
+`, bind, sc.Port, sc.Token, remote, local)
+	path := filepath.Join(RunDir, "backhaul-server-"+sc.Name+".toml")
+	if err := writeFile(path, cfg, 0o600); err != nil {
+		return err
+	}
+	go supervise(ctx, lg, nil, nil, nil, bin, "-c", path)
+	pipeDial(ctx, fmt.Sprintf("127.0.0.1:%d", remote), dev, lg) // blocks until ctx ends
+	return nil
+}

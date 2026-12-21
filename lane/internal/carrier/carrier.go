@@ -276,6 +276,14 @@ func StartClient(parent context.Context, e config.Exit, c config.Carrier, logf L
 				return
 			}
 			<-ctx.Done()
+		case "frp":
+			if err := frpClient(ctx, e, c, dev, e.Index, lg); err != nil && ctx.Err() == nil {
+				lg("frp: %v", err)
+			}
+		case "backhaul":
+			if err := backhaulClient(ctx, e, c, dev, e.Index, lg); err != nil && ctx.Err() == nil {
+				lg("backhaul: %v", err)
+			}
 		default:
 			lg("unknown proto %q", c.Proto)
 		}
@@ -579,6 +587,10 @@ func RunServer(ctx context.Context, s config.Server, logf Logf) error {
 				errc <- sshcarrier.Serve(ctx, l, sc.SSHHostKey, authKeys, dev, lg)
 			case "xray":
 				errc <- xrayServer(ctx, sc, bind, dev, s.Index, lg)
+			case "frp":
+				errc <- frpServer(ctx, sc, bind, dev, s.Index, lg)
+			case "backhaul":
+				errc <- backhaulServer(ctx, sc, bind, dev, s.Index, lg)
 			default:
 				errc <- errors.New("unknown proto " + sc.Proto)
 			}

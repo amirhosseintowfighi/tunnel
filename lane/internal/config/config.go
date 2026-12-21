@@ -44,6 +44,7 @@ type Carrier struct {
 	// (find them with `fastlane spoof-scan`).
 	SSHPool    int               `json:"ssh_pool,omitempty"` // ssh carrier: number of pooled connections
 	Xray       *XrayParams       `json:"xray,omitempty"`     // xray carrier: Reality public parameters
+	Token      string            `json:"token,omitempty"`    // frp/backhaul carrier: shared auth token
 	SpoofEntry string            `json:"spoof_entry,omitempty"`
 	SpoofExit  string            `json:"spoof_exit,omitempty"`
 	Extra      map[string]string `json:"extra,omitempty"`

@@ -21,9 +21,9 @@ import (
 	"lane/internal/sayeh"
 	"lane/internal/secure"
 	"lane/internal/sshcarrier"
-	"lane/internal/xray"
 	"lane/internal/sup"
 	"lane/internal/ui"
+	"lane/internal/xray"
 )
 
 func wizard(args []string) {
@@ -260,6 +260,12 @@ func fillCarrierSecrets(c *config.ServerCarrier, host string, idx int) error {
 		}
 		c.Xray = &config.XrayParams{UUID: k.UUID, PublicKey: k.PublicKey, ShortID: k.ShortID, SNI: k.SNI}
 		c.XrayPriv = k.PrivateKey
+	case "frp", "backhaul":
+		tok := make([]byte, 18)
+		if _, err := rand.Read(tok); err != nil {
+			return err
+		}
+		c.Token = hex.EncodeToString(tok)
 	}
 	if c.Wire == "spoof" {
 		ui.Info("Spoof forges the source address of every packet. Each server needs a source address the path's firewall lets through; find working ones with: fastlane spoof-scan")
@@ -291,6 +297,10 @@ func printPorts(s *config.Server) {
 			ui.Info("  %-12s TCP %d (SSH)", c.Name, c.Port)
 		case c.Proto == "xray":
 			ui.Info("  %-12s TCP %d (Xray/Reality)", c.Name, c.Port)
+		case c.Proto == "frp":
+			ui.Info("  %-12s TCP %d (frp)", c.Name, c.Port)
+		case c.Proto == "backhaul":
+			ui.Info("  %-12s TCP %d (Backhaul)", c.Name, c.Port)
 		case c.Wire == "raw-tcp":
 			ui.Info("  %-12s raw TCP %d (allow TCP; no listening socket)", c.Name, c.Port)
 		case c.Wire == "spoof":

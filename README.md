@@ -354,25 +354,67 @@ From v1.1.0 the panel is new: Persian and English, dark and light, and it works 
   * **plans** to sell a port: customer name, traffic (GB) per period, a new period every N days, end date,
     speed cap, maximum connections, maximum client IPs at once, pause; **Renew** adds days and can start a new period;
   * when traffic runs out or the date passes, the port closes by itself, and a notification is sent;
-  * daily traffic chart and a CSV download for each port.
+  * daily traffic chart and a CSV download for each port;
+  * **pools** (from v1.2.0): one port served by several exits at once. Choose how new connections are shared:
+    * *failover*: the first healthy exit by priority; *manual failback* keeps traffic on the backup until you move it back;
+    * *balance*: shared by weight; *sticky*: one client IP always lands on the same exit;
+    * *latency*: the exit with the lowest ping; *least*: the exit with the fewest open connections.
+
+    Each member has a weight, a priority, a connection limit (*full* above it), *standby* (used only when no
+    other member can take traffic), *drain* (no new connections; open ones finish) and its own port on the exit.
+    With the **service check** on, every member is also tested by connecting to the service through its tunnel
+    every 5 seconds (you can change it); 3 failures in a row take it out, 3 successes bring it back. The pool drawer shows each member's state and share.
 * **Statistics:** 1 hour, 6 hours, 24 hours, 7, 30 and 90 days, or since the start; for the whole server,
   one exit, or one port. Each point shows the average for its time slice and a light band up to the peak,
   so short spikes are not hidden. Includes traffic, ping, CPU and memory, load, daily traffic, and a per-exit table.
   History is kept in `/var/lib/fastlane` and survives restarts (minute detail for 24 hours, hourly for 90 days, daily for 3 years).
 * **Speed test:** choose an exit, a tunnel (or the active one), 5–30 seconds per direction and 1–32 connections;
   a live gauge and chart; the first seconds (TCP warm-up) are left out of the result. **Compare all tunnels** tests each in turn.
+* **Diagnose** (a tab on every exit, from v1.2.0): checks the exit end to end for 10 seconds to 5 minutes and says
+  what is wrong in plain words:
+  * ping stability through the tunnel, with a chart of every sample (lost pings in red);
+  * the largest packet that passes the tunnel (Don't Fragment set);
+  * the difference between the two servers' clocks (TLS tunnels and two-step codes need them close);
+  * each forwarded TCP service on the exit, reached through the tunnel: open, nothing listening, or no answer;
+  * the route to the exit's public address.
+* **Servers** (from v1.2.0): watch your other FastLane panels from this one. Add each with its address and a
+  read-only API token; you see reachability, healthy exits, ports, traffic, CPU and memory, and the version,
+  and get an alert when a server stops answering. The certificate seen when a server is added is pinned.
 * **Commands:** the useful shell commands, ready to copy.
 * **Settings:**
   * tunnel selection: speed tests on/off, daily budget, intervals, switch threshold, strategy;
-  * account: user name and password;
+  * account: your password, **two-step sign-in** (any TOTP app; 8 single-use recovery codes), and how long
+    an idle session stays signed in;
+  * **users**: more accounts, each an *admin* or a *viewer* (viewers see everything but change nothing);
+  * **activity**: every sign-in, sign-out and change, with who, when and from where;
   * panel address: port and a **secret path** (for example `https://IP:2244/k3x9…/`), so the panel is not found by scanners;
+    and a **domain** for a **Let's Encrypt** certificate (the domain must point to the server and port 80 must be open;
+    the self-signed certificate still answers for the IP address);
   * language and theme;
-  * **notifications**: a **Telegram bot** (Persian or English messages) and/or a **webhook**: on an exit going down
+  * **notifications**: **Telegram** (alerts and an interactive bot, see below) and/or a **webhook**: on an exit going down
     or coming back, a tunnel switch, a port closing (traffic or date), and 3 days before a port's end date;
   * **API tokens** with three levels: read only, ports (manage forwards and plans), full;
-  * **backup** (download the whole configuration as JSON) and **restore**;
-  * system: network tuning (BBR, buffers), update check, service restart.
+  * **backup**: download the configuration as JSON and **restore** it; **automatic backups** every few hours or days,
+    kept on the server (you choose how many), optionally **encrypted** with a password (AES-256-GCM)
+    and **sent to Telegram**;
+  * system: network tuning (BBR, buffers), **update now** (see [Day-to-day management](#13-day-to-day-management)), service restart.
 * **Logs:** the latest log lines.
+
+**Telegram bot** (from v1.2.0). In *Settings → Notifications*, give the bot token from @BotFather and turn on
+*Interactive bot*. Then press *Make pairing code* (admin or viewer) and send `/pair CODE` to your bot in a private chat;
+a code works once, for 15 minutes. Paired accounts can:
+* `/status`, `/exits`, `/ports`, `/logs` (or the buttons of `/menu`);
+* admins only: run a speed test, restart an exit's tunnels, pause or resume a port, renew a port for 30 days;
+* `/api GET /api/overview` or `/api POST /api/forwards/renew {"id":1,"days":30}`: any panel API call; changes ask to confirm;
+* `/mute` and `/unmute` alerts for themselves.
+
+Everything the bot does goes through the panel API as that account, so viewers stay read-only and the activity log
+records it. **If Telegram is blocked** on the Iran server, choose the route *Automatic* (default) or *Through a tunnel*:
+the bot and the alerts then reach `api.telegram.org` through an exit. The exit relays only to `api.telegram.org:443`,
+and only for connections that arrive through the tunnel. The exit must run v1.2.0 or later for this.
+
+**Prometheus:** `GET /metrics` with any API token (`Authorization: Bearer fl_…`) gives CPU, memory, load, each exit's
+state and rate, each tunnel's ping, and each port's traffic and state.
 
 **API:** every page uses the same JSON API, so you can script it. Create a token in *Settings → API*, then:
 ```bash
@@ -387,9 +429,13 @@ tunnel address and masqueraded, so replies come back the same way. Speed caps (`
 drop what goes over the rate. Both tables are removed when the service stops. Ports 22, 7777 and the panel port cannot be forwarded.
 
 **Security:**
-* The password is stored as a bcrypt hash.
-* Five wrong passwords within 10 minutes block login for a while.
+* Passwords are stored as bcrypt hashes; two-step codes are checked with a one-step allowance for clock drift,
+  and each recovery code works once.
+* Five wrong sign-ins within 10 minutes lock out that address for 15 minutes; each further lock doubles, up to 24 hours.
+* A session ends after the idle time you set (60 minutes by default).
 * Every request that changes something needs a valid session and a special header, which blocks CSRF.
+* Viewer accounts and API tokens cannot reach users, tokens, backups, notifications or system settings.
+* Every change is written to the activity log (`/var/lib/fastlane/audit.log`).
 
 Change the password:
 ```bash
@@ -413,6 +459,8 @@ sudo fastlane panel-passwd && sudo systemctl restart fastlane
 | `fastlane invite NAME [-c FILE]` | exit | creates another client and prints its invite (reloads the service) |
 | `fastlane service [-c FILE]` | both | installs and starts the systemd service `fastlane.service` |
 | `fastlane panel-passwd [-c FILE]` | entry | sets a new panel password (or enables the panel) |
+| `fastlane update [-version vX.Y.Z] [-y]` | both | installs a release after checking it against the release's `SHA256SUMS`, restarts the service, and puts the old version back if the new one does not stay up |
+| `fastlane update -rollback` | both | puts back the version kept by the last update |
 | `fastlane uninstall [-y] [-keep-config]` | both | removes FastLane from this server (see [Uninstall](#uninstall)) |
 | `fastlane version` | both | prints the version |
 
@@ -461,6 +509,12 @@ sudo fastlane invite iran2
 ```
 
 **Upgrade** both servers. Your configuration is kept:
+```bash
+sudo fastlane update
+```
+It downloads the latest release, checks it against `SHA256SUMS`, installs it, restarts the service, and if the new
+version does not stay running for 15 seconds, puts the old one back by itself. The panel's *Settings → System → Update now*
+does the same. Versions before v1.2.0 do not have `fastlane update`; upgrade them once with the installer:
 ```bash
 curl -fsSL https://github.com/amirhosseintowfighi/tunnel/releases/latest/download/install.sh | sudo sh
 sudo systemctl restart fastlane
@@ -539,8 +593,8 @@ sudo sysctl -w net.ipv4.icmp_echo_ignore_all=0     # exit only: answer ping agai
 * The config file is written with mode 600.
 * The DNS and ICMP tunnels hide the traffic's form, not its existence. A censor that checks whether a server
   is a real DNS resolver could still flag them.
-* The panel is HTTPS with a self-signed certificate. Keep the password strong, or make the panel private
-  (see [Web panel](#10-web-panel)).
+* The panel is HTTPS with a self-signed certificate (or Let's Encrypt with a domain). Keep the password strong,
+  turn on two-step sign-in, or make the panel private (see [Web panel](#10-web-panel)).
 
 ---
 

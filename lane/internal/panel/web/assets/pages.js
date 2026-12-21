@@ -200,11 +200,12 @@ function exitDrawer(name) {
   const e0 = exitByName(name);
   if (!e0) return;
   drawer(`<span class="swatch" style="background:${routeVar(name)};width:12px;height:12px"></span> ${esc(exitLabel(e0))}`,
-    [['ov', t('overview')], ['lim', t('limits')], ['route', t('routing')], ['man', t('manage')]],
+    [['ov', t('overview')], ['doc', t('doctor')], ['lim', t('limits')], ['route', t('routing')], ['man', t('manage')]],
     tab => {
       const e = exitByName(name);
       if (!e) return '';
       if (tab === 'ov') return exitOverview(e);
+      if (tab === 'doc') return doctorView(e);
       if (tab === 'lim') return `<section class="panel"><div class="body form">
         <p class="mute" style="margin:0">${t('limits_hint')}</p>
         <div class="row2"><div class="field"><label for="lr">${t('rate_cap')}</label><input type="number" id="lr" min="0" step="1" value="${e.rate_mbit || ''}" dir="ltr"></div>
@@ -229,6 +230,7 @@ function exitDrawer(name) {
       bind: (c, tab) => {
         const enc = encodeURIComponent(name);
         bindExitActions(c);
+        if (tab === 'doc') bindDoctor(c, name);
         if (tab === 'ov') $$('[data-pin]', c).forEach(b => b.onclick = () => act(() => post(`exits/${enc}/pin`, { carrier: b.dataset.pin })));
         if (tab === 'lim') $('#ls', c).onclick = () => act(() => post(`exits/${enc}/limits`, { rate_mbit: +$('#lr', c).value || 0, quota_gb: +$('#lq', c).value || 0 }), t('saved'));
         if (tab === 'route') $('#rsv', c).onclick = () => act(() => post(`exits/${enc}/routing`, { sources: $('#rs', c).value, dests: $('#rd', c).value }), t('saved'));
@@ -243,6 +245,70 @@ function exitDrawer(name) {
         }
       },
     });
+}
+
+/* ---------------------------------------------------------------- doctor */
+const DOC = {}; // exit name -> { secs, id, job }
+const docPhases = ['ping', 'mtu', 'clock', 'ports', 'route'];
+
+function docChart(j) {
+  const s = j.ping.samples || [];
+  if (!s.length) return '';
+  const n = Math.max(s.length, Math.round(j.secs * 1000 / (j.ping.every_ms || 250)));
+  const ok = s.filter(v => v >= 0), hi = Math.max(5, ...ok) * 1.15, W = 600, H = 110;
+  const x = i => (i + 0.5) * W / n, y = v => H - 6 - (v / hi) * (H - 14);
+  let path = '', pen = false;
+  s.forEach((v, i) => { if (v < 0) { pen = false; return; } path += `${pen ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`; pen = true; });
+  const lost = s.map((v, i) => v < 0 ? `<line x1="${x(i).toFixed(1)}" x2="${x(i).toFixed(1)}" y1="4" y2="${H - 4}" class="lost"/>` : '').join('');
+  return `<svg class="docchart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${t('d_rtt_chart')}">
+    <line x1="0" x2="${W}" y1="${y(hi / 1.15 / 2).toFixed(1)}" y2="${y(hi / 1.15 / 2).toFixed(1)}" class="grid"/>${lost}<path d="${path}" class="rtt"/></svg>
+    <div class="faint num" style="display:flex;justify-content:space-between;font-size:12px"><span>0</span><span>${fmtN(hi / 1.15, 0)} ms</span></div>`;
+}
+
+function doctorView(e) {
+  const st = DOC[e.name] || (DOC[e.name] = { secs: 30 }), j = st.job;
+  const running = j && !['done', 'error'].includes(j.phase);
+  const head = `<section class="panel"><div class="body form">
+    <p class="mute" style="margin:0">${t('doctor_hint')}</p>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+      <div class="seg" data-g="dsecs">${[10, 30, 60, 300].map(v => `<button data-v="${v}" aria-pressed="${st.secs === v}" ${running ? 'disabled' : ''}>${v < 60 ? v + ' ' + t('sec') : v / 60 + ' ' + t('mins')}</button>`).join('')}</div>
+      ${running ? `<button class="btn" id="dstop">${t('stop')}</button>` : `<button class="btn pri" id="drun" ${e.health === 'off' || e.health === 'down' ? 'disabled' : ''}>${icon('gauge')}${t('d_run')}</button>`}
+    </div></div></section>`;
+  if (!j) return head;
+  if (j.phase === 'error') return head + `<section class="panel"><div class="body"><p class="msg err" style="margin:0">${esc(j.error)}</p></div></section>`;
+  const steps = `<ol class="dsteps">${docPhases.map((ph, i) => {
+    const cur = docPhases.indexOf(j.phase), state = j.phase === 'done' || i < cur ? 'done' : i === cur ? 'now' : '';
+    return `<li class="${state}">${t('d_' + ph)}</li>`; }).join('')}</ol>`;
+  const p = j.ping;
+  const verdicts = (j.verdicts || []).length ? `<ul class="verdicts">${j.verdicts.map(v => `<li class="${v.level}"><span class="dot"></span>${esc(LANG === 'fa' ? v.fa : v.en)}</li>`).join('')}</ul>` : '';
+  const stats = j.phase === 'ping' ? `<p class="mute num" style="margin:0">${t('d_pinged', (p.samples || []).length)}</p>` :
+    `<dl class="kv"><dt>${t('loss')}</dt><dd class="num">${fmtN(p.loss_pct, 1)}% <span class="faint">(${p.recv}/${p.sent})</span></dd>
+      <dt>${t('ping')}</dt><dd class="num">${fmtN(p.min_ms, 1)} / ${fmtN(p.avg_ms, 1)} / ${fmtN(p.max_ms, 1)} ms <span class="faint">min/avg/max</span></dd>
+      <dt>${t('jitter')}</dt><dd class="num">${fmtN(p.jitter_ms, 1)} ms</dd>
+      ${j.mtu || docPhases.indexOf(j.phase) > 1 || j.phase === 'done' ? `<dt>${t('d_mtu')}</dt><dd class="num">${j.mtu ? j.mtu + ' ' + t('d_bytes') : '—'}</dd>` : ''}
+      ${j.drift_ms != null ? `<dt>${t('d_clock')}</dt><dd class="num">${fmtN(j.drift_ms / 1000, 2)} ${t('sec')}</dd>` : j.clock_error ? `<dt>${t('d_clock')}</dt><dd class="faint">${esc(j.clock_error)}</dd>` : ''}
+    </dl>`;
+  const ports = (j.ports || []).length ? `<section class="panel"><header><h2>${t('d_ports')}</h2></header><div class="scroll"><table class="tbl"><tbody>
+    ${j.ports.map(x => `<tr><td class="num"><b>${x.port}</b> ${x.label ? `<span class="mute">${esc(x.label)}</span>` : ''}</td><td><span class="tag ${x.state === 'open' ? 'ok' : x.state === 'refused' ? 'bad' : 'warn'}">${t('d_p_' + x.state)}</span></td><td class="num">${x.ms ? fmtN(x.ms, 1) + ' ms' : ''}</td></tr>`).join('')}
+    </tbody></table></div></section>` : '';
+  const route = (j.route || []).length ? `<section class="panel"><header><h2>${t('d_route_to', esc(j.host))}</h2></header><div class="body"><ol class="hops">${j.route.map(h => `<li><span class="num faint">${h.ttl}</span><span class="ltr">${h.ip ? esc(h.ip) : '*'}</span><span class="num faint">${h.ms ? fmtN(h.ms, 1) + ' ms' : ''}</span></li>`).join('')}</ol></div></section>` : '';
+  return head + `<section class="panel"><div class="body form">${steps}${verdicts}${docChart(j)}${stats}</div></section>` + ports + route;
+}
+
+function bindDoctor(c, name) {
+  const st = DOC[name];
+  $$('[data-g=dsecs] button', c).forEach(b => b.onclick = () => { st.secs = +b.dataset.v; S.drawer?.update(); });
+  const poll = async () => {
+    if (!st.id) return;
+    try { st.job = await api('doctor/' + st.id); } catch (e) { st.job = { phase: 'error', error: e.message }; }
+    if (S.drawer) S.drawer.update();
+    if (!['done', 'error'].includes(st.job.phase)) st.timer = setTimeout(poll, 1000);
+  };
+  $('#drun', c) && ($('#drun', c).onclick = async () => {
+    try { st.id = (await post('doctor', { exit: name, secs: st.secs })).id; st.job = { phase: 'ping', ping: { samples: [] }, secs: st.secs }; S.drawer?.update(); clearTimeout(st.timer); st.timer = setTimeout(poll, 800); }
+    catch (e) { toast(e.message, true); }
+  });
+  $('#dstop', c) && ($('#dstop', c).onclick = () => post(`doctor/${st.id}/cancel`).catch(() => {}));
 }
 
 function exitOverview(e) {

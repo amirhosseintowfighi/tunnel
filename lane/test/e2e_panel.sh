@@ -184,6 +184,18 @@ ok $([ "$(P telegram/pair '{"role":"viewer"}' | J "len(d['code'])")" = 8 ] && ec
 ok $([ "$($C -s $U/api/telegram | J "d['route']+','+str(d['bot'])")" = "tunnel,True" ] && echo 1) "telegram settings read back"
 P telegram '{"off":true}' >/dev/null
 
+echo "### 12c. doctor"
+DID=$(P doctor '{"exit":"de","secs":5}' | J "d['id']")
+for i in $(seq 1 40); do ph=$($C -s $U/api/doctor/$DID | J "d['phase']"); [ "$ph" = done ] || [ "$ph" = error ] && break; sleep 1; done
+$C -s $U/api/doctor/$DID > $T/doc.json
+J "'  ping %s/%s loss %s%% avg %sms jitter %s | mtu %s | drift %s | ports %s | route %s' % (d['ping']['recv'], d['ping']['sent'], d['ping']['loss_pct'], d['ping']['avg_ms'], d['ping']['jitter_ms'], d['mtu'], d.get('drift_ms'), [(p['port'],p['state']) for p in d['ports']], [h.get('ip') for h in d['route']])" < $T/doc.json
+ok $(J "1 if d['phase']=='done' and d['ping']['recv']>=15 and d['ping']['loss_pct']<5 else 0" < $T/doc.json) "doctor: pings through the tunnel"
+ok $(J "1 if 1200 <= d['mtu'] <= 1500 else 0" < $T/doc.json) "doctor: largest packet through the tunnel found"
+ok $(J "1 if d.get('drift_ms') is not None and abs(d['drift_ms']) < 1000 else 0" < $T/doc.json) "doctor: clocks compared"
+ok $(J "1 if any(p['port']==8080 and p['state']=='open' for p in d['ports']) else 0" < $T/doc.json) "doctor: service on the exit reached through the tunnel"
+ok $(J "1 if [h.get('ip') for h in d['route']][-1:]==['10.0.2.2'] and len(d['route'])==2 else 0" < $T/doc.json) "doctor: route to the exit (via 10.0.1.1)"
+ok $(J "1 if d['verdicts'] and d['verdicts'][0]['level']=='ok' else 0" < $T/doc.json) "doctor: verdicts"
+
 echo "### 13. backup"
 $C -o $T/backup.json $U/api/backup
 ok $(J "1 if d['fastlane_backup']==1 and len(d['config']['client']['forwards'])>=1 else 0" < $T/backup.json) "backup holds the config and forwards"

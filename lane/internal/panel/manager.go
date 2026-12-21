@@ -89,6 +89,7 @@ type Manager struct {
 	dataDir   string
 	pool      pools
 	poolView  map[int][]MemberView
+	docs      doctors
 }
 
 // DataDir is where history and port usage are kept.

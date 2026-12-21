@@ -4,6 +4,7 @@ package speed
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"io"
 	"net"
 	"strconv"
@@ -32,8 +33,14 @@ func Serve(ctx context.Context, addr string) error {
 			if _, err := io.ReadFull(c, h[:]); err != nil {
 				return
 			}
-			if h[0] == 'T' {
+			switch h[0] {
+			case 'T':
 				relayTelegram(c)
+				return
+			case 'K': // clock: the exit's time in unix nanoseconds
+				var b [8]byte
+				binary.BigEndian.PutUint64(b[:], uint64(time.Now().UnixNano()))
+				c.Write(b[:])
 				return
 			}
 			d := time.Duration(h[1]) * time.Second
@@ -265,4 +272,26 @@ func DialTelegram(ctx context.Context, peer string) (net.Conn, error) {
 		return nil, err
 	}
 	return c, nil
+}
+
+// ClockOffset is how far the exit's clock (at peer) is ahead of this one.
+// Exits running an older FastLane do not answer.
+func ClockOffset(peer string) (time.Duration, time.Duration, error) {
+	c, err := net.DialTimeout("tcp", net.JoinHostPort(peer, strconv.Itoa(Port)), 4*time.Second)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(4 * time.Second))
+	t0 := time.Now()
+	if _, err := c.Write([]byte{'K', 0}); err != nil {
+		return 0, 0, err
+	}
+	var b [8]byte
+	if _, err := io.ReadFull(c, b[:]); err != nil {
+		return 0, 0, errors.New("the exit runs an older FastLane without a clock check")
+	}
+	rtt := time.Since(t0)
+	remote := time.Unix(0, int64(binary.BigEndian.Uint64(b[:])))
+	return remote.Sub(t0.Add(rtt / 2)), rtt, nil
 }

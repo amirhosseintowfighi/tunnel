@@ -563,6 +563,37 @@ func (s *Server) routes(api *http.ServeMux) {
 		}
 		jsonOut(w, 200, map[string]string{"id": id})
 	})
+	api.HandleFunc("POST /api/doctor", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Exit string
+			Secs int
+		}
+		if !decode(w, r, &req, 1024) {
+			return
+		}
+		id, err := m.StartDoctor(req.Exit, req.Secs)
+		if err != nil {
+			errOut(w, 400, err)
+			return
+		}
+		jsonOut(w, 200, map[string]string{"id": id})
+	})
+	api.HandleFunc("GET /api/doctor/{id}", func(w http.ResponseWriter, r *http.Request) {
+		j, ok := m.docs.get(r.PathValue("id"))
+		if !ok {
+			errOut(w, 404, errors.New("no such check"))
+			return
+		}
+		jsonOut(w, 200, j)
+	})
+	api.HandleFunc("POST /api/doctor/{id}/cancel", func(w http.ResponseWriter, r *http.Request) {
+		m.docs.mu.Lock()
+		if j, ok := m.docs.jobs[r.PathValue("id")]; ok {
+			j.cancel()
+		}
+		m.docs.mu.Unlock()
+		jsonOut(w, 200, okJSON)
+	})
 	api.HandleFunc("GET /api/jobs", func(w http.ResponseWriter, r *http.Request) { jsonOut(w, 200, m.Jobs.List()) })
 	api.HandleFunc("GET /api/jobs/{id}", func(w http.ResponseWriter, r *http.Request) {
 		j, ok := m.Jobs.Get(r.PathValue("id"))

@@ -35,6 +35,8 @@ var Catalog = []Template{
 		Desc: "FastLane stack inside raw TCP segments (no kernel socket; bypasses handshake/conntrack filters)"},
 	{Name: "fastlane-spoof", Short: "flspf", Proto: "fastlane", Wire: "spoof", Port: 443, NeedsEntryIP: true,
 		Desc: "FastLane stack in forged-source UDP (mutual IP spoofing, for source-IP whitelist firewalls)"},
+	{Name: "ssh", Short: "ssh", Proto: "ssh", Port: 22, RandomPort: true,
+		Desc: "a pool of SSH connections (OpenSSH banner, pinned host key) - for paths where only SSH gets through"},
 	{Name: "lightway", Short: "lw", Proto: "lightway", Wire: "udp", Port: 27690, NeedsBinary: "lightway-server / lightway-client",
 		Desc: "Lightway + wolfSSL (ExpressVPN open-source protocol, DTLS)"},
 	{Name: "khaymali", Short: "kh", Proto: "khaymali", Port: 4443, NeedsBinary: "khaymali",

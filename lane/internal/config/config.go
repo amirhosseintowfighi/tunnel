@@ -26,21 +26,22 @@ type Carrier struct {
 	Short  string `json:"short,omitempty"` // <=6 chars, used in device names
 
 	// public material the client needs
-	ServerPin string            `json:"server_pin,omitempty"` // fastlane / web / lightway cert pin
-	ServerPub string            `json:"server_pub,omitempty"` // noise, khaymali: hex X25519; sayeh: base64
-	Secret    string            `json:"secret,omitempty"`     // web HMAC secret, golden-gre / vxlan key material
-	SNI       string            `json:"sni,omitempty"`
-	Sayeh     *SayehParams      `json:"sayeh,omitempty"`
-	VNI       int               `json:"vni,omitempty"`     // vxlan
-	GREKey    int               `json:"gre_key,omitempty"` // gre / golden-gre
-	LWUser    string            `json:"lw_user,omitempty"` // lightway
-	LWPass    string            `json:"lw_pass,omitempty"`
-	CACert    string            `json:"ca_cert,omitempty"` // lightway server CA (PEM)
+	ServerPin string       `json:"server_pin,omitempty"` // fastlane / web / lightway cert pin
+	ServerPub string       `json:"server_pub,omitempty"` // noise, khaymali: hex X25519; sayeh: base64
+	Secret    string       `json:"secret,omitempty"`     // web HMAC secret, golden-gre / vxlan key material
+	SNI       string       `json:"sni,omitempty"`
+	Sayeh     *SayehParams `json:"sayeh,omitempty"`
+	VNI       int          `json:"vni,omitempty"`     // vxlan
+	GREKey    int          `json:"gre_key,omitempty"` // gre / golden-gre
+	LWUser    string       `json:"lw_user,omitempty"` // lightway
+	LWPass    string       `json:"lw_pass,omitempty"`
+	CACert    string       `json:"ca_cert,omitempty"` // lightway server CA (PEM)
 	// Spoof (Wire == "spoof"): the forged source address each side stamps on
 	// its outgoing packets. The entry sends from SpoofEntry, the exit from
 	// SpoofExit; each expects the other as the source of what it receives.
 	// Operators set these to addresses the path's whitelist firewall passes
 	// (find them with `fastlane spoof-scan`).
+	SSHPool    int               `json:"ssh_pool,omitempty"` // ssh carrier: number of pooled connections
 	SpoofEntry string            `json:"spoof_entry,omitempty"`
 	SpoofExit  string            `json:"spoof_exit,omitempty"`
 	Extra      map[string]string `json:"extra,omitempty"`
@@ -68,6 +69,8 @@ type Identity struct {
 	RakhshPin string `json:"rakhsh_pin"`
 	SayehPriv string `json:"sayeh_priv,omitempty"` // base64 WireGuard key
 	SayehPub  string `json:"sayeh_pub,omitempty"`
+	SSHKey    string `json:"ssh_key,omitempty"`   // ssh carrier: this client's private key (PEM)
+	SSHPub    string `json:"ssh_pub,omitempty"`   // ssh carrier: this client's authorized public line
 	PublicIP  string `json:"public_ip,omitempty"` // entry address, needed by vxlan / gre / golden-gre on the exit
 }
 
@@ -238,12 +241,13 @@ type User struct {
 // ServerCarrier is a carrier plus its private material.
 type ServerCarrier struct {
 	Carrier
-	CertPEM   string `json:"cert_pem,omitempty"`
-	KeyPEM    string `json:"key_pem,omitempty"`
-	NoisePriv string `json:"noise_priv,omitempty"` // also the khaymali exit key
-	SayehPriv string `json:"sayeh_priv,omitempty"`
-	LWCert    string `json:"lw_cert,omitempty"`
-	LWKey     string `json:"lw_key,omitempty"`
+	CertPEM    string `json:"cert_pem,omitempty"`
+	KeyPEM     string `json:"key_pem,omitempty"`
+	NoisePriv  string `json:"noise_priv,omitempty"` // also the khaymali exit key
+	SayehPriv  string `json:"sayeh_priv,omitempty"`
+	LWCert     string `json:"lw_cert,omitempty"`
+	LWKey      string `json:"lw_key,omitempty"`
+	SSHHostKey string `json:"ssh_host_key,omitempty"` // ssh carrier: exit host private key (PEM)
 }
 
 type Server struct {

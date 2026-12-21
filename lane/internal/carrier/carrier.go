@@ -24,6 +24,7 @@ import (
 	"lane/internal/secure"
 	"lane/internal/shim"
 	"lane/internal/speed"
+	"lane/internal/sshcarrier"
 	"lane/internal/tun"
 	"lane/internal/web"
 )
@@ -247,6 +248,11 @@ func StartClient(parent context.Context, e config.Exit, c config.Carrier, logf L
 					lg("web ended: %v", err)
 				}
 				sleepCtx(ctx, 2*time.Second)
+			}
+		case "ssh":
+			err := sshcarrier.Dial(ctx, net.JoinHostPort(e.Host, fmt.Sprint(c.Port)), e.ID.SSHKey, c.ServerPin, c.SSHPool, dev, lg)
+			if ctx.Err() == nil {
+				lg("ssh ended: %v", err)
 			}
 		default:
 			lg("unknown proto %q", c.Proto)
@@ -524,6 +530,19 @@ func RunServer(ctx context.Context, s config.Server, logf Logf) error {
 					return
 				}
 				errc <- web.Serve(ctx, l, cert, []byte(sc.Secret), dev, lg)
+			case "ssh":
+				l, err := net.Listen("tcp", net.JoinHostPort(bind, fmt.Sprint(sc.Port)))
+				if err != nil {
+					errc <- err
+					return
+				}
+				var authKeys []string
+				for _, cl := range s.Clients {
+					if cl.SSHPub != "" {
+						authKeys = append(authKeys, cl.SSHPub)
+					}
+				}
+				errc <- sshcarrier.Serve(ctx, l, sc.SSHHostKey, authKeys, dev, lg)
 			default:
 				errc <- errors.New("unknown proto " + sc.Proto)
 			}

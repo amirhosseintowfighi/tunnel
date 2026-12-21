@@ -20,6 +20,7 @@ import (
 	"lane/internal/rakhsh"
 	"lane/internal/sayeh"
 	"lane/internal/secure"
+	"lane/internal/sshcarrier"
 	"lane/internal/sup"
 	"lane/internal/ui"
 )
@@ -65,8 +66,13 @@ func newIdentity(name string) (config.Identity, error) {
 		return config.Identity{}, err
 	}
 	sp, spub := sayeh.GenKey()
+	sshKey, sshPub, err := sshcarrier.GenClientKey()
+	if err != nil {
+		return config.Identity{}, err
+	}
 	return config.Identity{Name: name, CertPEM: string(c), KeyPEM: string(k), RakhshPin: pin,
-		NoisePriv: hex.EncodeToString(nk.Private), NoisePub: hex.EncodeToString(nk.Public), SayehPriv: sp, SayehPub: spub}, nil
+		NoisePriv: hex.EncodeToString(nk.Private), NoisePub: hex.EncodeToString(nk.Public), SayehPriv: sp, SayehPub: spub,
+		SSHKey: sshKey, SSHPub: sshPub}, nil
 }
 
 func subnetFor(index, slot int) string {
@@ -223,6 +229,15 @@ func fillCarrierSecrets(c *config.ServerCarrier, host string, idx int) error {
 		c.VNI = 4200 + idx
 	case "gre":
 		c.GREKey = 4100 + idx
+	case "ssh":
+		hk, pin, err := sshcarrier.GenHostKey()
+		if err != nil {
+			return err
+		}
+		c.SSHHostKey, c.ServerPin = hk, pin
+		if c.SSHPool == 0 {
+			c.SSHPool = 4
+		}
 	}
 	if c.Wire == "spoof" {
 		ui.Info("Spoof forges the source address of every packet. Each server needs a source address the path's firewall lets through; find working ones with: fastlane spoof-scan")
@@ -246,6 +261,8 @@ func printPorts(s *config.Server) {
 			ui.Info("  %-12s IP protocol 47", c.Name)
 		case c.Proto == "khaymali", c.Proto == "lightway" && c.Wire == "tcp":
 			ui.Info("  %-12s TCP %d", c.Name, c.Port)
+		case c.Proto == "ssh":
+			ui.Info("  %-12s TCP %d (SSH)", c.Name, c.Port)
 		case c.Wire == "raw-tcp":
 			ui.Info("  %-12s raw TCP %d (allow TCP; no listening socket)", c.Name, c.Port)
 		case c.Wire == "spoof":

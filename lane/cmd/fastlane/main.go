@@ -37,6 +37,7 @@ func usage() {
   fastlane update [-version vX.Y.Z] [-y]  install a release (checked against SHA256SUMS); rolls back if it does not stay up
   fastlane update -rollback             put back the version kept by the last update
   fastlane spoof-scan send|recv ...     find source addresses the path lets through (for the spoof carrier)
+  fastlane sni-scan [hosts...] [-f file] [-ok]  test hosts for use as the xray carrier's Reality SNI
   fastlane uninstall [-y] [-keep-config]  remove FastLane from this server
   fastlane version
 `)
@@ -70,6 +71,8 @@ func main() {
 		cmdUpdate(args)
 	case "spoof-scan":
 		cmdSpoofScan(args)
+	case "sni-scan":
+		cmdSNIScan(args)
 	case "version", "--version":
 		fmt.Println("fastlane", version)
 	case "help", "-h", "--help":

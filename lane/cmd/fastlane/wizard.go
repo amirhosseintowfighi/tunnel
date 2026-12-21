@@ -253,6 +253,7 @@ func fillCarrierSecrets(c *config.ServerCarrier, host string, idx int) error {
 			c.SSHPool = 4
 		}
 	case "xray":
+		ui.Info("tip: find a good disguise site with  fastlane sni-scan  (needs TLS 1.3 + h2, reachable from Iran, unrelated to you)")
 		sni := ui.Ask("Reality disguise site (a real HTTPS site that is reachable and unrelated to you)", "www.microsoft.com")
 		k, err := xray.GenKeys(sni)
 		if err != nil {

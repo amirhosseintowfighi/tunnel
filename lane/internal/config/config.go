@@ -160,6 +160,14 @@ type Backup struct {
 	Telegram   bool   `json:"telegram,omitempty"`    // also send each one to Telegram
 }
 
+// Remote is another FastLane panel, read with one of its API tokens.
+type Remote struct {
+	Name  string `json:"name"`
+	URL   string `json:"url"`
+	Token string `json:"token"`
+	Pin   string `json:"pin,omitempty"` // sha256 of its certificate, seen when added
+}
+
 // TGUser is a Telegram account paired with the bot.
 type TGUser struct {
 	ID     int64  `json:"id"`
@@ -205,8 +213,9 @@ type Panel struct {
 	Backup      *Backup  `json:"backup,omitempty"`
 	// Domain gets a Let's Encrypt certificate (HTTP-01 on port 80); the
 	// self-signed one still answers for the IP address.
-	Domain    string `json:"domain,omitempty"`
-	ACMEEmail string `json:"acme_email,omitempty"`
+	Domain    string   `json:"domain,omitempty"`
+	ACMEEmail string   `json:"acme_email,omitempty"`
+	Remotes   []Remote `json:"remotes,omitempty"` // other FastLane panels to watch
 }
 
 // User is an extra panel account. A viewer can look but not change anything.

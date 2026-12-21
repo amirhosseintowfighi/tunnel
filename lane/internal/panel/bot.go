@@ -254,6 +254,7 @@ func (s *Server) startBot() {
 	s.M.Note.SetTelegramClient(&http.Client{Transport: n, Timeout: 25 * time.Second})
 	go s.bot.loop(s.M.context())
 	go s.backupLoop(s.M.context())
+	go s.remoteLoop(s.M.context())
 }
 
 func (b *tgBot) loop(ctx context.Context) {

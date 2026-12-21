@@ -322,7 +322,7 @@ const SECS = {
 };
 
 /* ---------------------------------------------------------------- wiring */
-const PAGEFN = { dash: Dash, exits: Exits, ports: Ports, stats: Stats, speed: Speed, commands: Commands, settings: Settings, logs: Logs };
+const PAGEFN = { dash: Dash, exits: Exits, ports: Ports, stats: Stats, speed: Speed, servers: Servers, commands: Commands, settings: Settings, logs: Logs };
 // check for a new release once per session, quietly
 setTimeout(async () => { if (S.ov) { try { S.update = await api('update'); } catch (e) {} } }, 4000);
 start();

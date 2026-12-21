@@ -51,6 +51,7 @@ type Server struct {
 	locks    map[string]*lock
 	audit    *auditLog
 	bot      *tgBot
+	remotes  remotes
 	inner    func(http.ResponseWriter, *http.Request, who) // the API as an account, after sign-in
 }
 
@@ -135,7 +136,7 @@ func (s *Server) tokenScope(r *http.Request) (string, string, bool) {
 // tokenAllowed: what a token with scope may do. No token reaches the
 // panel's own settings, backups, tokens, notifications or updates.
 func tokenAllowed(scope, method, path string) bool {
-	for _, p := range []string{"/api/settings", "/api/backup", "/api/tokens", "/api/telegram", "/api/update", "/api/system", "/api/logout", "/api/users", "/api/me", "/api/audit"} {
+	for _, p := range []string{"/api/settings", "/api/backup", "/api/tokens", "/api/telegram", "/api/update", "/api/system", "/api/logout", "/api/users", "/api/me", "/api/audit", "/api/servers"} {
 		if strings.HasPrefix(path, p) {
 			return false
 		}
@@ -973,6 +974,7 @@ func (s *Server) routes(api *http.ServeMux) {
 		json.NewEncoder(w).Encode(map[string]any{"fastlane_backup": 1, "created": time.Now().Unix(), "version": s.Version, "config": f})
 	})
 	s.backupRoutes(api)
+	s.remoteRoutes(api)
 	api.HandleFunc("POST /api/backup/restore", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Backup int         `json:"fastlane_backup"`

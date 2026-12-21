@@ -769,6 +769,57 @@ const Commands = {
 document.addEventListener('click', e => { const b = e.target.closest('[data-copy]'); if (b && !b.onclick) copy(b.dataset.copy); });
 
 /* ================================================================= logs */
+/* ---------------------------------------------------------------- servers */
+const Servers = {
+  list: null,
+  enter() { Servers.load(); clearInterval(Servers.iv); Servers.iv = setInterval(() => { if (S.page !== 'servers') return clearInterval(Servers.iv); if (S.live) Servers.load(); }, 10000); },
+  async load() { try { Servers.list = await api('servers'); if (S.page === 'servers') paint(true); } catch (e) {} },
+  card(v) {
+    const dot = !v.checked ? '' : !v.ok ? 'bad' : v.exits_up < v.exits ? 'warn' : 'ok';
+    const state = !v.checked ? t('srv_checking') : !v.ok ? t('srv_unreach') : v.exits_up < v.exits ? t('srv_some_down') : t('h_ok');
+    const mem = v.mem_total ? Math.round(100 * v.mem_used / v.mem_total) : 0;
+    return `<article class="panel exitcard srvcard${v.ok ? '' : ' off'}" style="--route:var(--${dot || 'line2'})">
+      <div class="top"><div><h3>${esc(v.name)}</h3><div class="host"><span class="ltr">${esc(v.host || new URL(v.url).hostname)}</span>${v.ip ? ` · <span class="ltr">${esc(v.ip)}</span>` : ''}</div></div>
+        <div class="state"><span class="dot ${dot}"></span>${state}</div></div>
+      ${v.ok ? `<div class="figs"><div><span>${t('down')}</span><b>${R(v.rx_bps)}</b></div><div><span>${t('up')}</span><b>${R(v.tx_bps)}</b></div><div><span>${t('today')}</span><b>${B(v.today.rx + v.today.tx)}</b></div></div>
+        <dl class="kv"><dt>${t('srv_exits')}</dt><dd>${t('srv_of', v.exits_up, v.exits)}${(v.down || []).length ? ` <span class="bad-t ltr">${(v.down || []).map(esc).join(', ')}</span>` : ''}</dd>
+          <dt>${t('ports')}</dt><dd><span class="num">${v.ports}</span>${v.ports_closed ? ` <span class="faint">(${t('srv_closed_n', v.ports_closed)})</span>` : ''}</dd>
+          <dt>CPU · RAM</dt><dd class="num">${fmtN(v.cpu, 0)}% · ${mem}%</dd>
+          <dt>${t('version')}</dt><dd class="ltr">${esc(v.version)}${S.update?.latest && v.version !== S.update.latest ? ` <span class="tag warn">${t('srv_old')}</span>` : ''}</dd></dl>`
+        : `<p class="msg err" style="margin:0">${esc(v.error || '')}</p>`}
+      <div class="acts"><a class="btn sm" href="${esc(v.url)}" target="_blank" rel="noopener">${t('srv_open')}</a><span style="flex:1"></span>
+        <button class="btn sm ghost danger" data-srm="${esc(v.name)}" aria-label="${t('remove')}">${icon('trash')}</button></div>
+    </article>`;
+  },
+  html() {
+    const l = Servers.list;
+    const h = head(t('servers'), t('servers_sub'), `<button class="btn pri" id="addSrv">${icon('plus')}${t('add_server')}</button>`);
+    if (!l) return h + `<div class="panel empty">${t('loading')}</div>`;
+    if (!l.length) return h + `<div class="panel empty"><h3>${t('srv_none_title')}</h3><div>${t('srv_none')}</div><button class="btn pri" id="addSrv2">${icon('plus')}${t('add_server')}</button></div>`;
+    const up = l.filter(v => v.ok).length;
+    return h + `<p class="mute" style="margin:-6px 0 16px">${t('srv_summary', up, l.length)}</p><div class="exits">${l.map(Servers.card).join('')}</div>`;
+  },
+  bind(root) {
+    $$('#addSrv,#addSrv2', root).forEach(b => b.onclick = Servers.add);
+    $$('[data-srm]', root).forEach(b => b.onclick = async () => { if (await confirmBox(`${t('remove')}: ${b.dataset.srm}`, t('remove'), true)) { await post('servers/remove', { name: b.dataset.srm }).catch(e => toast(e.message, true)); Servers.load(); } });
+  },
+  add() {
+    modal(`<h2>${t('add_server')}</h2><div class="form">
+      <div class="field"><label for="sn">${t('display_name')}</label><input type="text" id="sn" dir="ltr" maxlength="32" placeholder="tehran-2"></div>
+      <div class="field"><label for="su">${t('srv_url')}</label><input type="text" id="su" dir="ltr" placeholder="https://5.6.7.8:2244/k7m2xq9p4d/"><span class="hint">${t('srv_url_hint')}</span></div>
+      <div class="field"><label for="sk">${t('srv_token')}</label><input type="password" id="sk" dir="ltr" placeholder="fl_…"><span class="hint">${t('srv_token_hint')}</span></div>
+      <span class="msg" id="sm"></span></div>
+      <div class="foot"><button class="btn" id="sx">${t('cancel')}</button><button class="btn pri" id="sa">${t('add_server')}</button></div>`, m => {
+      $('#sx', m).onclick = closeOverlay;
+      $('#sa', m).onclick = async () => {
+        const b = $('#sa', m); b.disabled = true; $('#sm', m).className = 'msg'; $('#sm', m).textContent = t('srv_checking');
+        try { await post('servers', { name: $('#sn', m).value, url: $('#su', m).value, token: $('#sk', m).value }); closeOverlay(); toast(t('saved')); Servers.load(); }
+        catch (e) { msgOut($('#sm', m), e); b.disabled = false; }
+      };
+    });
+  },
+};
+
 const Logs = {
   lines: [], follow: true,
   enter() { Logs.load(); clearInterval(Logs.iv); Logs.iv = setInterval(() => { if (S.page !== 'logs') return clearInterval(Logs.iv); if (S.live && Logs.follow) Logs.load(); }, 4000); },

@@ -317,7 +317,7 @@ main:focus,main:focus-visible{outline:none}
 .codes code{padding:8px 10px;border:1px solid var(--line2);border-radius:8px;background:var(--raise);text-align:center;font-size:14px;letter-spacing:.04em}
 /* viewer accounts: hide controls that change things (the server refuses them anyway) */
 body[data-role=viewer] :is(#addExit,#addExit2,#newFwd,#newFwd2,#srun,#scmp,#rsv,#mls,#ls,#sstop,#prm,#mdel,#mreset,#mtest,#pfbn,#rn,#crs,#ac,#fc,#pcx,#frand,
-  #drun,[data-restart],[data-power],[data-plan],[data-pin],[data-drain],[data-standby],[data-edit],[data-del],[data-act]){display:none!important}
+  #drun,#addSrv,#addSrv2,[data-srm],[data-restart],[data-power],[data-plan],[data-pin],[data-drain],[data-standby],[data-edit],[data-del],[data-act]){display:none!important}
 .ulog{margin:0;padding:10px 12px;border:1px solid var(--line2);border-radius:8px;background:var(--raise);font-size:12.5px;max-height:260px;overflow:auto;white-space:pre-wrap}
 /* doctor */
 .dsteps{display:flex;gap:6px;flex-wrap:wrap;margin:0;padding:0;list-style:none;font-size:13px}
@@ -334,3 +334,4 @@ body[data-role=viewer] :is(#addExit,#addExit2,#newFwd,#newFwd2,#srun,#scmp,#rsv,
 .docchart .grid{stroke:var(--line);stroke-dasharray:3 4;vector-effect:non-scaling-stroke}
 .hops{margin:0;padding:0;list-style:none;display:grid;gap:4px}
 .hops li{display:grid;grid-template-columns:28px 1fr auto;gap:10px}
+.srvcard .kv{margin:12px 0 0}

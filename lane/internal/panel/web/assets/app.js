@@ -89,6 +89,11 @@ const I18N = {
     update_now: 'به‌روزرسانی همین حالا', update_safe: 'فایل با SHA256SUMS نسخه بررسی می‌شود؛ اگر نسخه‌ی تازه بالا نیاید، نسخه‌ی فعلی خودکار برمی‌گردد.', update_q: 'نسخه‌ی {0} نصب و سرویس ری‌استارت شود؟ تانل‌ها چند ثانیه قطع می‌شوند.',
     update_started: 'به‌روزرسانی شروع شد…', update_or: 'یا روی سرور اجرا کنید:', update_done: 'به‌روزرسانی تمام شد',
     le_title: 'دامنه و گواهی Let\'s Encrypt', le_hint: 'با دامنه، پنل گواهی معتبر می‌گیرد و مرورگر هشدار نمی‌دهد. دامنه باید به IP همین سرور اشاره کند و پورت ۸۰ باز باشد. خالی = فقط گواهی خودامضا.',
+    servers: 'سرورها', servers_sub: 'پنل‌های فست‌لین دیگرتان را از همین‌جا ببینید. هر ۲۰ ثانیه وضعیتشان خوانده می‌شود و اگر یکی از دسترس خارج شود اعلان می‌آید.',
+    add_server: 'افزودن سرور', srv_url: 'آدرس پنل آن سرور', srv_url_hint: 'همان آدرسی که پنل را با آن باز می‌کنید، با مسیر مخفی.', srv_token: 'توکن API آن سرور',
+    srv_token_hint: 'در پنل آن سرور: تنظیمات، API و توکن‌ها، یک توکن «فقط خواندن» بسازید.', srv_none_title: 'هنوز سروری اضافه نشده', srv_none: 'اگر چند سرور ایران دارید، همه را این‌جا یک‌جا ببینید.',
+    srv_checking: 'در حال بررسی…', srv_unreach: 'در دسترس نیست', srv_some_down: 'بعضی خروجی‌ها قطع', srv_exits: 'خروجی‌های سالم', srv_of: '{0} از {1}', srv_closed_n: '{0} بسته',
+    srv_old: 'نسخه‌ی قدیمی', srv_open: 'باز کردن پنل', srv_summary: '{0} از {1} سرور در دسترس', loading: 'در حال بارگذاری…',
     doctor: 'تشخیص', doctor_hint: 'خروجی را سر تا ته بررسی می‌کند: پایداری پینگ داخل تانل، بزرگ‌ترین بسته‌ای که رد می‌شود، ساعت سرور خارج، سرویس‌های پورت‌ها و مسیر تا خارج. نتیجه به زبان ساده گفته می‌شود.',
     sec: 'ثانیه', mins: 'دقیقه', d_run: 'شروع بررسی', d_ping: 'پایداری', d_mtu: 'بزرگ‌ترین بسته', d_clock: 'اختلاف ساعت', d_ports: 'سرویس‌ها روی خارج', d_route: 'مسیر',
     d_pinged: '{0} پینگ تا این‌جا', d_bytes: 'بایت', d_rtt_chart: 'پینگ در طول بررسی؛ خط قرمز = گم‌شده', d_p_open: 'باز', d_p_refused: 'سرویسی نیست', d_p_timeout: 'بی‌جواب', d_route_to: 'مسیر تا {0}',
@@ -187,6 +192,11 @@ const I18N = {
     update_now: 'Update now', update_safe: 'The download is checked against the release SHA256SUMS; if the new version does not stay up, the current one is put back by itself.', update_q: 'Install {0} and restart the service? Tunnels drop for a few seconds.',
     update_started: 'Update started…', update_or: 'Or run on the server:', update_done: 'Update finished',
     le_title: 'Domain and Let\'s Encrypt certificate', le_hint: 'With a domain the panel gets a trusted certificate and browsers stop warning. The domain must point to this server and port 80 must be open. Empty = self-signed only.',
+    servers: 'Servers', servers_sub: 'Watch your other FastLane panels from here. Each is read every 20 seconds, and you get an alert when one stops answering.',
+    add_server: 'Add server', srv_url: 'Address of that panel', srv_url_hint: 'The address you open that panel with, including its secret path.', srv_token: 'API token of that panel',
+    srv_token_hint: 'In that panel: Settings, API and tokens, create a "Read only" token.', srv_none_title: 'No servers added yet', srv_none: 'If you run several Iran servers, see them all here in one place.',
+    srv_checking: 'Checking…', srv_unreach: 'Unreachable', srv_some_down: 'Some exits down', srv_exits: 'Healthy exits', srv_of: '{0} of {1}', srv_closed_n: '{0} closed',
+    srv_old: 'older version', srv_open: 'Open panel', srv_summary: '{0} of {1} servers reachable', loading: 'Loading…',
     doctor: 'Diagnose', doctor_hint: 'Checks this exit end to end: ping stability through the tunnel, the largest packet that passes, the exit\'s clock, the services behind your ports, and the route to the exit. Findings are written in plain words.',
     sec: 's', mins: 'min', d_run: 'Run check', d_ping: 'Stability', d_mtu: 'Largest packet', d_clock: 'Clock difference', d_ports: 'Services on the exit', d_route: 'Route',
     d_pinged: '{0} pings so far', d_bytes: 'bytes', d_rtt_chart: 'Ping during the check; red line = lost', d_p_open: 'open', d_p_refused: 'nothing listens', d_p_timeout: 'no answer', d_route_to: 'Route to {0}',
@@ -216,6 +226,7 @@ const ICONS = {
   stats: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   speed: '<path d="M12 14l4-5"/><path d="M3.5 18a9 9 0 1 1 17 0"/>',
   commands: '<path d="m5 8 4 4-4 4M12 17h7"/>',
+  servers: '<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
   logs: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/>',
   more: '<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>',
@@ -314,7 +325,7 @@ const S = { ov: null, live: true, page: 'dash', timer: null, drawer: null, modal
 const routeVar = name => { const i = (S.ov?.exits || []).findIndex(e => e.name === name); return `var(--r${(i < 0 ? 0 : i) % 6})`; };
 const exitLabel = e => e?.label || e?.name || '';
 const exitByName = n => (S.ov?.exits || []).find(e => e.name === n);
-const PAGES = ['dash', 'exits', 'ports', 'stats', 'speed', 'commands', 'settings', 'logs'];
+const PAGES = ['dash', 'exits', 'ports', 'stats', 'speed', 'servers', 'commands', 'settings', 'logs'];
 
 /* ---------------------------------------------------------------- login */
 function showLogin() {
@@ -369,7 +380,7 @@ function toggleTheme() {
 
 /* ---------------------------------------------------------------- shell */
 function shell() {
-  const nav = PAGES.map(p => `<a href="#/${p}" data-p="${p}">${icon(p)}<span>${t(p)}</span><span class="count" data-count="${p}"></span></a>`).join('');
+  const nav = PAGES.filter(p => p !== 'servers' || (S.ov?.role || 'admin') === 'admin').map(p => `<a href="#/${p}" data-p="${p}">${icon(p)}<span>${t(p)}</span><span class="count" data-count="${p}"></span></a>`).join('');
   const tabs = ['dash', 'exits', 'ports', 'stats'].map(p => `<a href="#/${p}" data-p="${p}">${icon(p)}<span>${t(p)}</span></a>`).join('') +
     `<a href="#" id="moreBtn">${icon('more')}<span>${t('more')}</span></a>`;
   $('#root').innerHTML = `

@@ -4,6 +4,7 @@ import (
 	mrand "math/rand/v2"
 	"net"
 
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
@@ -13,8 +14,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"lane/internal/carrier"
+	"lane/internal/cloudflare"
 	"lane/internal/config"
 	"lane/internal/ops"
 	"lane/internal/rakhsh"
@@ -362,7 +365,7 @@ func cmdInvite(args []string) {
 // ---- entry ------------------------------------------------------------------
 
 func wizardEntry(path string, existing *config.File) {
-	const total = 6
+	const total = 7
 	f := existing
 	if f == nil || f.Role != "entry" {
 		f = &config.File{Role: "entry", Client: &config.Client{Strategy: "fastest", CheckEvery: "10s", SpeedEvery: "1m", SpeedBytes: 2 << 20, SpeedBudget: sup.DefaultBudgetGB, Hysteresis: 1.2}}
@@ -439,7 +442,27 @@ func wizardEntry(path string, existing *config.File) {
 		panelPass = pass
 	}
 
-	ui.Step(5, total, "Saving")
+	ui.Step(5, total, "Cloudflare DNS failover (optional)")
+	if c.DNS == nil && ui.Confirm("Keep a Cloudflare DNS record pointed at a healthy server automatically?", false) {
+		d := &config.CloudflareDNS{Type: "A", CheckPort: 443, IntervalSec: 30, TTL: 60}
+		ui.Info("create an API token scoped to Zone.DNS:Edit for just this zone (dash.cloudflare.com > My Profile > API Tokens)")
+		d.Token = ui.Ask("Cloudflare API token", "")
+		d.Zone = ui.Ask("Zone (the domain in your Cloudflare account, e.g. example.com)", "")
+		d.Record = ui.Ask("Record to steer (the full name users connect to, e.g. tunnel.example.com)", "")
+		d.Targets = splitList(ui.Ask("Candidate server IPs, highest priority first, comma separated", e.Host))
+		d.CheckPort = ui.AskInt("TCP port to health-check on each server", 443, 1, 65535)
+		if cf := cloudflareCheck(d); cf != "" {
+			ui.Warn("%s", cf)
+			if !ui.Confirm("Save it anyway?", true) {
+				d = nil
+			}
+		} else {
+			ui.OK("token works; zone %s found", d.Zone)
+		}
+		c.DNS = d
+	}
+
+	ui.Step(6, total, "Saving")
 	c.Exits = append(c.Exits, e)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		die("%v", err)
@@ -454,7 +477,7 @@ func wizardEntry(path string, existing *config.File) {
 			ui.Bold, ui.Reset, panelHost(c.Panel.Listen), ui.Bold, c.Panel.User, ui.Reset, ui.Bold, panelPass, ui.Reset, ui.Dim, ui.Reset)
 	}
 
-	ui.Step(6, total, "Test and start")
+	ui.Step(7, total, "Test and start")
 	if ui.Confirm("Measure all carriers right now?", true) {
 		cmdProbe([]string{"-c", path, "-exit", e.Name, "-out", "/tmp/fastlane-report.json"})
 	}
@@ -462,6 +485,19 @@ func wizardEntry(path string, existing *config.File) {
 		installService(path)
 		ui.Info("watch it with: fastlane status")
 	}
+}
+
+// cloudflareCheck returns "" if the token can resolve the zone, else a reason.
+func cloudflareCheck(d *config.CloudflareDNS) string {
+	if d.Token == "" || d.Zone == "" {
+		return "token and zone are required"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := cloudflare.New(d.Token).Check(ctx, d.Zone); err != nil {
+		return err.Error()
+	}
+	return ""
 }
 
 func carrierNames(e config.Exit) string {

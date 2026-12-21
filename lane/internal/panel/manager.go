@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"lane/internal/config"
+	"lane/internal/dnsfo"
 	"lane/internal/forward"
 	"lane/internal/metrics"
 	"lane/internal/notify"
@@ -90,6 +91,7 @@ type Manager struct {
 	pool      pools
 	poolView  map[int][]MemberView
 	docs      doctors
+	dns       *dnsfo.Manager
 }
 
 // DataDir is where history and port usage are kept.
@@ -154,6 +156,18 @@ func (m *Manager) Start(ctx context.Context) {
 	m.applyForwards()
 	go m.loop(ctx)
 	go m.poolLoop(ctx)
+	if d := m.f.Client.DNS; d != nil && d.Token != "" && d.Zone != "" && d.Record != "" && len(d.Targets) > 0 {
+		m.dns = dnsfo.New(*d, nil)
+		go m.dns.Run(ctx, m.logf)
+	}
+}
+
+// DNSStatus reports the Cloudflare failover state, or ok=false when it is off.
+func (m *Manager) DNSStatus() (dnsfo.Status, bool) {
+	if m.dns == nil {
+		return dnsfo.Status{}, false
+	}
+	return m.dns.Status(), true
 }
 
 func (m *Manager) startExit(e config.Exit) {

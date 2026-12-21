@@ -200,19 +200,35 @@ type TGUser struct {
 }
 
 type Client struct {
-	Exits       []Exit    `json:"exits"`
-	Strategy    string    `json:"strategy"`               // fastest | ordered
-	CheckEvery  string    `json:"check_every"`            // liveness probe of every carrier, default 10s
-	SpeedEvery  string    `json:"speed_every"`            // speed test of every live carrier, default 1m
-	SpeedBytes  int       `json:"speed_bytes"`            // cap per speed test, default 2 MB
-	SpeedTest   *bool     `json:"speed_test,omitempty"`   // automatic speed tests, default on
-	SpeedBudget float64   `json:"speed_budget_gb"`        // speed-test traffic per day, all exits together, default 10 GB
-	ReevalEvery string    `json:"reeval_every,omitempty"` // legacy, ignored
-	Hysteresis  float64   `json:"hysteresis"`             // challenger must be this much faster, default 1.2
-	Standby     *bool     `json:"standby,omitempty"`      // keep every carrier up (instant failover), default true
-	Panel       *Panel    `json:"panel,omitempty"`
-	Forwards    []Forward `json:"forwards,omitempty"`
-	StatusFile  string    `json:"status_file,omitempty"`
+	Exits       []Exit         `json:"exits"`
+	Strategy    string         `json:"strategy"`               // fastest | ordered
+	CheckEvery  string         `json:"check_every"`            // liveness probe of every carrier, default 10s
+	SpeedEvery  string         `json:"speed_every"`            // speed test of every live carrier, default 1m
+	SpeedBytes  int            `json:"speed_bytes"`            // cap per speed test, default 2 MB
+	SpeedTest   *bool          `json:"speed_test,omitempty"`   // automatic speed tests, default on
+	SpeedBudget float64        `json:"speed_budget_gb"`        // speed-test traffic per day, all exits together, default 10 GB
+	ReevalEvery string         `json:"reeval_every,omitempty"` // legacy, ignored
+	Hysteresis  float64        `json:"hysteresis"`             // challenger must be this much faster, default 1.2
+	Standby     *bool          `json:"standby,omitempty"`      // keep every carrier up (instant failover), default true
+	Panel       *Panel         `json:"panel,omitempty"`
+	Forwards    []Forward      `json:"forwards,omitempty"`
+	StatusFile  string         `json:"status_file,omitempty"`
+	DNS         *CloudflareDNS `json:"dns,omitempty"` // keep a Cloudflare record on a healthy server
+}
+
+// CloudflareDNS keeps one DNS record pointed at a healthy server. The entry
+// health-checks every target and makes the record resolve to the first one
+// that is up, failing over (and back) as targets drop and recover.
+type CloudflareDNS struct {
+	Token       string   `json:"token"`                  // API token, Zone.DNS:Edit for the zone
+	Zone        string   `json:"zone"`                   // zone name, e.g. example.com
+	Record      string   `json:"record"`                 // the FQDN to steer, e.g. tunnel.example.com
+	Type        string   `json:"type,omitempty"`         // A (default) or AAAA
+	Targets     []string `json:"targets"`                // candidate server IPs, highest priority first
+	CheckPort   int      `json:"check_port,omitempty"`   // TCP port used for the health check, default 443
+	IntervalSec int      `json:"interval_sec,omitempty"` // seconds between checks, default 30
+	TTL         int      `json:"ttl,omitempty"`          // record TTL in seconds, default 60
+	Proxied     bool     `json:"proxied,omitempty"`      // orange-cloud the record
 }
 
 type Panel struct {

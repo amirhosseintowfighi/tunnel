@@ -309,6 +309,35 @@ func (s *Server) routes(api *http.ServeMux) {
 		http.SetCookie(w, &http.Cookie{Name: cookieName, Value: "", Path: "/", MaxAge: -1})
 		jsonOut(w, 200, okJSON)
 	})
+	api.Handle("GET /api/term", s.termWS())
+	api.HandleFunc("POST /api/terminal", func(w http.ResponseWriter, r *http.Request) {
+		if caller(r).Role != "admin" {
+			errOut(w, 403, errors.New("only an admin may change the web terminal"))
+			return
+		}
+		var req struct {
+			On bool `json:"on"`
+		}
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&req) != nil {
+			errOut(w, 400, errors.New("bad request"))
+			return
+		}
+		if err := s.editPanel(func(p *config.Panel) error { p.Terminal = req.On; return nil }); err != nil {
+			errOut(w, 400, err)
+			return
+		}
+		ip, _, _ := net.SplitHostPort(r.RemoteAddr)
+		s.audit.add(AuditEntry{T: time.Now().Unix(), Who: caller(r).Name, IP: ip, Action: "terminal", Status: 200, Detail: fmt.Sprintf("on=%v", req.On)})
+		s.M.logf("[panel] web terminal set on=%v by %s", req.On, caller(r).Name)
+		jsonOut(w, 200, okJSON)
+	})
+	api.HandleFunc("GET /api/dns", func(w http.ResponseWriter, r *http.Request) {
+		if st, ok := m.DNSStatus(); ok {
+			jsonOut(w, 200, map[string]any{"enabled": true, "status": st})
+		} else {
+			jsonOut(w, 200, map[string]any{"enabled": false})
+		}
+	})
 	// kept for older scripts
 	api.HandleFunc("GET /api/state", func(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, 200, map[string]any{"exits": m.States(), "settings": s.settingsView(), "now": time.Now()})
@@ -321,6 +350,7 @@ func (s *Server) routes(api *http.ServeMux) {
 			"version": s.Version, "node": m.Sys.Last(), "exits": m.Exits(), "forwards": m.Forwards(),
 			"settings": s.settingsView(), "events": m.Note.Recent(), "now": time.Now().Unix(),
 			"user": caller(r).Name, "role": caller(r).Role, "lang": or(p.Lang, "fa"), "service_uptime": int64(time.Since(m.start).Seconds()),
+			"terminal": p.Terminal,
 			"cpu_hour": cpu, "rtt_hour": rtt, "nic_today": m.sum("nic", time.Now(), time.Now()),
 			"nic_month": m.sum("nic", monthStart(time.Now()), time.Now()),
 		})

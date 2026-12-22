@@ -1,0 +1,164 @@
+// Package webterm is an optional admin terminal: it spawns a login shell on a
+// pseudo-terminal and bridges it to the browser over a WebSocket, so an
+// operator can run commands from the panel. It is OFF by default and, when the
+// panel enables it, only an authenticated admin ever reaches the handler.
+//
+// The security boundary is the panel's own auth plus the panel.Terminal flag;
+// this package assumes the caller has already checked both. The PTY is opened
+// through /dev/ptmx with golang.org/x/sys/unix, so there is no extra
+// dependency and the shell behaves like a real tty (job control, vim, htop).
+//
+//go:build linux
+
+package webterm
+
+import (
+	"encoding/json"
+	"io"
+	"os"
+	"os/exec"
+	"sync"
+	"syscall"
+
+	"golang.org/x/net/websocket"
+	"golang.org/x/sys/unix"
+)
+
+// Shell is the program the terminal runs. Overridable for tests.
+var Shell = "/bin/bash"
+
+// clientMsg is what the browser sends: either keystrokes (D) or a resize (R/C).
+type clientMsg struct {
+	D string `json:"d,omitempty"` // data typed by the user
+	R uint16 `json:"r,omitempty"` // rows (with C, a resize)
+	C uint16 `json:"c,omitempty"` // cols
+}
+
+// startPTY starts cmd attached to a new pseudo-terminal and returns the master.
+func startPTY(cmd *exec.Cmd) (*os.File, error) {
+	ptmx, err := os.OpenFile("/dev/ptmx", os.O_RDWR, 0)
+	if err != nil {
+		return nil, err
+	}
+	if err := unix.IoctlSetPointerInt(int(ptmx.Fd()), unix.TIOCSPTLCK, 0); err != nil {
+		ptmx.Close()
+		return nil, err
+	}
+	n, err := unix.IoctlGetInt(int(ptmx.Fd()), unix.TIOCGPTN)
+	if err != nil {
+		ptmx.Close()
+		return nil, err
+	}
+	slave, err := os.OpenFile(ptsName(n), os.O_RDWR|syscall.O_NOCTTY, 0)
+	if err != nil {
+		ptmx.Close()
+		return nil, err
+	}
+	defer slave.Close()
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}
+	if err := cmd.Start(); err != nil {
+		ptmx.Close()
+		return nil, err
+	}
+	return ptmx, nil
+}
+
+func ptsName(n int) string {
+	return "/dev/pts/" + itoa(n)
+}
+
+func itoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	var b [12]byte
+	i := len(b)
+	for n > 0 {
+		i--
+		b[i] = byte('0' + n%10)
+		n /= 10
+	}
+	return string(b[i:])
+}
+
+func setSize(f *os.File, rows, cols uint16) {
+	if rows == 0 || cols == 0 {
+		return
+	}
+	_ = unix.IoctlSetWinsize(int(f.Fd()), unix.TIOCSWINSZ, &unix.Winsize{Row: rows, Col: cols})
+}
+
+// Handler returns a websocket.Handler that runs one shell session. The caller
+// must authenticate the request (admin only) before serving it.
+func Handler(logf func(string, ...any)) websocket.Handler {
+	return func(ws *websocket.Conn) {
+		defer ws.Close()
+		cmd := exec.Command(Shell, "-l")
+		cmd.Env = append(os.Environ(), "TERM=xterm-256color")
+		ptmx, err := startPTY(cmd)
+		if err != nil {
+			if logf != nil {
+				logf("webterm: %v", err)
+			}
+			return
+		}
+		defer ptmx.Close()
+		defer func() {
+			if cmd.Process != nil {
+				cmd.Process.Kill()
+			}
+			cmd.Wait()
+		}()
+
+		var once sync.Once
+		stop := make(chan struct{})
+		done := func() { once.Do(func() { close(stop) }) }
+
+		// pty -> browser (binary frames)
+		go func() {
+			buf := make([]byte, 32*1024)
+			for {
+				n, err := ptmx.Read(buf)
+				if n > 0 {
+					if werr := websocket.Message.Send(ws, buf[:n]); werr != nil {
+						break
+					}
+				}
+				if err != nil {
+					break
+				}
+			}
+			done()
+		}()
+
+		// browser -> pty (JSON control + data frames)
+		go func() {
+			for {
+				var raw []byte
+				if err := websocket.Message.Receive(ws, &raw); err != nil {
+					break
+				}
+				var m clientMsg
+				if json.Unmarshal(raw, &m) == nil && (m.D != "" || (m.R != 0 && m.C != 0)) {
+					if m.R != 0 && m.C != 0 {
+						setSize(ptmx, m.R, m.C)
+					}
+					if m.D != "" {
+						if _, err := io.WriteString(ptmx, m.D); err != nil {
+							break
+						}
+					}
+					continue
+				}
+				// not a control message: treat the frame as raw keystrokes
+				if _, err := ptmx.Write(raw); err != nil {
+					break
+				}
+			}
+			done()
+		}()
+
+		<-stop
+	}
+}

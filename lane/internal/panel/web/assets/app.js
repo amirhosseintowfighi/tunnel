@@ -20,7 +20,10 @@ const I18N = {
     manual_failback: 'برگشت دستی: بعد از جابه‌جایی، روی خروجی رزرو بماند تا خودم برگردانم', failback_now: 'برگرداندن به خروجی اول',
     ms_active: 'فعال', ms_ready: 'آماده', ms_standby: 'رزرو', ms_drain: 'در حال تخلیه', ms_full: 'پر', ms_down: 'قطع', conns: 'اتصال',
     drain: 'تخلیه', resume: 'ادامه', make_standby: 'رزرو کن', make_normal: 'عادی کن', drain_hint: 'تخلیه: این خروجی اتصال تازه نمی‌گیرد و اتصال‌های باز تمام می‌شوند؛ برای تعمیر سرور بدون قطع کاربرها.',
-    dash: 'نمای کلی', exits: 'خروجی‌ها', ports: 'پورت‌ها', stats: 'آمار', speed: 'تست سرعت', commands: 'دستورها', settings: 'تنظیمات', logs: 'گزارش‌ها', more: 'بیشتر',
+    dash: 'نمای کلی', exits: 'خروجی‌ها', ports: 'پورت‌ها', stats: 'آمار', speed: 'تست سرعت', commands: 'دستورها', terminal: 'ترمینال', settings: 'تنظیمات', logs: 'گزارش‌ها', more: 'بیشتر',
+    terminal_sub: 'یک پوسته روی همین سرور، داخل مرورگر. فقط برای مدیر؛ از تنظیمات، سیستم قابل روشن/خاموش کردن است.',
+    term_connect: 'در حال اتصال…', term_closed: 'نشست بسته شد', term_reconnect: 'اتصال دوباره',
+    term_card: 'ترمینال وب', term_card_hint: 'یک پوسته‌ی کامل روی این سرور داخل مرورگر، فقط برای مدیر. پیش‌فرض خاموش است؛ فقط وقتی لازم دارید روشنش کنید.', term_on: 'روشن کردن ترمینال', term_off: 'خاموش کردن ترمینال', term_is_on: 'ترمینال روشن است',
     live: 'زنده', paused: 'متوقف', pause_live: 'توقف به‌روزرسانی زنده', resume_live: 'ادامه‌ی به‌روزرسانی زنده', theme: 'تم روشن/تیره', lang_switch: 'English', signout: 'خروج',
     signin: 'ورود', username: 'نام کاربری', password: 'رمز عبور', login_sub: 'پنل مدیریت تانل‌ها',
     dash_sub: 'ترافیک این سرور الان از کدام خروجی می‌رود.',
@@ -123,7 +126,10 @@ const I18N = {
     manual_failback: 'Manual failback: after a switch, stay on the standby exit until I move it back', failback_now: 'Go back to the first exit',
     ms_active: 'active', ms_ready: 'ready', ms_standby: 'standby', ms_drain: 'draining', ms_full: 'full', ms_down: 'down', conns: 'Connections',
     drain: 'Drain', resume: 'Resume', make_standby: 'Make standby', make_normal: 'Make normal', drain_hint: 'Drain: the exit takes no new connections while open ones finish; for server maintenance without cutting users.',
-    dash: 'Overview', exits: 'Exits', ports: 'Ports', stats: 'Statistics', speed: 'Speed test', commands: 'Commands', settings: 'Settings', logs: 'Logs', more: 'More',
+    dash: 'Overview', exits: 'Exits', ports: 'Ports', stats: 'Statistics', speed: 'Speed test', commands: 'Commands', terminal: 'Terminal', settings: 'Settings', logs: 'Logs', more: 'More',
+    terminal_sub: 'A shell on this server, in your browser. Admin only; turn it on or off under Settings, System.',
+    term_connect: 'connecting…', term_closed: 'session closed', term_reconnect: 'Reconnect',
+    term_card: 'Web terminal', term_card_hint: 'A full shell on this server in your browser, admin only. Off by default; turn it on only while you need it.', term_on: 'Turn on terminal', term_off: 'Turn off terminal', term_is_on: 'Terminal is on',
     live: 'Live', paused: 'Paused', pause_live: 'Pause live updates', resume_live: 'Resume live updates', theme: 'Light/dark theme', lang_switch: 'فارسی', signout: 'Sign out',
     signin: 'Sign in', username: 'Username', password: 'Password', login_sub: 'Tunnel control panel',
     dash_sub: 'Where this server’s traffic is going right now.',
@@ -226,6 +232,7 @@ const ICONS = {
   stats: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   speed: '<path d="M12 14l4-5"/><path d="M3.5 18a9 9 0 1 1 17 0"/>',
   commands: '<path d="m5 8 4 4-4 4M12 17h7"/>',
+  terminal: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="m6 9 3 3-3 3M13 15h5"/>',
   servers: '<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
   logs: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/>',
@@ -325,7 +332,7 @@ const S = { ov: null, live: true, page: 'dash', timer: null, drawer: null, modal
 const routeVar = name => { const i = (S.ov?.exits || []).findIndex(e => e.name === name); return `var(--r${(i < 0 ? 0 : i) % 6})`; };
 const exitLabel = e => e?.label || e?.name || '';
 const exitByName = n => (S.ov?.exits || []).find(e => e.name === n);
-const PAGES = ['dash', 'exits', 'ports', 'stats', 'speed', 'servers', 'commands', 'settings', 'logs'];
+const PAGES = ['dash', 'exits', 'ports', 'stats', 'speed', 'servers', 'commands', 'terminal', 'settings', 'logs'];
 
 /* ---------------------------------------------------------------- login */
 function showLogin() {
@@ -380,7 +387,8 @@ function toggleTheme() {
 
 /* ---------------------------------------------------------------- shell */
 function shell() {
-  const nav = PAGES.filter(p => p !== 'servers' || (S.ov?.role || 'admin') === 'admin').map(p => `<a href="#/${p}" data-p="${p}">${icon(p)}<span>${t(p)}</span><span class="count" data-count="${p}"></span></a>`).join('');
+  const admin = (S.ov?.role || 'admin') === 'admin';
+  const nav = PAGES.filter(p => (p !== 'servers' || admin) && (p !== 'terminal' || (admin && S.ov?.terminal))).map(p => `<a href="#/${p}" data-p="${p}">${icon(p)}<span>${t(p)}</span><span class="count" data-count="${p}"></span></a>`).join('');
   const tabs = ['dash', 'exits', 'ports', 'stats'].map(p => `<a href="#/${p}" data-p="${p}">${icon(p)}<span>${t(p)}</span></a>`).join('') +
     `<a href="#" id="moreBtn">${icon('more')}<span>${t('more')}</span></a>`;
   $('#root').innerHTML = `
@@ -454,7 +462,7 @@ function paint(force) {
   const fn = PAGEFN[S.page] || PAGEFN.dash;
   const keepScroll = window.scrollY;
   if (force || !busy() || !main.contains(document.activeElement)) {
-    if (!(S.page === 'settings' && !force) && !(S.page === 'logs' && !force)) {
+    if (!(S.page === 'settings' && !force) && !(S.page === 'logs' && !force) && !(S.page === 'terminal' && !force)) {
       main.innerHTML = fn.html();
       fn.bind?.(main);
       window.scrollTo(0, keepScroll);
@@ -473,6 +481,7 @@ async function refresh() {
 function go() {
   const p = (location.hash.match(/^#\/(\w+)/) || [])[1];
   S.page = PAGES.includes(p) ? p : 'dash';
+  if (S.page !== 'terminal' && window.Term) window.Term.close();
   closeOverlay();
   PAGEFN[S.page]?.enter?.();
   paint(true);

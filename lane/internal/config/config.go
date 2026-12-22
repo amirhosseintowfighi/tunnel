@@ -253,7 +253,8 @@ type Panel struct {
 	// self-signed one still answers for the IP address.
 	Domain    string   `json:"domain,omitempty"`
 	ACMEEmail string   `json:"acme_email,omitempty"`
-	Remotes   []Remote `json:"remotes,omitempty"` // other FastLane panels to watch
+	Remotes   []Remote `json:"remotes,omitempty"`  // other FastLane panels to watch
+	Terminal  bool     `json:"terminal,omitempty"` // admin-only web shell (off by default)
 }
 
 // User is an extra panel account. A viewer can look but not change anything.

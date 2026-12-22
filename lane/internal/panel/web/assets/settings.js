@@ -293,6 +293,9 @@ const SECS = {
           ${u?.available ? `<p style="margin:0">${t('update_avail', esc(u.latest))}</p><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" id="yup">${t('update_now')}</button></div><p class="mute" style="margin:0">${t('update_safe')} ${t('update_or')}</p><div class="code"><code>sudo fastlane update</code><button class="iconbtn" data-copy="sudo fastlane update">${icon('copy')}</button></div>` : u && !u.error ? `<p class="msg ok" style="margin:0">${t('up_to_date')}</p>` : u?.error ? `<p class="msg err" style="margin:0">${esc(u.error)}</p>` : ''}
           ${SECS.system.log ? `<pre class="ulog ltr">${esc(SECS.system.log.join('\n'))}</pre>` : ''}
           <div><button class="btn" id="yu">${t('check_update')}</button></div>`) +
+        card(t('term_card'), `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <button class="btn ${S.ov.terminal ? 'danger' : 'pri'}" id="ytt">${icon('terminal')}${S.ov.terminal ? t('term_off') : t('term_on')}</button>
+          ${S.ov.terminal ? `<span class="msg ok">${t('term_is_on')}</span>` : ''}</div>`, t('term_card_hint')) +
         card(t('restart_service'), `<div><button class="btn danger" id="yr">${icon('restart')}${t('restart_service')}</button></div>`);
     },
     bind(r) {
@@ -316,13 +319,93 @@ const SECS = {
         };
         setTimeout(tick, 1500);
       });
+      $('#ytt', r) && ($('#ytt', r).onclick = async () => {
+        const on = !S.ov.terminal;
+        if (on && !(await confirmBox(t('term_card_hint'), t('term_on')))) return;
+        try { await post('terminal', { on }); } catch (e) { return toast(e.message, true); }
+        S.ov.terminal = on; toast(on ? t('term_is_on') : t('term_off')); paint(true);
+      });
       $('#yr', r).onclick = async () => { if (await confirmBox(t('restart_q'), t('restart_service'), true)) { await post('system/restart').catch(() => {}); toast(t('restarting')); setTimeout(() => location.reload(), 7000); } };
     },
   },
 };
 
+/* --------------------------------------------------------------- terminal */
+/* An admin web shell: xterm.js (self-hosted under assets/vendor) over a
+   WebSocket to /api/term. The vendor scripts load lazily the first time the
+   page opens, so the main bundle stays small. */
+let _xtermLoading = null;
+function loadXterm() {
+  if (window.Terminal && window.FitAddon) return Promise.resolve();
+  if (_xtermLoading) return _xtermLoading;
+  const css = document.createElement('link');
+  css.rel = 'stylesheet'; css.href = 'assets/vendor/xterm.css';
+  document.head.appendChild(css);
+  const load = src => new Promise((ok, no) => {
+    const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => no(new Error('load ' + src));
+    document.head.appendChild(s);
+  });
+  _xtermLoading = load('assets/vendor/xterm.js').then(() => load('assets/vendor/addon-fit.js'));
+  return _xtermLoading;
+}
+
+const Term = {
+  html() {
+    return head(t('terminal'), t('terminal_sub'),
+      `<button class="btn" id="termReconnect" hidden>${icon('restart')}${t('term_reconnect')}</button>`) +
+      `<section class="panel"><div class="body"><div id="termstat" class="muted" style="margin-bottom:8px">${t('term_connect')}</div>
+        <div id="term" style="height:68vh;width:100%"></div></div></section>`;
+  },
+  bind(main) {
+    const stat = $('#termstat', main), host = $('#term', main), btn = $('#termReconnect', main);
+    const ctl = { ws: null, term: null, fit: null, dead: false };
+    window.Term && window.Term.close && window.Term.close();
+
+    const connect = () => {
+      btn.hidden = true; stat.textContent = t('term_connect'); stat.style.display = '';
+      const u = new URL('api/term', location.href.split('#')[0]);
+      u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:';
+      const ws = new WebSocket(u.href); ws.binaryType = 'arraybuffer'; ctl.ws = ws;
+      ws.onopen = () => { stat.style.display = 'none'; ctl.term.focus(); sendSize(); };
+      ws.onmessage = e => ctl.term.write(typeof e.data === 'string' ? e.data : new Uint8Array(e.data));
+      ws.onclose = () => { if (ctl.dead) return; stat.style.display = ''; stat.textContent = t('term_closed'); btn.hidden = false; };
+      ws.onerror = () => { try { ws.close(); } catch (e) {} };
+    };
+    const sendSize = () => {
+      if (!ctl.fit || !ctl.ws || ctl.ws.readyState !== 1) return;
+      try { ctl.fit.fit(); } catch (e) {}
+      ctl.ws.send(JSON.stringify({ r: ctl.term.rows, c: ctl.term.cols }));
+    };
+    const onResize = () => sendSize();
+
+    loadXterm().then(() => {
+      if (ctl.dead) return;
+      const Fit = window.FitAddon.FitAddon || window.FitAddon;
+      ctl.term = new window.Terminal({ cursorBlink: true, fontSize: 13, fontFamily: 'ui-monospace,Menlo,Consolas,monospace', theme: { background: '#0b0f17' } });
+      ctl.fit = new Fit();
+      ctl.term.loadAddon(ctl.fit);
+      ctl.term.open(host);
+      try { ctl.fit.fit(); } catch (e) {}
+      ctl.term.onData(d => { if (ctl.ws && ctl.ws.readyState === 1) ctl.ws.send(JSON.stringify({ d })); });
+      window.addEventListener('resize', onResize);
+      connect();
+    }).catch(() => { stat.textContent = 'xterm.js failed to load'; });
+
+    btn.onclick = connect;
+    window.Term = {
+      close() {
+        ctl.dead = true;
+        window.removeEventListener('resize', onResize);
+        try { ctl.ws && ctl.ws.close(); } catch (e) {}
+        try { ctl.term && ctl.term.dispose(); } catch (e) {}
+        if (window.Term === this) window.Term = null;
+      },
+    };
+  },
+};
+
 /* ---------------------------------------------------------------- wiring */
-const PAGEFN = { dash: Dash, exits: Exits, ports: Ports, stats: Stats, speed: Speed, servers: Servers, commands: Commands, settings: Settings, logs: Logs };
+const PAGEFN = { dash: Dash, exits: Exits, ports: Ports, stats: Stats, speed: Speed, servers: Servers, commands: Commands, terminal: Term, settings: Settings, logs: Logs };
 // check for a new release once per session, quietly
 setTimeout(async () => { if (S.ov) { try { S.update = await api('update'); } catch (e) {} } }, 4000);
 start();

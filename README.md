@@ -277,10 +277,18 @@ you out of SSH.
 | 16 | `ssh` | a **pool of SSH connections** (OpenSSH banner, pinned host key); the tunnel's packets are spread across the pool | TCP (SSH) |
 | 17 | `6to4` | GRE over a private IPv6 carried in **IP protocol 41** — for paths that drop 47 but pass 41 | IP proto 41 |
 | 18 | `4in6` | GRE between the two servers' **public IPv6** addresses — when the IPv4 path is blocked | IP proto 47 over IPv6 |
+| 19 | `xray` | the FastLane stack tunnelled over **Xray VLESS + Reality**, so the link looks like an ordinary HTTPS visit to a borrowed SNI; Xray-core is fetched on demand and checked against a pinned SHA-256 | TCP 443 |
+| 20 | `frp` | the FastLane stack over one TCP stream carried by **frp** (fast reverse proxy), fetched on demand | TCP |
+| 21 | `backhaul` | the FastLane stack over **Backhaul**, a reverse tunnel tuned for Iran-abroad links, fetched on demand | TCP |
 
 Carriers 14–16 need the entry's public IPv4 (the exit addresses its return packets to it); the wizard asks.
 `fastlane-spoof` only works where the servers' provider lets them send packets with a forged source address, and
 `6to4` / `4in6` need the `sit` / `ip6gre` kernel modules and (for `4in6`) a public IPv6 on both servers.
+`xray`, `frp` and `backhaul` run an external program per carrier: FastLane still frames and encrypts its own
+packets inside, so the external program is only camouflage/transport, never the security boundary. The binaries
+are downloaded once into `/usr/local/lib/fastlane/bin`, each verified against a pinned SHA-256, and never bundled.
+For `xray`, pick a disguise site (Reality SNI) that is reachable from Iran, supports TLS 1.3 + HTTP/2 and is
+unrelated to you — find one with `fastlane sni-scan`.
 
 **Which ones to pick for Iran?** Offer several. The entry keeps them all up and uses whichever works.
 * Public measurements of Iranian networks suggest that plain UDP and TLS often get cut after a short time,
@@ -406,8 +414,22 @@ From v1.1.0 the panel is new: Persian and English, dark and light, and it works 
   * **backup**: download the configuration as JSON and **restore** it; **automatic backups** every few hours or days,
     kept on the server (you choose how many), optionally **encrypted** with a password (AES-256-GCM)
     and **sent to Telegram**;
-  * system: network tuning (BBR, buffers), **update now** (see [Day-to-day management](#13-day-to-day-management)), service restart.
+  * system: network tuning (BBR, buffers), **update now** (see [Day-to-day management](#13-day-to-day-management)), service restart,
+    and the optional **web terminal** toggle (below).
 * **Logs:** the latest log lines.
+
+**Cloudflare DNS failover (optional).** The entry can keep one Cloudflare DNS record pointed at a server that is
+actually up. Give it an API token scoped to *Zone.DNS\:Edit*, the zone, the record (e.g. `tunnel.example.com`) and a
+priority-ordered list of candidate server IPs; the entry health-checks each one (a TCP dial, default `:443`) and
+makes the record resolve to the highest-priority target that answers, failing over when it drops and back when it
+recovers. It stays on the current target while that target is healthy, so it does not flap. Set it up in the entry
+wizard (it verifies the token against the live API before saving), or under `dns` in the config file.
+
+**Web terminal (optional, off by default).** An admin-only shell on the entry, in the browser, for when you would
+otherwise reach for SSH. Turn it on in *Settings → System*; a new *Terminal* page then appears for admins. Only an
+authenticated admin can open it — viewer accounts and API tokens cannot — it runs over a WebSocket on the panel's
+own HTTPS with a same-origin check, and it is served by a real pseudo-terminal, so `vim`, `htop` and job control
+work. Leave it off unless you need it.
 
 **Telegram bot** (from v1.2.0). In *Settings → Notifications*, give the bot token from @BotFather and turn on
 *Interactive bot*. Then press *Make pairing code* (admin or viewer) and send `/pair CODE` to your bot in a private chat;
@@ -471,6 +493,7 @@ sudo fastlane panel-passwd && sudo systemctl restart fastlane
 | `fastlane update [-version vX.Y.Z] [-y]` | both | installs a release after checking it against the release's `SHA256SUMS`, restarts the service, and puts the old version back if the new one does not stay up |
 | `fastlane update -rollback` | both | puts back the version kept by the last update |
 | `fastlane spoof-scan recv` / `send -to IP -ips LIST` | both | find which forged source addresses a path passes, to set up the `fastlane-spoof` carrier (run `recv` on one server, `send` on the other, then swap) |
+| `fastlane sni-scan [hosts...] [-f FILE] [-ok]` | both | test hosts for use as the `xray` carrier's Reality disguise SNI (TLS 1.3 + HTTP/2 + a valid public certificate); with no hosts it scans a built-in list of common foreign CDNs |
 | `fastlane uninstall [-y] [-keep-config]` | both | removes FastLane from this server (see [Uninstall](#uninstall)) |
 | `fastlane version` | both | prints the version |
 
@@ -692,3 +715,15 @@ The release bundles these programs, built from the pinned submodules in `lane/th
 
 Their license texts are installed in `/usr/local/share/doc/fastlane/LICENSES/`. FastLane runs them as separate
 programs.
+
+The `xray`, `frp` and `backhaul` carriers download their program on demand (verified against a pinned SHA-256),
+rather than bundling it:
+
+| Program | License | Source |
+|---|---|---|
+| Xray-core | MPL-2.0 | https://github.com/XTLS/Xray-core |
+| frp | Apache-2.0 | https://github.com/fatedier/frp |
+| Backhaul | AGPL-3.0 | https://github.com/Musixal/Backhaul |
+
+The web terminal uses **xterm.js** (MIT, https://github.com/xtermjs/xterm.js), vendored under
+`lane/internal/panel/web/assets/vendor/` and served by the panel.

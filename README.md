@@ -372,7 +372,7 @@ From v1.1.0 the panel is new: Persian and English, dark and light, and it works 
     speed cap, maximum connections, maximum client IPs at once, pause; **Renew** adds days and can start a new period;
   * when traffic runs out or the date passes, the port closes by itself, and a notification is sent;
   * daily traffic chart and a CSV download for each port;
-  * **pools** (from v1.2.0): one port served by several exits at once. Choose how new connections are shared:
+  * **pools** (from v1.1.0): one port served by several exits at once. Choose how new connections are shared:
     * *failover*: the first healthy exit by priority; *manual failback* keeps traffic on the backup until you move it back;
     * *balance*: shared by weight; *sticky*: one client IP always lands on the same exit;
     * *latency*: the exit with the lowest ping; *least*: the exit with the fewest open connections.
@@ -387,14 +387,14 @@ From v1.1.0 the panel is new: Persian and English, dark and light, and it works 
   History is kept in `/var/lib/fastlane` and survives restarts (minute detail for 24 hours, hourly for 90 days, daily for 3 years).
 * **Speed test:** choose an exit, a tunnel (or the active one), 5–30 seconds per direction and 1–32 connections;
   a live gauge and chart; the first seconds (TCP warm-up) are left out of the result. **Compare all tunnels** tests each in turn.
-* **Diagnose** (a tab on every exit, from v1.2.0): checks the exit end to end for 10 seconds to 5 minutes and says
+* **Diagnose** (a tab on every exit, from v1.1.0): checks the exit end to end for 10 seconds to 5 minutes and says
   what is wrong in plain words:
   * ping stability through the tunnel, with a chart of every sample (lost pings in red);
   * the largest packet that passes the tunnel (Don't Fragment set);
   * the difference between the two servers' clocks (TLS tunnels and two-step codes need them close);
   * each forwarded TCP service on the exit, reached through the tunnel: open, nothing listening, or no answer;
   * the route to the exit's public address.
-* **Servers** (from v1.2.0): watch your other FastLane panels from this one. Add each with its address and a
+* **Servers** (from v1.1.0): watch your other FastLane panels from this one. Add each with its address and a
   read-only API token; you see reachability, healthy exits, ports, traffic, CPU and memory, and the version,
   and get an alert when a server stops answering. The certificate seen when a server is added is pinned.
 * **Commands:** the useful shell commands, ready to copy.
@@ -433,7 +433,7 @@ authenticated admin can open it — viewer accounts and API tokens cannot — it
 own HTTPS with a same-origin check, and it is served by a real pseudo-terminal, so `vim`, `htop` and job control
 work. Leave it off unless you need it.
 
-**Telegram bot** (from v1.2.0). In *Settings → Notifications*, give the bot token from @BotFather and turn on
+**Telegram bot** (from v1.1.0). In *Settings → Notifications*, give the bot token from @BotFather and turn on
 *Interactive bot*. Then press *Make pairing code* (admin or viewer) and send `/pair CODE` to your bot in a private chat;
 a code works once, for 15 minutes. Paired accounts can:
 * `/status`, `/exits`, `/ports`, `/logs` (or the buttons of `/menu`);
@@ -444,7 +444,7 @@ a code works once, for 15 minutes. Paired accounts can:
 Everything the bot does goes through the panel API as that account, so viewers stay read-only and the activity log
 records it. **If Telegram is blocked** on the Iran server, choose the route *Automatic* (default) or *Through a tunnel*:
 the bot and the alerts then reach `api.telegram.org` through an exit. The exit relays only to `api.telegram.org:443`,
-and only for connections that arrive through the tunnel. The exit must run v1.2.0 or later for this.
+and only for connections that arrive through the tunnel. The exit must run v1.1.0 or later for this.
 
 **Prometheus:** `GET /metrics` with any API token (`Authorization: Bearer fl_…`) gives CPU, memory, load, each exit's
 state and rate, each tunnel's ping, and each port's traffic and state.
@@ -549,7 +549,7 @@ sudo fastlane update
 ```
 It downloads the latest release, checks it against `SHA256SUMS`, installs it, restarts the service, and if the new
 version does not stay running for 15 seconds, puts the old one back by itself. The panel's *Settings → System → Update now*
-does the same. Versions before v1.2.0 do not have `fastlane update`; upgrade them once with the installer:
+does the same. Versions before v1.1.0 do not have `fastlane update`; upgrade them once with the installer:
 ```bash
 curl -fsSL https://github.com/amirhosseintowfighi/tunnel/releases/latest/download/install.sh | sudo sh
 sudo systemctl restart fastlane

@@ -20,7 +20,7 @@ import (
 // and puts the old version back if the new one does not stay up.
 func cmdUpdate(args []string) {
 	fs := flag.NewFlagSet("update", flag.ExitOnError)
-	ver := fs.String("version", "", "release to install, like v1.2.0 (default: the latest)")
+	ver := fs.String("version", "", "release to install, like v1.1.0 (default: the latest)")
 	yes := fs.Bool("y", false, "do not ask")
 	force := fs.Bool("force", false, "install even if it is the version running now")
 	logPath := fs.String("log", "", "also append progress to this file")

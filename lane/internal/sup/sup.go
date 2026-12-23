@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -270,7 +271,22 @@ func (s *Sup) slotByName(n string) *slot {
 // Bring starts a carrier and waits (max 20s) until traffic passes through it.
 func Bring(ctx context.Context, e config.Exit, c config.Carrier, logf carrier.Logf) (*carrier.Handle, CState) {
 	st := CState{Name: c.Name, Proto: c.Proto, Wire: c.Wire, CheckedAt: time.Now()}
-	h, err := carrier.StartClient(ctx, e, c, logf)
+	var mu sync.Mutex
+	last := "" // what the carrier said last: the reason when it does not work
+	why := func(s string) string {
+		mu.Lock()
+		defer mu.Unlock()
+		if last == "" {
+			return s
+		}
+		return s + ": " + last
+	}
+	h, err := carrier.StartClient(ctx, e, c, func(f string, a ...any) {
+		mu.Lock()
+		last = strings.TrimPrefix(fmt.Sprintf(f, a...), "["+e.Name+"/"+c.Name+"] ")
+		mu.Unlock()
+		logf(f, a...)
+	})
 	if err != nil {
 		st.Note = err.Error()
 		return nil, st
@@ -284,12 +300,12 @@ func Bring(ctx context.Context, e config.Exit, c config.Carrier, logf carrier.Lo
 		}
 		select {
 		case <-h.Done:
-			st.Note = "carrier exited"
+			st.Note = why("carrier exited")
 			return h, st
 		case <-time.After(500 * time.Millisecond):
 		}
 	}
-	st.Note = "no reply through tunnel within 20s"
+	st.Note = why("no reply through tunnel within 20s")
 	return h, st
 }
 

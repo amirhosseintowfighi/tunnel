@@ -17,7 +17,7 @@ var Catalog = []Template{
 	// fastlane used to default to UDP 5353, the mDNS port, which many providers
 	// rate-limit because it is abused for DDoS reflection; a random high port avoids that.
 	{Name: "fastlane", Short: "fl", Proto: "fastlane", Wire: "udp", Port: 5353, RandomPort: true, Recommended: true,
-		Desc: "FastLane: UDP + DTLS + KCP + FEC + TUN"},
+		Desc: "FastLane: UDP + DTLS + error correction that follows the loss of the path"},
 	{Name: "fastlane-dns", Short: "fldns", Proto: "fastlane", Wire: "dns", Port: 53, Recommended: true,
 		Desc: "FastLane stack, every datagram a valid DNS message on UDP/53"},
 	{Name: "fastlane-icmp", Short: "flicmp", Proto: "fastlane", Wire: "icmp", Recommended: false,

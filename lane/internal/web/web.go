@@ -26,7 +26,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	utls "github.com/refraction-networking/utls"
@@ -82,7 +81,17 @@ func NewCert(host string) (tls.Certificate, string, error) {
 }
 
 // PumpOpts tunes Pump. Zero values disable keepalive/idle handling.
-type PumpOpts struct{ Keepalive, Idle time.Duration }
+type PumpOpts struct {
+	Keepalive, Idle time.Duration
+	onHello         func() // the peer supports pools (see pool.go)
+}
+
+// maxBatch is how much Pump puts into one write (and one TLS record).
+const maxBatch = 15 << 10
+
+func frame(f, p []byte) []byte {
+	return append(binary.BigEndian.AppendUint16(f, uint16(len(p))), p...)
+}
 
 // Pump moves length-prefixed IP packets between the stream and the device.
 // A zero-length frame is a keepalive.
@@ -92,24 +101,7 @@ func Pump(ctx context.Context, c net.Conn, br *bufio.Reader, dev tun.Device, o .
 		opt = o[0]
 	}
 	errc := make(chan error, 3)
-	var in <-chan []byte
-	if pk, ok := dev.(tun.Packeter); ok {
-		in = pk.Packets()
-	} else {
-		ch := make(chan []byte, 64)
-		go func() {
-			buf := make([]byte, 65536)
-			for {
-				n, err := dev.Read(buf)
-				if err != nil {
-					close(ch)
-					return
-				}
-				ch <- append([]byte(nil), buf[:n]...)
-			}
-		}()
-		in = ch
-	}
+	in := packetsOf(ctx, dev)
 	var ka <-chan time.Time
 	if opt.Keepalive > 0 {
 		t := time.NewTicker(opt.Keepalive)
@@ -119,21 +111,32 @@ func Pump(ctx context.Context, c net.Conn, br *bufio.Reader, dev tun.Device, o .
 	stop := make(chan struct{})
 	defer close(stop)
 	go func() {
+		f := make([]byte, 0, maxBatch+4096)
 		for {
-			var f []byte
+			f = f[:0]
 			select {
 			case <-stop:
 				return
 			case <-ka:
-				f = []byte{0, 0}
+				f = append(f, 0, 0)
 			case p, ok := <-in:
 				if !ok {
 					errc <- io.EOF
 					return
 				}
-				f = make([]byte, 2+len(p))
-				binary.BigEndian.PutUint16(f, uint16(len(p)))
-				copy(f[2:], p)
+				f = frame(f, p)
+			more: // send what else is waiting in the same write
+				for len(f) < maxBatch-2048 {
+					select {
+					case p, ok := <-in:
+						if !ok {
+							break more
+						}
+						f = frame(f, p)
+					default:
+						break more
+					}
+				}
 			}
 			if _, err := c.Write(f); err != nil {
 				errc <- err
@@ -162,6 +165,14 @@ func Pump(ctx context.Context, c net.Conn, br *bufio.Reader, dev tun.Device, o .
 				errc <- err
 				return
 			}
+			if n == helloLen {
+				if _, ok := helloID(buf[:n]); ok {
+					if opt.onHello != nil {
+						opt.onHello()
+					}
+					continue
+				}
+			}
 			dev.Write(buf[:n])
 		}
 	}()
@@ -175,29 +186,6 @@ func Pump(ctx context.Context, c net.Conn, br *bufio.Reader, dev tun.Device, o .
 	}
 }
 
-// Latest hands out session contexts of which only the newest stays alive: when
-// the other side reconnects, the session it left behind must stop at once, or
-// it keeps taking packets off the shared device and sending them nowhere.
-type Latest struct {
-	ctx  context.Context
-	mu   sync.Mutex
-	prev context.CancelFunc
-}
-
-func NewLatest(ctx context.Context) *Latest { return &Latest{ctx: ctx} }
-
-// Next ends the previous session and returns the context of a new one.
-func (l *Latest) Next() (context.Context, context.CancelFunc) {
-	c, cancel := context.WithCancel(l.ctx)
-	l.mu.Lock()
-	if l.prev != nil {
-		l.prev()
-	}
-	l.prev = cancel
-	l.mu.Unlock()
-	return c, cancel
-}
-
 const decoy = `<!doctype html><html><head><title>Welcome to nginx!</title></head><body><h1>Welcome to nginx!</h1><p>If you see this page, the nginx web server is successfully installed and working.</p></body></html>`
 
 // Serve accepts TLS connections on l. Anything that is not a valid tunnel
@@ -207,7 +195,7 @@ func Serve(ctx context.Context, l net.Listener, cert tls.Certificate, secret []b
 	stop := context.AfterFunc(ctx, func() { l.Close() })
 	defer stop()
 	defer l.Close()
-	last := NewLatest(ctx)
+	pools := NewPools(ctx, dev, popts)
 	for {
 		c, err := tl.Accept()
 		if err != nil {
@@ -230,18 +218,24 @@ func Serve(ctx context.Context, l net.Listener, cert tls.Certificate, secret []b
 			fmt.Fprint(c, "HTTP/1.1 200 OK\r\nServer: nginx\r\nContent-Type: application/octet-stream\r\nConnection: close\r\n\r\n")
 			c.SetDeadline(time.Time{})
 			logf("web session from %s", c.RemoteAddr())
-			sctx, end := last.Next()
-			defer end()
-			Pump(sctx, c, br, dev, popts)
+			pools.Serve(c, br)
 		}()
 	}
 }
 
-// Dial connects with a Chrome ClientHello, verifies the pinned cert and runs the stream.
-func Dial(ctx context.Context, addr, sni, pin string, secret []byte, dev tun.Device) error {
+// Dial keeps a pool of connections to addr and runs the stream over them until
+// ctx ends.
+func Dial(ctx context.Context, addr, sni, pin string, secret []byte, dev tun.Device, logf func(string, ...any)) {
+	DialPool(ctx, PoolSize, func(ctx context.Context) (net.Conn, *bufio.Reader, error) {
+		return dialOne(ctx, addr, sni, pin, secret)
+	}, dev, popts, logf)
+}
+
+// dialOne connects with a Chrome ClientHello and verifies the pinned cert.
+func dialOne(ctx context.Context, addr, sni, pin string, secret []byte) (net.Conn, *bufio.Reader, error) {
 	raw, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "tcp", addr)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	// A filter may let the TCP connection open and then drop everything; without
 	// a deadline the carrier would wait for the answer for ever.
@@ -263,7 +257,7 @@ func Dial(ctx context.Context, addr, sni, pin string, secret []byte, dev tun.Dev
 	}, utls.HelloChrome_Auto)
 	if err = uc.HandshakeContext(ctx); err != nil {
 		raw.Close()
-		return err
+		return nil, nil, err
 	}
 	fmt.Fprintf(uc, "GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36\r\nAccept: */*\r\nCookie: sid=%s\r\n\r\n",
 		Path, sni, token(secret, time.Now().Unix()))
@@ -271,12 +265,12 @@ func Dial(ctx context.Context, addr, sni, pin string, secret []byte, dev tun.Dev
 	resp, err := http.ReadResponse(br, nil)
 	if err != nil {
 		uc.Close()
-		return err
+		return nil, nil, err
 	}
 	if resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "application/octet-stream" {
 		uc.Close()
-		return errors.New("server returned decoy (bad secret?)")
+		return nil, nil, errors.New("server returned decoy (bad secret?)")
 	}
 	raw.SetDeadline(time.Time{})
-	return Pump(ctx, uc, br, dev, popts)
+	return uc, br, nil
 }

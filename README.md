@@ -259,7 +259,7 @@ you out of SSH.
 
 | # | Name | What it is | On the wire |
 |---|---|---|---|
-| 1 | `fastlane` | **UDP + DTLS + KCP + FEC + TUN**: DTLS 1.2 with a pinned certificate, KCP with Reed-Solomon FEC 10/3 (recovers lost packets) | raw UDP |
+| 1 | `fastlane` | **UDP + DTLS + FEC + TUN**: DTLS 1.2 with a pinned certificate; Reed-Solomon parity that follows the measured loss rebuilds lost packets without resending (KCP only towards servers older than v1.1.1) | raw UDP |
 | 2 | `fastlane-dns` | same stack | every packet is a valid DNS message on UDP/53 |
 | 3 | `fastlane-icmp` | same stack | ICMP echo (ping) |
 | 4 | `sayeh` | **WireGuard + junk/obfuscation**: junk packets before the handshake, random padding, random message-type bytes, so WireGuard's fixed fingerprint is gone | raw UDP |

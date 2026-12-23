@@ -71,6 +71,9 @@ func cmdProbe(args []string) {
 	}
 	ctx, stop := sigctx()
 	defer stop()
+	if f, err := config.Load(*cp); err != nil || !f.NoTune {
+		ops.TuneNetwork() // measure what the service will reach
+	}
 	quiet := func(string, ...any) {}
 	if os.Getenv("FASTLANE_DEBUG") != "" {
 		quiet = log.Printf

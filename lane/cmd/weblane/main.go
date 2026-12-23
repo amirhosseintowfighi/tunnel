@@ -48,6 +48,6 @@ func main() {
 		}
 		log.Println(web.Serve(ctx, l, cert, []byte(*secret), dev, log.Printf))
 	case "client":
-		log.Println(web.Dial(ctx, *srv, *sni, *pin, []byte(*secret), dev))
+		web.Dial(ctx, *srv, *sni, *pin, []byte(*secret), dev, log.Printf)
 	}
 }

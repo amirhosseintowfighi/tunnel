@@ -68,7 +68,7 @@ ok $([ "$(who)" = de ] && echo 1) "service back: returned to de after $(( $(date
 echo "### 2. manual failback"
 P forwards/update "{\"id\":$ID,\"ports\":\"8080\",\"proto\":\"tcp\",\"mode\":\"failover\",\"check\":\"tcp\",\"check_every\":1,\"manual_failback\":true,\"members\":[{\"exit\":\"de\"},{\"exit\":\"nl\",\"priority\":1}]}" >/dev/null
 pkill -f fl-e2e-web-de; for i in $(seq 1 15); do [ "$(who)" = nl ] && break; sleep 1; done
-web lsrv de; sleep 6
+web lsrv de; sleep 10 # back in the pool after a few good checks
 ok $([ "$(who)" = nl ] && echo 1) "de is back but the pool stays on nl"
 P forwards/failback "{\"id\":$ID}" >/dev/null; sleep 1
 ok $([ "$(who)" = de ] && echo 1) "fail back now: on de again"

@@ -1,6 +1,8 @@
 // Package rakhsh is the PXCloud-Rakhsh-style transport stack:
 //
-//	TUN <-> length-framed IP packets <-> KCP (stream mode) + Reed-Solomon FEC <-> DTLS 1.2 (pion) <-> datagram socket
+//	TUN <-> IP packets + adaptive Reed-Solomon FEC <-> DTLS 1.2 (pion) <-> datagram socket
+//
+// Towards a peer older than v1.1.1 the packets go through a KCP stream instead.
 //
 // The datagram socket is any net.PacketConn, so the same stack runs over raw
 // UDP, a DNS facade or ICMP echo (see internal/shim). Both ends authenticate
@@ -115,6 +117,22 @@ func tune(s *kcp.UDPSession) {
 	s.SetACKNoDelay(true)
 }
 
+// replayWindow lets packets arrive this far out of order. The DTLS default of
+// 64 is less than one burst on a fast link.
+const replayWindow = 8192
+
+func protocols(old bool) []string {
+	if old {
+		return nil
+	}
+	return []string{alpnDatagram}
+}
+
+func isDatagram(c *dtls.Conn) bool {
+	st, ok := c.ConnectionState()
+	return ok && st.NegotiatedProtocol == alpnDatagram
+}
+
 type ClientOpts struct {
 	Cert      tls.Certificate
 	ServerPin string
@@ -122,6 +140,7 @@ type ClientOpts struct {
 	Dial func() (net.PacketConn, net.Addr, error)
 	Dev  tun.Device
 	Logf func(string, ...any)
+	old  bool // tests: act like a version without datagram mode
 }
 
 // RunClient connects (and reconnects) until ctx ends.
@@ -130,6 +149,7 @@ func RunClient(ctx context.Context, o ClientOpts) error {
 		Certificates: []tls.Certificate{o.Cert}, InsecureSkipVerify: true,
 		VerifyPeerCertificate: pinCheck(func(p string) bool { return p == o.ServerPin }),
 		ExtendedMasterSecret:  dtls.RequireExtendedMasterSecret,
+		SupportedProtocols:    protocols(o.old), ReplayProtectionWindow: replayWindow,
 	}
 	for ctx.Err() == nil {
 		err := func() error {
@@ -148,6 +168,10 @@ func RunClient(ctx context.Context, o ClientOpts) error {
 			hc()
 			if err != nil {
 				return err
+			}
+			if isDatagram(dc) {
+				o.Logf("session up (DTLS + FEC, datagrams)")
+				return datagrams(ctx, dc, o.Dev)
 			}
 			ks, err := kcp.NewConn3(1, addr, nil, DataShards, ParityShards, pc{dc, addr})
 			if err != nil {
@@ -174,6 +198,7 @@ type ServerOpts struct {
 	Dev   tun.Device
 	Logf  func(string, ...any)
 	OnUp  func()
+	old   bool // tests
 }
 
 // RunServer accepts DTLS peers whose cert pin Allow approves; the latest peer wins.
@@ -181,6 +206,7 @@ func RunServer(ctx context.Context, o ServerOpts) error {
 	l, err := dtls.NewListener(shim.NewListener(o.Conn), &dtls.Config{
 		Certificates: []tls.Certificate{o.Cert}, ClientAuth: dtls.RequireAnyClientCert,
 		VerifyPeerCertificate: pinCheck(o.Allow), ExtendedMasterSecret: dtls.RequireExtendedMasterSecret,
+		SupportedProtocols: protocols(o.old), ReplayProtectionWindow: replayWindow,
 	})
 	if err != nil {
 		return err
@@ -209,6 +235,26 @@ func RunServer(ctx context.Context, o ServerOpts) error {
 				c.Close()
 				return
 			}
+			newest := func() context.Context { // ends the session before this one
+				cctx, cancel := context.WithCancel(ctx)
+				mu.Lock()
+				defer mu.Unlock()
+				if cancelPrev != nil {
+					cancelPrev()
+				}
+				cancelPrev = cancel
+				return cctx
+			}
+			if isDatagram(c.(*dtls.Conn)) {
+				defer c.Close()
+				o.Logf("session up from %s", ra)
+				if o.OnUp != nil {
+					o.OnUp()
+				}
+				err := datagrams(newest(), c, o.Dev)
+				o.Logf("session ended: %v", err)
+				return
+			}
 			kl, err := kcp.ServeConn(nil, DataShards, ParityShards, noClose{pc{c, ra}})
 			if err != nil {
 				c.Close()
@@ -224,13 +270,7 @@ func RunServer(ctx context.Context, o ServerOpts) error {
 				return
 			}
 			tune(ks)
-			cctx, cancel := context.WithCancel(ctx)
-			mu.Lock()
-			if cancelPrev != nil {
-				cancelPrev()
-			}
-			cancelPrev = cancel
-			mu.Unlock()
+			cctx := newest()
 			o.Logf("rakhsh session up from %s", ra)
 			if o.OnUp != nil {
 				o.OnUp()

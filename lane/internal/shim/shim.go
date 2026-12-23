@@ -73,7 +73,7 @@ type splitter struct {
 }
 
 func (s *splitter) newPart(i int) *Part {
-	return &Part{s: s, idx: i, in: make(chan pkt, 512), done: make(chan struct{})}
+	return &Part{s: s, idx: i, in: make(chan pkt, 4096), done: make(chan struct{})}
 }
 
 // Reopen returns a fresh part for the same branch, for a carrier that starts
@@ -201,7 +201,7 @@ func (l *Listener) loop() {
 		l.mu.Lock()
 		v := l.conns[k]
 		if v == nil {
-			v = &vconn{l: l, raddr: a, key: k, in: make(chan []byte, 256), dead: make(chan struct{})}
+			v = &vconn{l: l, raddr: a, key: k, in: make(chan []byte, 4096), dead: make(chan struct{})}
 			l.conns[k] = v
 			select {
 			case l.accept <- v:

@@ -405,6 +405,13 @@ func goldenGRE(ctx context.Context, idx int, dev, local, remote, tunCIDR, facade
 		if out, err := exec.Command(up, name).CombinedOutput(); err != nil {
 			lg("golden-gre-up: %v %s", err, strings.TrimSpace(string(out)))
 		}
+		// The script drops every echo reply to the peer, so that the kernel
+		// does not answer the relay's requests. On the exit that also drops
+		// what the other ICMP carriers send, and there the kernel's answers
+		// are already off (see prepareExit).
+		if facade == "icmp" && strings.HasPrefix(dev, "fs") {
+			ops.Run("iptables", "-D", "OUTPUT", "-s", local, "-d", remote, "-p", "icmp", "--icmp-type", "0", "-m", "comment", "--comment", "golden-gre:"+name, "-j", "DROP")
+		}
 	}
 	post := func() {
 		if down != "" {
@@ -582,15 +589,21 @@ func sixToFour(ctx context.Context, dev, localV4, remoteV4, cidr string, greKey 
 	if _, err = ops.Run("ip", "link", "set", sit, "up"); err != nil {
 		return err
 	}
-	if _, err = ops.Run("ip", "link", "add", dev, "type", "ip6gre", "local", local6, "remote", remote6, "ttl", "64"); err != nil {
+	if _, err = ops.Run("ip", "link", "add", dev, "type", "ip6gre", "local", local6, "remote", remote6, "ttl", "64", "encaplimit", "none"); err != nil {
 		return fmt.Errorf("6to4 ip6gre: %w", err)
 	}
 	if err = ops.SetupTun(dev, cidr, 1280); err != nil {
 		return err
 	}
+	noGSO(dev)
 	spawn(ctx, func() { <-ctx.Done(); ops.Run("ip", "link", "del", dev); ops.Run("ip", "link", "del", sit) })
 	return nil
 }
+
+// noGSO makes the kernel hand dev single packets. Several virtual network cards
+// mangle large segments that sit inside two tunnel headers: pings pass, data
+// does not.
+func noGSO(dev string) { ops.Run("ip", "link", "set", dev, "gso_max_segs", "1") }
 
 // fourInSix carries GRE (ip6gre) directly between the two servers' public IPv6
 // addresses, for when the IPv4 path is blocked or slow but IPv6 works.
@@ -599,12 +612,13 @@ func fourInSix(ctx context.Context, dev, local6, remote6, cidr string, lg Logf) 
 		return errors.New("4in6 needs both servers' public IPv6 addresses")
 	}
 	ops.Run("ip", "link", "del", dev)
-	if _, err := ops.Run("ip", "link", "add", dev, "type", "ip6gre", "local", local6, "remote", remote6, "ttl", "64"); err != nil {
+	if _, err := ops.Run("ip", "link", "add", dev, "type", "ip6gre", "local", local6, "remote", remote6, "ttl", "64", "encaplimit", "none"); err != nil {
 		return fmt.Errorf("4in6 ip6gre: %w", err)
 	}
 	if err := ops.SetupTun(dev, cidr, 1280); err != nil {
 		return err
 	}
+	noGSO(dev)
 	spawn(ctx, func() { <-ctx.Done(); ops.Run("ip", "link", "del", dev) })
 	return nil
 }
@@ -636,35 +650,34 @@ func pipeAddrs(subnet string) (exit, entry string, err error) {
 
 // pipeServe accepts TCP connections on addr and pumps each to dev. Used as the
 // local hand-off point for an external transport (Xray, FRP, Backhaul). Only
-// the newest connection is used: an older one belongs to a session the other
-// side has given up on, and would swallow packets.
+// the connections of the newest pool are used (see web.Pools).
 func pipeServe(ctx context.Context, addr string, dev tun.Device, lg Logf) error {
 	l, err := net.Listen("tcp", addr)
 	if err != nil {
 		return err
 	}
 	spawn(ctx, func() { <-ctx.Done(); l.Close() })
-	last := web.NewLatest(ctx)
+	pools := web.NewPools(ctx, dev, pipeOpts)
 	for {
 		c, err := l.Accept()
 		if err != nil {
 			return err
 		}
-		sctx, end := last.Next()
-		spawn(ctx, func() { defer end(); web.Pump(sctx, c, bufio.NewReader(c), dev, pipeOpts) })
+		spawn(ctx, func() { pools.Serve(c, bufio.NewReader(c)) })
 	}
 }
 
-// pipeDial connects to addr and pumps it to dev, reconnecting until ctx ends.
+// pipeDial keeps a pool of connections to addr and pumps them to dev until ctx
+// ends. The external program carries each over a TCP connection of its own.
 func pipeDial(ctx context.Context, addr string, dev tun.Device, lg Logf) {
 	d := net.Dialer{Timeout: 10 * time.Second}
-	for ctx.Err() == nil {
+	web.DialPool(ctx, web.PoolSize, func(ctx context.Context) (net.Conn, *bufio.Reader, error) {
 		c, err := d.DialContext(ctx, "tcp", addr)
-		if err == nil {
-			web.Pump(ctx, c, bufio.NewReader(c), dev, pipeOpts)
+		if err != nil {
+			return nil, nil, err
 		}
-		sleepCtx(ctx, 2*time.Second)
-	}
+		return c, bufio.NewReader(c), nil
+	}, dev, pipeOpts, nil)
 }
 
 // ---- xray (VLESS / Reality) ------------------------------------------------
@@ -726,7 +739,8 @@ func xrayKeys(p *config.XrayParams, priv string) xray.Keys {
 // other FastLane carrier. The entry registers its local FastLane listener
 // (pipeServe) as a tcp proxy; frps exposes it on the exit's loopback
 // (proxyBindAddr) where the exit's pipeDial reaches it. FastLane frames flow in
-// both directions over that one connection.
+// both directions over a pool of connections; frp's own multiplexing is off, or
+// all of them would share one TCP connection again.
 
 func frpClient(ctx context.Context, e config.Exit, c config.Carrier, dev tun.Device, lg Logf) error {
 	_, local, err := pipeAddrs(c.Subnet)
@@ -744,6 +758,8 @@ auth.method = "token"
 auth.token = %q
 log.to = "console"
 log.level = "warn"
+transport.tcpMux = false
+transport.poolCount = 4
 
 [[proxies]]
 name = "fastlane-%s"
@@ -776,6 +792,8 @@ auth.method = "token"
 auth.token = %q
 log.to = "console"
 log.level = "warn"
+transport.tcpMux = false
+transport.maxPoolCount = 8
 `, bind, sc.Port, remote, sc.Token)
 	path := filepath.Join(RunDir, "fs"+sc.Short, "frps.toml")
 	if err := writeFile(path, cfg, 0o600); err != nil {

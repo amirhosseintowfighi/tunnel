@@ -40,6 +40,11 @@ func TuneNetwork() []string {
 			}
 		}
 	}
+	// Unsent data waits in the tunnel's own short queue instead of megabytes of
+	// socket buffer: that keeps the ping of the TCP carriers low under load.
+	if v, err := strconv.ParseUint(readStr("net.ipv4.tcp_notsent_lowat"), 10, 64); err == nil && v > 131072 && Sysctl("net.ipv4.tcp_notsent_lowat", "131072") == nil {
+		done = append(done, "net.ipv4.tcp_notsent_lowat=131072")
+	}
 	if readStr("net.ipv4.tcp_mtu_probing") == "0" && Sysctl("net.ipv4.tcp_mtu_probing", "1") == nil {
 		done = append(done, "net.ipv4.tcp_mtu_probing=1")
 	}

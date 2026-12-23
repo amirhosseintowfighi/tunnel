@@ -1,8 +1,7 @@
 // Package sshcarrier carries FastLane's TUN packets inside SSH channels. The
 // exit runs an ordinary SSH server (OpenSSH-looking banner, host key); the
 // entry opens a pool of SSH connections to it, authenticates with a public
-// key, and spreads the TUN's packets across the pool (each
-// connection takes the next packet when it can send). It is useful
+// key, and spreads the TUN's packets across the pool. It is useful
 // where only SSH reaches the foreign server. The entry pins the exit's host
 // key, so a man in the middle cannot impersonate it.
 package sshcarrier
@@ -18,7 +17,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"sync"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -105,42 +103,17 @@ func Serve(ctx context.Context, l net.Listener, hostKeyPEM string, authKeys []st
 	stop := context.AfterFunc(ctx, func() { l.Close() })
 	defer stop()
 	defer l.Close()
-	dev = shareReader(ctx, dev)
-	pl := &pools{ctx: ctx}
+	pl := web.NewPools(ctx, dev, pumpOpts)
 	for {
 		c, err := l.Accept()
 		if err != nil {
 			return err
 		}
-		go serveConn(ctx, c, cfg, pl, dev, logf)
+		go serveConn(ctx, c, cfg, pl, logf)
 	}
 }
 
-// pools keeps only the newest pool of the entry alive. Each pool has a random
-// id; when the entry restarts, the connections it left behind must not keep
-// taking packets off the TUN.
-type pools struct {
-	ctx    context.Context
-	mu     sync.Mutex
-	id     string
-	cur    context.Context
-	cancel context.CancelFunc
-}
-
-func (p *pools) join(id string) context.Context {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.cur == nil || p.id != id {
-		if p.cancel != nil {
-			p.cancel()
-		}
-		p.id = id
-		p.cur, p.cancel = context.WithCancel(p.ctx)
-	}
-	return p.cur
-}
-
-func serveConn(ctx context.Context, c net.Conn, cfg *ssh.ServerConfig, pl *pools, dev tun.Device, logf func(string, ...any)) {
+func serveConn(ctx context.Context, c net.Conn, cfg *ssh.ServerConfig, pl *web.Pools, logf func(string, ...any)) {
 	defer c.Close()
 	stop := context.AfterFunc(ctx, func() { c.Close() })
 	defer stop()
@@ -165,7 +138,8 @@ func serveConn(ctx context.Context, c net.Conn, cfg *ssh.ServerConfig, pl *pools
 		c.SetDeadline(time.Time{})
 		go ssh.DiscardRequests(r)
 		logf("ssh channel from %s", sc.RemoteAddr())
-		go pump(pl.join(id), ch, c, dev)
+		pctx, dev := pl.Join(id)
+		go pump(pctx, ch, c, dev)
 	}
 }
 
@@ -191,38 +165,6 @@ var pumpOpts = web.PumpOpts{Keepalive: 5 * time.Second, Idle: 20 * time.Second}
 // handshakeTimeout bounds everything up to the open tunnel channel.
 var handshakeTimeout = 15 * time.Second
 
-// shareReader gives a device without its own reader one, so that the pool
-// members share a single queue of packets.
-func shareReader(ctx context.Context, dev tun.Device) tun.Device {
-	if _, ok := dev.(tun.Packeter); ok {
-		return dev
-	}
-	d := &queued{Device: dev, ch: make(chan []byte, 64)}
-	go func() {
-		defer close(d.ch)
-		buf := make([]byte, 65536)
-		for {
-			n, err := dev.Read(buf)
-			if err != nil {
-				return
-			}
-			select {
-			case d.ch <- append([]byte(nil), buf[:n]...):
-			case <-ctx.Done():
-				return
-			}
-		}
-	}()
-	return d
-}
-
-type queued struct {
-	tun.Device
-	ch chan []byte
-}
-
-func (q *queued) Packets() <-chan []byte { return q.ch }
-
 // Dial opens a pool of SSH connections to addr and pumps them to dev. It keeps
 // the pool full, reconnecting dropped members, until ctx ends.
 func Dial(ctx context.Context, addr, clientKeyPEM, hostPin string, pool int, dev tun.Device, logf func(string, ...any)) error {
@@ -230,9 +172,7 @@ func Dial(ctx context.Context, addr, clientKeyPEM, hostPin string, pool int, dev
 	if err != nil {
 		return fmt.Errorf("ssh client key: %w", err)
 	}
-	if pool < 1 {
-		pool = 1
-	}
+	pool = max(pool, web.PoolSize)
 	cfg := &ssh.ClientConfig{
 		User:          "fastlane",
 		ClientVersion: "SSH-2.0-OpenSSH_9.6",
@@ -245,27 +185,13 @@ func Dial(ctx context.Context, addr, clientKeyPEM, hostPin string, pool int, dev
 		},
 		Timeout: 10 * time.Second,
 	}
-	dev = shareReader(ctx, dev)
 	id := make([]byte, 16)
 	rand.Read(id)
-	var wg sync.WaitGroup
-	for i := 0; i < pool; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for ctx.Err() == nil {
-				if err := dialOne(ctx, addr, cfg, id, dev); err != nil && ctx.Err() == nil {
-					logf("ssh dial: %v", err)
-				}
-				select {
-				case <-ctx.Done():
-				case <-time.After(2 * time.Second):
-				}
-			}
-		}()
-	}
-	<-ctx.Done()
-	wg.Wait()
+	web.KeepPool(ctx, pool, dev, func(_ int, dev tun.Device) {
+		if err := dialOne(ctx, addr, cfg, id, dev); err != nil && ctx.Err() == nil {
+			logf("ssh dial: %v", err)
+		}
+	})
 	return ctx.Err()
 }
 

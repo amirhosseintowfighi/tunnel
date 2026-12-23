@@ -27,6 +27,7 @@ import (
 	"lane/internal/sshcarrier"
 	"lane/internal/sup"
 	"lane/internal/ui"
+	"lane/internal/web"
 	"lane/internal/xray"
 )
 
@@ -301,7 +302,7 @@ func fillCarrierSecrets(c *config.ServerCarrier, host string, idx int) error {
 		}
 		c.SSHHostKey, c.ServerPin = hk, pin
 		if c.SSHPool == 0 {
-			c.SSHPool = 4
+			c.SSHPool = web.PoolSize
 		}
 	case "xray":
 		ui.Info("tip: find a good disguise site with  fastlane sni-scan  (needs TLS 1.3 + h2, reachable from Iran, unrelated to you)")

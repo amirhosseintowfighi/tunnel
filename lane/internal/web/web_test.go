@@ -28,7 +28,7 @@ func start(t *testing.T) (addr, pin string, sd *dev, cancel func()) {
 	l, _ := net.Listen("tcp", "127.0.0.1:0")
 	sd = nd()
 	ctx, c := context.WithCancel(context.Background())
-	go Serve(ctx, l, cert, []byte("s3cret"), sd, t.Logf)
+	go Serve(ctx, l, cert, []byte("s3cret"), sd, quiet)
 	return l.Addr().String(), pin, sd, c
 }
 
@@ -36,7 +36,7 @@ func TestTunnelAndPin(t *testing.T) {
 	addr, pin, sd, cancel := start(t)
 	defer cancel()
 	cd := nd()
-	go Dial(context.Background(), addr, "www.example.com", pin, []byte("s3cret"), cd)
+	go Dial(context.Background(), addr, "www.example.com", pin, []byte("s3cret"), cd, quiet)
 	pkt := []byte{0x45, 0, 0, 24, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20}
 	cd.in <- pkt
 	select {
@@ -54,7 +54,7 @@ func TestTunnelAndPin(t *testing.T) {
 		t.Fatal("no reverse packet")
 	}
 	// wrong pin must fail the handshake
-	if err := Dial(context.Background(), addr, "www.example.com", strings.Repeat("0", 64), []byte("s3cret"), nd()); err == nil {
+	if _, _, err := dialOne(context.Background(), addr, "www.example.com", strings.Repeat("0", 64), []byte("s3cret")); err == nil {
 		t.Fatal("pin mismatch accepted")
 	}
 }
@@ -73,3 +73,6 @@ func TestProbeGetsDecoy(t *testing.T) {
 		t.Fatalf("probe did not get decoy: %q", b)
 	}
 }
+
+// quiet: sessions may still log when the test is over
+func quiet(string, ...any) {}

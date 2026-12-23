@@ -48,10 +48,18 @@ func TestOverDNSFacade(t *testing.T) {
 		n++
 		return &shim.Conn{PacketConn: c, F: &facade.DNS{}, Reply: n == 1} // first wrap call is the server socket
 	}
-	TestDTLSKCPFECEndToEnd(t)
+	endToEnd(t, false, false)
 }
 
-func TestDTLSKCPFECEndToEnd(t *testing.T) {
+func TestEndToEnd(t *testing.T) { endToEnd(t, false, false) }
+
+// The two servers are not updated at the same moment.
+func TestWithAnOlderPeer(t *testing.T) {
+	t.Run("old exit", func(t *testing.T) { endToEnd(t, true, false) })
+	t.Run("old entry", func(t *testing.T) { endToEnd(t, false, true) })
+}
+
+func endToEnd(t *testing.T, oldServer, oldClient bool) {
 	d := t.TempDir()
 	sp, err := GenCert(filepath.Join(d, "s"))
 	if err != nil {
@@ -65,8 +73,8 @@ func TestDTLSKCPFECEndToEnd(t *testing.T) {
 	sd, cd := nd(), nd()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	go RunServer(ctx, ServerOpts{Cert: sc, Allow: func(p string) bool { return p == cp }, Conn: wire(sw), Dev: sd, Logf: t.Logf})
-	go RunClient(ctx, ClientOpts{Cert: cc, ServerPin: sp, Dev: cd, Logf: t.Logf, Dial: func() (net.PacketConn, net.Addr, error) {
+	go RunServer(ctx, ServerOpts{Cert: sc, Allow: func(p string) bool { return p == cp }, Conn: wire(sw), Dev: sd, Logf: quiet, old: oldServer})
+	go RunClient(ctx, ClientOpts{Cert: cc, ServerPin: sp, Dev: cd, Logf: quiet, old: oldClient, Dial: func() (net.PacketConn, net.Addr, error) {
 		c, err := net.ListenPacket("udp", "127.0.0.1:0")
 		return wire(c), addr, err
 	}})
@@ -104,8 +112,8 @@ func TestWrongPinRejected(t *testing.T) {
 	sd, cd := nd(), nd()
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	go RunServer(ctx, ServerOpts{Cert: sc, Allow: func(string) bool { return false }, Conn: wire(sw), Dev: sd, Logf: t.Logf})
-	go RunClient(ctx, ClientOpts{Cert: cc, ServerPin: sp, Dev: cd, Logf: t.Logf, Dial: func() (net.PacketConn, net.Addr, error) {
+	go RunServer(ctx, ServerOpts{Cert: sc, Allow: func(string) bool { return false }, Conn: wire(sw), Dev: sd, Logf: quiet})
+	go RunClient(ctx, ClientOpts{Cert: cc, ServerPin: sp, Dev: cd, Logf: quiet, Dial: func() (net.PacketConn, net.Addr, error) {
 		c, err := net.ListenPacket("udp", "127.0.0.1:0")
 		return wire(c), addr, err
 	}})
@@ -116,3 +124,6 @@ func TestWrongPinRejected(t *testing.T) {
 	case <-time.After(4 * time.Second):
 	}
 }
+
+// quiet: sessions may still log when the test is over
+func quiet(string, ...any) {}

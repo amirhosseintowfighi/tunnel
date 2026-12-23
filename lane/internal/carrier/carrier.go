@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/netip"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/flynn/noise"
@@ -292,13 +293,7 @@ func StartClient(parent context.Context, e config.Exit, c config.Carrier, logf L
 				sleepCtx(ctx, 2*time.Second)
 			}
 		case "web":
-			for ctx.Err() == nil {
-				err := web.Dial(ctx, net.JoinHostPort(e.Host, fmt.Sprint(c.Port)), c.SNI, c.ServerPin, []byte(c.Secret), dev)
-				if ctx.Err() == nil {
-					lg("web ended: %v", err)
-				}
-				sleepCtx(ctx, 2*time.Second)
-			}
+			web.Dial(ctx, net.JoinHostPort(e.Host, fmt.Sprint(c.Port)), c.SNI, c.ServerPin, []byte(c.Secret), dev, lg)
 		case "ssh":
 			err := sshcarrier.Dial(ctx, net.JoinHostPort(e.Host, fmt.Sprint(c.Port)), e.ID.SSHKey, c.ServerPin, c.SSHPool, dev, lg)
 			if ctx.Err() == nil {
@@ -458,6 +453,21 @@ type dnsShare struct {
 	parts []*shim.Part // 0 noise, 1 dtls, 2 sayeh
 }
 
+// listenUDP opens a UDP port of the exit. On most Ubuntu and Debian servers
+// systemd-resolved holds port 53 of 127.0.0.53, which makes the port "in use"
+// for a socket on all addresses; the server's own address is still free.
+func (x *exitServer) listenUDP(port int) (net.PacketConn, error) {
+	pc, err := ops.ListenPacket("udp4", net.JoinHostPort(x.bind, fmt.Sprint(port)))
+	if errors.Is(err, syscall.EADDRINUSE) && x.bind == "0.0.0.0" {
+		if ip, _, e := v4Ends(x.s.Host, "1.1.1.1"); e == nil {
+			if pc, e := ops.ListenPacket("udp4", net.JoinHostPort(ip, fmt.Sprint(port))); e == nil {
+				return pc, nil
+			}
+		}
+	}
+	return pc, err
+}
+
 func (x *exitServer) shared(port, part int) (net.PacketConn, error) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
@@ -466,7 +476,7 @@ func (x *exitServer) shared(port, part int) (net.PacketConn, error) {
 	}
 	sp := x.shares[port]
 	if sp == nil || sp.parts[part].Dead() {
-		pc, err := ops.ListenPacket("udp", net.JoinHostPort(x.bind, fmt.Sprint(port)))
+		pc, err := x.listenUDP(port)
 		if err != nil {
 			return nil, err
 		}
@@ -504,7 +514,7 @@ func (x *exitServer) wire(ctx context.Context, sc config.ServerCarrier, part int
 	case "raw-tcp", "spoof":
 		pc, err = rawServerConn(sc.Carrier, x.entryIP)
 	case "udp":
-		pc, err = ops.ListenPacket("udp", net.JoinHostPort(x.bind, fmt.Sprint(sc.Port)))
+		pc, err = x.listenUDP(sc.Port)
 	case "dns":
 		port := sc.Port
 		if port == 0 {

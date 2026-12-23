@@ -2,11 +2,12 @@
 //
 // Given a record (tunnel.example.com) and an ordered list of candidate
 // targets (the IPs of your entry servers), it health-checks each one and
-// makes sure the record resolves to the first target that is up. When the
-// current target goes down it fails over to the next healthy one; when a
-// higher-priority target recovers it fails back. This is the "automatic DNS
-// replacement in Cloudflare" feature: users keep using one domain and always
-// land on a server that answers.
+// makes sure the record resolves to one that is up. When the
+// current target goes down it fails over to the first healthy one, and stays
+// there while that one works: moving the record back as soon as an earlier
+// target recovers would only cut users off a second time. This is the
+// "automatic DNS replacement in Cloudflare" feature: users keep using one
+// domain and always land on a server that answers.
 package dnsfo
 
 import (
@@ -50,7 +51,7 @@ type Manager struct {
 // New builds a manager. health may be nil (defaults to a TCP dial).
 func New(cfg config.CloudflareDNS, health HealthFunc) *Manager {
 	if health == nil {
-		health = tcpHealth
+		health = TCPHealth
 	}
 	return &Manager{
 		cfg:    cfg,
@@ -60,7 +61,8 @@ func New(cfg config.CloudflareDNS, health HealthFunc) *Manager {
 	}
 }
 
-func tcpHealth(ctx context.Context, target string, port int, timeout time.Duration) bool {
+// TCPHealth reports whether target accepts a TCP connection on port.
+func TCPHealth(ctx context.Context, target string, port int, timeout time.Duration) bool {
 	d := net.Dialer{Timeout: timeout}
 	c, err := d.DialContext(ctx, "tcp", net.JoinHostPort(target, fmt.Sprint(port)))
 	if err != nil {
@@ -92,7 +94,7 @@ func (m *Manager) Run(ctx context.Context, lg func(string, ...any)) {
 			return
 		case <-t.C:
 		}
-		if err := m.Reconcile(ctx); err != nil && lg != nil {
+		if err := m.Reconcile(ctx); err != nil && lg != nil && ctx.Err() == nil {
 			lg("dns-failover: %v", err)
 		}
 		t.Reset(interval)
@@ -109,9 +111,23 @@ func (m *Manager) Reconcile(ctx context.Context) error {
 	}
 	timeout := 5 * time.Second
 
+	up := make([]bool, len(cfg.Targets))
+	var wg sync.WaitGroup
+	for i, tgt := range cfg.Targets {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			// one lost SYN is not an outage: a target is down after two failures
+			up[i] = m.health(ctx, tgt, port, timeout) || m.health(ctx, tgt, port, timeout)
+		}()
+	}
+	wg.Wait()
+	if ctx.Err() != nil {
+		return ctx.Err() // stopping: the checks were cut short and say nothing
+	}
 	var healthy, down []string
-	for _, tgt := range cfg.Targets {
-		if m.health(ctx, tgt, port, timeout) {
+	for i, tgt := range cfg.Targets {
+		if up[i] {
 			healthy = append(healthy, tgt)
 		} else {
 			down = append(down, tgt)

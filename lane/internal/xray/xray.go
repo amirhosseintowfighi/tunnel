@@ -66,8 +66,9 @@ func GenKeys(sni string) (Keys, error) {
 }
 
 // ServerConfig returns the exit's Xray config: a VLESS/Reality inbound on
-// listenPort whose traffic is handed to FastLane's TCP listener on flPort.
-func ServerConfig(k Keys, bind string, listenPort, flPort int) string {
+// listenPort whose traffic is handed to FastLane's TCP listener at
+// flAddr:flPort (a loopback address).
+func ServerConfig(k Keys, bind string, listenPort int, flAddr string, flPort int) string {
 	return fmt.Sprintf(`{
   "log": {"loglevel": "warning"},
   "inbounds": [{
@@ -91,22 +92,22 @@ func ServerConfig(k Keys, bind string, listenPort, flPort int) string {
   "outbounds": [{
     "protocol": "freedom",
     "settings": {
-      "redirect": "127.0.0.1:%d",
+      "redirect": "%s:%d",
       "finalRules": [{"action": "allow", "ip": ["127.0.0.0/8"]}]
     }
   }]
-}`, bind, listenPort, k.UUID, k.SNI+":443", k.SNI, k.PrivateKey, k.ShortID, flPort)
+}`, bind, listenPort, k.UUID, k.SNI+":443", k.SNI, k.PrivateKey, k.ShortID, flAddr, flPort)
 }
 
 // ClientConfig returns the entry's Xray config: a dokodemo inbound on
-// 127.0.0.1:localPort that FastLane dials, routed out over VLESS/Reality to
+// localAddr:localPort (loopback) that FastLane dials, routed out over VLESS/Reality to
 // the exit. The exit's freedom outbound redirects to its FastLane listener, so
 // the dokodemo target is a placeholder the redirect overrides.
-func ClientConfig(k Keys, exitHost string, exitPort, localPort int) string {
+func ClientConfig(k Keys, exitHost string, exitPort int, localAddr string, localPort int) string {
 	return fmt.Sprintf(`{
   "log": {"loglevel": "warning"},
   "inbounds": [{
-    "listen": "127.0.0.1",
+    "listen": %q,
     "port": %d,
     "protocol": "dokodemo-door",
     "settings": {"address": "127.0.0.1", "port": 1, "network": "tcp"},
@@ -126,5 +127,5 @@ func ClientConfig(k Keys, exitHost string, exitPort, localPort int) string {
       }
     }
   }]
-}`, localPort, exitHost, exitPort, k.UUID, k.SNI, k.PublicKey, k.ShortID)
+}`, localAddr, localPort, exitHost, exitPort, k.UUID, k.SNI, k.PublicKey, k.ShortID)
 }

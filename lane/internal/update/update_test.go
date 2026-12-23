@@ -102,3 +102,25 @@ func TestChecksumMismatchAndBadPaths(t *testing.T) {
 		t.Fatal("missing entry not caught")
 	}
 }
+
+// An update that fails half way (a full disk) must leave the old files.
+func TestSwapFailureKeepsTheOldRelease(t *testing.T) {
+	dir, root := t.TempDir(), t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "lib"), 0o755)
+	os.WriteFile(filepath.Join(dir, "fastlane"), []byte("new"), 0o755)
+	os.WriteFile(filepath.Join(dir, "lib", "khaymali"), []byte("new-lib"), 0o755)
+	lib := filepath.Join(root, "lib")
+	os.MkdirAll(lib, 0o755)
+	os.WriteFile(filepath.Join(lib, "khaymali"), []byte("old-lib"), 0o755)
+	bin := filepath.Join(root, "fastlane")
+	os.WriteFile(bin, []byte("old"), 0o755)
+	os.MkdirAll(filepath.Join(bin+".prev", "x"), 0o755) // makes replacing the program fail
+	if _, err := Swap(dir, bin, lib); err == nil {
+		t.Fatal("the swap should have failed")
+	}
+	for p, want := range map[string]string{bin: "old", filepath.Join(lib, "khaymali"): "old-lib"} {
+		if b, _ := os.ReadFile(p); string(b) != want {
+			t.Errorf("%s holds %q, want %q", p, b, want)
+		}
+	}
+}

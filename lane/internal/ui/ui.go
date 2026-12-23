@@ -5,11 +5,14 @@ import (
 	"bufio"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 )
 
 var in = bufio.NewReader(os.Stdin)
+
+var eofs int // reads after the end of the input
 
 const (
 	Reset = "\033[0m"
@@ -42,7 +45,16 @@ func Fail(f string, a ...any) { fmt.Printf("  %s✘%s %s\n", Red, Reset, fmt.Spr
 func Info(f string, a ...any) { fmt.Printf("  %s%s%s\n", Dim, fmt.Sprintf(f, a...), Reset) }
 
 func readLine() string {
-	s, _ := in.ReadString('\n')
+	s, err := in.ReadString('\n')
+	if err != nil && s == "" {
+		// the input ended: accept the defaults, but do not ask the same
+		// question for ever
+		if eofs++; eofs > 50 {
+			fmt.Println()
+			Fail("no more input")
+			os.Exit(1)
+		}
+	}
 	return strings.TrimSpace(s)
 }
 
@@ -119,7 +131,9 @@ func MultiChoose(prompt string, items []string, defaults []int) []int {
 				ok = false
 				break
 			}
-			out = append(out, n-1)
+			if !slices.Contains(out, n-1) {
+				out = append(out, n-1)
+			}
 		}
 		if ok && len(out) > 0 {
 			return out

@@ -55,6 +55,10 @@ type Link struct {
 	fac  facade.Facade
 	last time.Time
 	pend map[int]*secure.Initiator // client: per-facade pending handshake
+	// Server: sessions whose client has not sent anything yet. A handshake
+	// message can be a recording that somebody plays back, so it must not
+	// replace the session in use; only the real client can use the new keys.
+	next []*secure.Session
 
 	// stats
 	TxPkts, RxPkts uint64
@@ -276,10 +280,11 @@ func (l *Link) handle(idx int, f facade.Facade, from net.Addr, tag byte, body []
 			return true // silent
 		}
 		l.mu.Lock()
-		l.sess, l.peer, l.fac, l.last = s, from, f, time.Now()
+		if l.next = append(l.next, s); len(l.next) > maxNext {
+			l.next = l.next[1:]
+		}
 		l.mu.Unlock()
 		l.send(f, from, tagHS2, m2, true)
-		l.c.Logf("session up via %s from %s", f.Name(), from)
 		return true
 	case tag == tagHS2 && !l.c.Server:
 		l.mu.Lock()
@@ -296,20 +301,34 @@ func (l *Link) handle(idx int, f facade.Facade, from net.Addr, tag byte, body []
 		l.sess, l.peer, l.fac, l.last = s, l.c.Remote, f, time.Now()
 		delete(l.pend, idx)
 		l.mu.Unlock()
+		l.sendData(s, f, l.c.Remote, kindKeep, nil) // the server starts using the session on this
 		l.c.Logf("session up via %s", f.Name())
 		return true
 	case tag == tagData:
 		l.mu.Lock()
-		s := l.sess
+		s, next := l.sess, l.next
 		l.mu.Unlock()
-		if s == nil {
-			return false
+		var pt []byte
+		err := errNoSession
+		if s != nil {
+			pt, err = s.Open(body)
 		}
-		pt, err := s.Open(body)
+		var fresh *secure.Session
+		for i := len(next) - 1; err != nil && i >= 0; i-- {
+			if pt, err = next[i].Open(body); err == nil {
+				fresh = next[i]
+			}
+		}
 		if err != nil || len(pt) < 1 {
 			return false
 		}
+		if fresh != nil {
+			l.c.Logf("session up via %s from %s", f.Name(), from)
+		}
 		l.mu.Lock()
+		if fresh != nil {
+			l.sess, l.next = fresh, nil
+		}
 		l.last = time.Now()
 		l.RxPkts++
 		if l.c.Server { // roaming: follow the authenticated source
@@ -326,5 +345,10 @@ func (l *Link) handle(idx int, f facade.Facade, from net.Addr, tag byte, body []
 	}
 	return false
 }
+
+// maxNext bounds the sessions waiting for their client.
+const maxNext = 8
+
+var errNoSession = errors.New("no session")
 
 var ErrNoFacade = errors.New("no facades configured")

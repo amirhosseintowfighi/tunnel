@@ -37,16 +37,23 @@ func PolicyRoute(table int, dev string, froms, tos []string) error {
 	if _, err := Run("ip", "route", "replace", "default", "dev", dev, "table", t); err != nil {
 		return err
 	}
+	// If the carrier's device goes away, its route goes with it. Without this
+	// the traffic would leave directly, from this server's own address.
+	_, _ = Run("ip", "route", "replace", "unreachable", "default", "metric", "4000000", "table", t)
 	for i, sel := range append(prefix("from", froms), prefix("to", tos)...) {
-		pref := strconv.Itoa(10000 + table*10 + i)
-		_, _ = Run("ip", "rule", "del", "pref", pref)
-		f := strings.Fields(sel)
-		if _, err := Run("ip", append([]string{"rule", "add", "pref", pref}, append(f, "lookup", t)...)...); err != nil {
+		// On a carrier switch the rules are already there: only the route
+		// above changes, so no packet slips past the tunnel meanwhile.
+		args := append([]string{"rule", "add", "pref", strconv.Itoa(rulePref(table, i))}, strings.Fields(sel)...)
+		if out, err := Run("ip", append(args, "lookup", t)...); err != nil && !strings.Contains(out, "File exists") {
 			return err
 		}
 	}
 	return nil
 }
+
+// rulePref gives every table (100 + exit number, up to 199) a block of 100
+// rule priorities of its own, all before the main table's 32766.
+func rulePref(table, i int) int { return 10000 + (table-100)*100 + min(i, 99) }
 
 func prefix(p string, v []string) []string {
 	var o []string
@@ -58,8 +65,10 @@ func prefix(p string, v []string) []string {
 
 func ClearPolicy(table int) {
 	t := strconv.Itoa(table)
-	for i := 0; i < 20; i++ {
-		_, _ = Run("ip", "rule", "del", "pref", strconv.Itoa(10000+table*10+i))
+	for i := 0; i < 1000; i++ {
+		if _, err := Run("ip", "rule", "del", "lookup", t); err != nil {
+			break
+		}
 	}
 	_, _ = Run("ip", "route", "flush", "table", t)
 }

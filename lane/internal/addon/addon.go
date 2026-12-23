@@ -16,10 +16,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"time"
 
 	"lane/internal/update"
@@ -105,32 +108,96 @@ func Ensure(ctx context.Context, name string, logf func(string, ...any)) (string
 	if ok, _ := verifyInstalled(dst, sum); ok {
 		return dst, nil // already the pinned build (its .sum marker records the source hash)
 	}
-	if logf != nil {
-		logf("fetching %s %s for %s", name, p.Version, arch)
+
+	// One download per program, shared by everyone who needs it and not tied to
+	// the carrier that asked first: a carrier is restarted after about a minute
+	// without a connection, which would start a slow download over every time.
+	mu.Lock()
+	f := flights[name]
+	if f == nil {
+		f = &flight{done: make(chan struct{})}
+		flights[name] = f
+		go func() {
+			if logf != nil {
+				logf("fetching %s %s for %s", name, p.Version, arch)
+			}
+			f.err = install(p, url, sum, dst)
+			mu.Lock()
+			delete(flights, name)
+			mu.Unlock()
+			close(f.done)
+		}()
 	}
+	mu.Unlock()
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case <-f.done:
+	}
+	if f.err == nil {
+		return dst, nil
+	}
+	// GitHub may be blocked where the entry is: a copy the operator put there
+	// by hand, or an earlier version, still works.
+	if have := installed(p.Bin, dst); have != "" {
+		if logf != nil {
+			logf("cannot fetch %s %s (%v); using %s", name, p.Version, f.err, have)
+		}
+		return have, nil
+	}
+	return "", fmt.Errorf("cannot fetch %s: %w (download %s elsewhere, unpack it and copy the program to %s)", name, f.err, url, dst)
+}
+
+type flight struct {
+	done chan struct{}
+	err  error
+}
+
+var (
+	mu      sync.Mutex
+	flights = map[string]*flight{}
+)
+
+// installed finds the program without looking at its version.
+func installed(bin, dst string) string {
+	if st, err := os.Stat(dst); err == nil && st.Mode().IsRegular() {
+		if st.Mode()&0o111 == 0 {
+			os.Chmod(dst, 0o755)
+		}
+		return dst
+	}
+	if p, err := exec.LookPath(bin); err == nil {
+		return p
+	}
+	return ""
+}
+
+func install(p Program, url, sum, dst string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	defer cancel()
 	data, err := download(ctx, url)
 	if err != nil {
-		return "", err
+		return err
 	}
 	if sha256hex(data) != sum {
-		return "", fmt.Errorf("%s: checksum mismatch (refusing to install)", name)
+		return errors.New("checksum mismatch (refusing to install)")
 	}
 	bin, err := extract(data, p)
 	if err != nil {
-		return "", err
+		return err
 	}
-	if err := os.MkdirAll(update.LibDir, 0o755); err != nil {
-		return "", err
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
 	}
 	tmp := dst + ".tmp"
 	if err := os.WriteFile(tmp, bin, 0o755); err != nil {
-		return "", err
+		os.Remove(tmp)
+		return err
 	}
 	if err := os.Rename(tmp, dst); err != nil {
-		return "", err
+		return err
 	}
-	_ = os.WriteFile(dst+".sum", []byte(sum), 0o644)
-	return dst, nil
+	return os.WriteFile(dst+".sum", []byte(sum), 0o644)
 }
 
 // verifyInstalled checks whether the already-installed binary came from the
@@ -152,7 +219,10 @@ func verifyInstalled(dst, sum string) (bool, error) {
 func sha256hex(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
 
 func download(ctx context.Context, url string) ([]byte, error) {
-	c := &http.Client{Timeout: 3 * time.Minute}
+	d := &net.Dialer{Timeout: 15 * time.Second}
+	c := &http.Client{Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, DialContext: d.DialContext,
+		TLSHandshakeTimeout: 15 * time.Second, ResponseHeaderTimeout: 30 * time.Second}}
+	defer c.CloseIdleConnections()
 	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
 		return nil, err

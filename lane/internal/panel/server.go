@@ -59,7 +59,7 @@ func (s *Server) panelCfg() config.Panel {
 	s.M.mu.Lock()
 	defer s.M.mu.Unlock()
 	if p := s.M.f.Client.Panel; p != nil {
-		return *p
+		return clonePanel(*p)
 	}
 	return s.Cfg
 }
@@ -92,6 +92,14 @@ func decode(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
 		return false
 	}
 	return true
+}
+
+// body reads a small JSON request, for handlers that return their error.
+func body(r *http.Request, v any) error {
+	if json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(v) != nil {
+		return errors.New("bad request")
+	}
+	return nil
 }
 
 func reply(w http.ResponseWriter, err error) {
@@ -288,8 +296,8 @@ func caller(r *http.Request) who {
 func (s *Server) settingsView() SettingsReq {
 	c := s.M.Client()
 	return SettingsReq{CheckEvery: or(c.CheckEvery, "10s"), SpeedEvery: or(c.SpeedEvery, "1m"),
-		SpeedTest: c.SpeedTest == nil || *c.SpeedTest, BudgetGB: orF(c.SpeedBudget, sup.DefaultBudgetGB),
-		SpeedBytes: orInt(c.SpeedBytes, 2<<20), Hysteresis: orF(c.Hysteresis, 1.2), Strategy: or(c.Strategy, "fastest")}
+		SpeedTest: c.SpeedTest == nil || *c.SpeedTest, BudgetGB: orF(c.SpeedBudget, 0, sup.DefaultBudgetGB),
+		SpeedBytes: orInt(c.SpeedBytes, 2<<20), Hysteresis: orF(c.Hysteresis, 1, 1.2), Strategy: or(c.Strategy, "fastest")}
 }
 
 var ranges = map[string]time.Duration{"1h": time.Hour, "6h": 6 * time.Hour, "24h": 24 * time.Hour, "7d": 7 * 24 * time.Hour,
@@ -350,7 +358,7 @@ func (s *Server) routes(api *http.ServeMux) {
 			"version": s.Version, "node": m.Sys.Last(), "exits": m.Exits(), "forwards": m.Forwards(),
 			"settings": s.settingsView(), "events": m.Note.Recent(), "now": time.Now().Unix(),
 			"user": caller(r).Name, "role": caller(r).Role, "lang": or(p.Lang, "fa"), "service_uptime": int64(time.Since(m.start).Seconds()),
-			"terminal": p.Terminal,
+			"terminal": p.Terminal, "dns": m.dnsView(),
 			"cpu_hour": cpu, "rtt_hour": rtt, "nic_today": m.sum("nic", time.Now(), time.Now()),
 			"nic_month": m.sum("nic", monthStart(time.Now()), time.Now()),
 		})
@@ -401,7 +409,9 @@ func (s *Server) routes(api *http.ServeMux) {
 	}
 	exitAct("pin", func(n string, w http.ResponseWriter, r *http.Request) error {
 		var req struct{ Carrier string }
-		decode(w, r, &req, 4096)
+		if err := body(r, &req); err != nil {
+			return err
+		}
 		sp, err := m.Sup(n)
 		if err == nil {
 			err = sp.Pin(req.Carrier)
@@ -437,7 +447,9 @@ func (s *Server) routes(api *http.ServeMux) {
 	exitAct("restart", func(n string, w http.ResponseWriter, r *http.Request) error { return m.Restart(n) })
 	exitAct("label", func(n string, w http.ResponseWriter, r *http.Request) error {
 		var req struct{ Label string }
-		decode(w, r, &req, 4096)
+		if err := body(r, &req); err != nil {
+			return err
+		}
 		return m.SetLabel(n, req.Label)
 	})
 	exitAct("limits", func(n string, w http.ResponseWriter, r *http.Request) error {
@@ -445,7 +457,9 @@ func (s *Server) routes(api *http.ServeMux) {
 			Rate  float64 `json:"rate_mbit"`
 			Quota float64 `json:"quota_gb"`
 		}
-		decode(w, r, &req, 1024)
+		if err := body(r, &req); err != nil {
+			return err
+		}
 		return m.SetLimits(n, req.Rate, req.Quota)
 	})
 	api.HandleFunc("DELETE /api/exits/{name}", func(w http.ResponseWriter, r *http.Request) { reply(w, m.RemoveExit(r.PathValue("name"))) })
@@ -661,14 +675,14 @@ func (s *Server) routes(api *http.ServeMux) {
 			errOut(w, 400, errors.New("current password is wrong"))
 			return
 		}
-		if len(req.New) < 8 || len(req.New) > 72 {
-			errOut(w, 400, errors.New("new password must be 8 to 72 characters"))
+		h, err := hashPassword(req.New)
+		if err != nil {
+			errOut(w, 400, err)
 			return
 		}
-		h, _ := bcrypt.GenerateFromPassword([]byte(req.New), bcrypt.DefaultCost)
-		err := s.editPanel(func(p *config.Panel) error { p.PassHash = string(h); return nil })
+		err = s.editPanel(func(p *config.Panel) error { p.PassHash = h; return nil })
 		if err == nil {
-			s.dropSessions()
+			s.dropSessionsOf(p.User)
 			m.logf("[panel] password changed")
 		}
 		reply(w, err)
@@ -711,7 +725,20 @@ func (s *Server) routes(api *http.ServeMux) {
 			errOut(w, 400, errors.New("username must be 3 to 32 characters without spaces"))
 			return
 		}
-		reply(w, s.editPanel(func(p *config.Panel) error { p.User = u; return nil }))
+		var old string
+		err := s.editPanel(func(p *config.Panel) error {
+			for _, x := range p.Users {
+				if x.Name == u {
+					return errors.New("this name is taken")
+				}
+			}
+			old, p.User = p.User, u
+			return nil
+		})
+		if err == nil {
+			s.renameSessions(old, u)
+		}
+		reply(w, err)
 	})
 	api.HandleFunc("POST /api/settings/lang", func(w http.ResponseWriter, r *http.Request) {
 		var req struct{ Lang string }
@@ -1166,7 +1193,7 @@ func latestRelease(ctx context.Context) (string, string, error) {
 // newer reports whether version a (v1.2.3) is newer than b.
 func newer(a, b string) bool {
 	pa, pb := vparts(a), vparts(b)
-	if pb == nil {
+	if pa == nil || pb == nil {
 		return false // dev builds never nag
 	}
 	for i := 0; i < 3; i++ {
@@ -1231,8 +1258,10 @@ func orInt(a, b int) int {
 	}
 	return a
 }
-func orF(a, b float64) float64 {
-	if a <= 1 {
+
+// orF is a, or b when a was not set (0, or below the smallest value allowed).
+func orF(a, least, b float64) float64 {
+	if a <= 0 || a < least {
 		return b
 	}
 	return a

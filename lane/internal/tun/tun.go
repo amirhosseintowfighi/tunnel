@@ -3,6 +3,7 @@ package tun
 
 import (
 	"os"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -24,7 +25,20 @@ type ifreq struct {
 	_     [22]byte
 }
 
+// Open creates (or attaches to) the TUN device name. A device that is still
+// going away from a run that just stopped is waited for briefly.
 func Open(name string) (Device, error) {
+	end := time.Now().Add(3 * time.Second)
+	for {
+		d, err := open(name)
+		if err != unix.EBUSY || time.Now().After(end) {
+			return d, err
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+func open(name string) (Device, error) {
 	fd, err := unix.Open("/dev/net/tun", unix.O_RDWR|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return nil, err

@@ -16,6 +16,7 @@ import (
 	"lane/internal/config"
 	"lane/internal/ops"
 	"lane/internal/panel"
+	"lane/internal/raw"
 	"lane/internal/sup"
 	"lane/internal/ui"
 )
@@ -42,6 +43,7 @@ func cmdRun(args []string) {
 			log.Printf("network tuning for long, lossy links: %s (disable with \"no_tune\": true)", strings.Join(ch, ", "))
 		}
 	}
+	raw.Cleanup() // rules of a run that was killed
 	switch f.Role {
 	case "exit":
 		runExit(ctx, *cp)
@@ -57,12 +59,17 @@ func runExit(ctx context.Context, path string) {
 	defer restorePing() // a stopped exit answers ping again
 	hup := make(chan os.Signal, 1)
 	signal.Notify(hup, syscall.SIGHUP)
+	var s *config.Server
 	for ctx.Err() == nil {
 		f, err := config.Load(path)
-		if err != nil {
-			die("%v", err)
+		switch {
+		case err == nil && f.Server != nil:
+			s = f.Server
+		case s == nil:
+			die("bad config %s: %v", path, err)
+		default:
+			log.Printf("bad config %s: %v; keeping the one in use", path, err)
 		}
-		s := f.Server
 		sctx, cancel := context.WithCancel(ctx)
 		prepareExit(sctx, s)
 		done := make(chan error, 1)
@@ -77,7 +84,10 @@ func runExit(ctx context.Context, path string) {
 			cancel()
 			if ctx.Err() == nil {
 				log.Printf("server stopped: %v; restarting in 5s", err)
-				time.Sleep(5 * time.Second)
+				select {
+				case <-time.After(5 * time.Second):
+				case <-ctx.Done():
+				}
 			}
 		case <-ctx.Done():
 			cancel()

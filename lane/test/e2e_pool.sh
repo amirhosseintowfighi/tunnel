@@ -96,4 +96,4 @@ ok $([ "$(who)" = nl ] && echo 1) "exit de down: nl serves it on its port 9090 a
 
 echo
 echo "passed $pass, failed $fail"
-[ $fail = 0 ] || { echo "--- entry log tail"; strip < $T/entry.log | tail -30; }
+[ $fail = 0 ] || { echo "--- entry log tail"; strip < $T/entry.log | tail -30; exit 1; }

@@ -21,7 +21,9 @@ func Serve(ctx context.Context, addr string) error {
 	if err != nil {
 		return err
 	}
-	go func() { <-ctx.Done(); l.Close() }()
+	stop := context.AfterFunc(ctx, func() { l.Close() })
+	defer stop()
+	defer l.Close()
 	for {
 		c, err := l.Accept()
 		if err != nil {
@@ -29,6 +31,7 @@ func Serve(ctx context.Context, addr string) error {
 		}
 		go func() {
 			defer c.Close()
+			c.SetDeadline(time.Now().Add(10 * time.Second)) // a silent client must not stay
 			var h [2]byte
 			if _, err := io.ReadFull(c, h[:]); err != nil {
 				return

@@ -58,6 +58,7 @@ const Dash = {
           <dt>${t('uptime')}</dt><dd class="num">${dur(n.uptime)}</dd>
           <dt>${t('service_uptime')}</dt><dd class="num">${dur(ov.service_uptime)}</dd>
           <dt>${t('bbr')}</dt><dd>${n.bbr ? `<span class="tag ok">${t('on')}</span>` : `<a class="tag warn" href="#/settings" data-sec="system">${t('off')}</a>`}</dd>
+          ${ov.dns ? `<dt>DNS</dt><dd><span class="ltr">${esc(ov.dns.record)} → ${esc(ov.dns.current || '…')}</span>${ov.dns.last_error ? ` <span class="tag bad" title="${esc(ov.dns.last_error)}">${t('failed')}</span>` : (ov.dns.down || []).length ? ` <span class="tag warn ltr">${t('h_down')}: ${ov.dns.down.map(esc).join(', ')}</span>` : ''}</dd>` : ''}
           <dt>${t('kernel')}</dt><dd class="ltr mute">${esc(n.kernel || '')}</dd>
           <dt>${t('version')}</dt><dd class="ltr mute">${esc(ov.version || '')}</dd>
         </dl>
@@ -199,7 +200,7 @@ function addExitModal() {
 function exitDrawer(name) {
   const e0 = exitByName(name);
   if (!e0) return;
-  drawer(`<span class="swatch" style="background:${routeVar(name)};width:12px;height:12px"></span> ${esc(exitLabel(e0))}`,
+  const dr = drawer(`<span class="swatch" style="background:${routeVar(name)};width:12px;height:12px"></span> ${esc(exitLabel(e0))}`,
     [['ov', t('overview')], ['doc', t('doctor')], ['lim', t('limits')], ['route', t('routing')], ['man', t('manage')]],
     tab => {
       const e = exitByName(name);
@@ -245,6 +246,7 @@ function exitDrawer(name) {
         }
       },
     });
+  dr.exit = name;
 }
 
 /* ---------------------------------------------------------------- doctor */
@@ -301,7 +303,7 @@ function bindDoctor(c, name) {
   const poll = async () => {
     if (!st.id) return;
     try { st.job = await api('doctor/' + st.id); } catch (e) { st.job = { phase: 'error', error: e.message }; }
-    if (S.drawer) S.drawer.update();
+    if (S.drawer?.exit === name && S.drawer.tab === 'doc') S.drawer.update();
     if (!['done', 'error'].includes(st.job.phase)) st.timer = setTimeout(poll, 1000);
   };
   $('#drun', c) && ($('#drun', c).onclick = async () => {
@@ -434,7 +436,7 @@ function poolFields(cur) {
       <span class="hint" id="pmh">${t('pmh_' + mode)}</span></div>
     <div class="field"><label>${t('pool_members')}</label>
     <div class="scroll"><table class="tbl mtbl"><thead><tr><th></th><th>${t('exit_l')}</th><th>${t('weight')}</th><th>${t('priority')}</th><th>${t('max_conns')}</th><th>${t('port')}</th><th>${t('standby')}</th></tr></thead><tbody>
-    ${ex.map(e => { const x = mem[e.name]; return `<tr data-m="${esc(e.name)}">
+    ${ex.map(e => { const x = mem[e.name]; return `<tr data-m="${esc(e.name)}" data-dr="${x?.drain ? 1 : ''}">
       <td><input type="checkbox" class="min" ${x ? 'checked' : ''} aria-label="${esc(exitLabel(e))}"></td>
       <td><span class="via"><span class="swatch" style="background:${routeVar(e.name)}"></span>${esc(exitLabel(e))}</span></td>
       <td><input type="number" class="mw" min="1" max="100" dir="ltr" value="${x?.weight || 1}"></td>
@@ -458,7 +460,7 @@ function readPoolFields(m) {
   const members = $$('tr[data-m]', m).filter(r => $('.min', r).checked).map(r => ({
     exit: r.dataset.m, weight: +$('.mw', r).value || 1, priority: +$('.mp', r).value || 0, max_conns: +$('.mc', r).value || 0,
     port: +$('.mo', r).value || 0, standby: $('.ms', r).checked,
-    drain: (S.ov.forwards.flatMap(f => f.members || []).find(x => x.exit === r.dataset.m)?.drain) || false }));
+    drain: !!r.dataset.dr }));
   return { mode: $('#pmode', m).value, members, check: $('#pchk', m).checked ? 'tcp' : '', check_every: +$('#pevery', m).value || 5, manual_failback: $('#pfb', m).checked };
 }
 const POOL_TAG = { active: 'ok', ready: '', standby: '', drain: 'warn', full: 'warn', down: 'bad' };
@@ -499,7 +501,8 @@ function poolDrawer(id) {
 
 function planModal(f) {
   const p = f.plan || {};
-  const exp = p.expires ? new Date(p.expires * 1000).toISOString().slice(0, 10) : '';
+  // the date here, not in UTC: near midnight they differ
+  const exp = p.expires ? new Date(p.expires * 1000 - new Date(p.expires * 1000).getTimezoneOffset() * 60e3).toISOString().slice(0, 10) : '';
   modal(`<h2>${t('plan_t')} · <span class="ltr">${esc(f.ports)}</span></h2>
     ${f.plan ? `<p>${t('period')}: <span class="num">${Bt(f.period.rx + f.period.tx)}</span>${p.quota_gb ? `<span class="num"> / ${p.quota_gb} GB</span>` : ''} · ${t('ends')}: ${p.expires ? dateStr(p.expires) : t('unlimited')}</p>` : '<p></p>'}
     <form class="form" id="pf">
@@ -523,7 +526,7 @@ function planModal(f) {
     $('#pf', m).onsubmit = async e => {
       e.preventDefault();
       const d = $('#pe', m).value;
-      const plan = { customer: $('#pc', m).value.trim(), quota_gb: +$('#pq', m).value || 0, reset_days: +$('#pr', m).value || 0, expires: d ? Math.floor(new Date(d + 'T23:59:59').getTime() / 1000) : 0,
+      const plan = { customer: $('#pc', m).value.trim(), quota_gb: +$('#pq', m).value || 0, reset_days: +$('#pr', m).value || 0, expires: d && d === exp ? p.expires : d ? Math.floor(new Date(d + 'T23:59:59').getTime() / 1000) : 0,
         rate_mbit: +$('#ps', m).value || 0, max_conns: +$('#pn', m).value || 0, max_ips: +$('#pi', m).value || 0, paused: $('#pp', m).checked };
       try { await post('forwards/plan', { id: f.id, plan, restart: $('#pnew', m)?.checked || false }); closeOverlay(); toast(t('saved')); refresh(); } catch (er) { $('#pm', m).textContent = er.message; }
     };
@@ -533,7 +536,7 @@ function planModal(f) {
 function clientsDrawer(f) {
   let data = null, days = null;
   const load = async () => {
-    try { [data, days] = await Promise.all([api('forwards/clients?id=' + f.id), api('forwards/history?id=' + f.id)]); S.drawer?.update(); } catch (e) {}
+    try { [data, days] = await Promise.all([api('forwards/clients?id=' + f.id), api('forwards/history?id=' + f.id)]); if (S.drawer === d) d.update(); } catch (e) {}
   };
   const d = drawer(`${t('clients')} · <span class="ltr">${esc(f.ports)}</span>`, [['c', t('clients')]], () => {
     const ff = S.ov.forwards.find(x => x.id === f.id) || f;
@@ -556,7 +559,11 @@ function clientsDrawer(f) {
 /* ================================================================= stats */
 const Stats = {
   data: null, days: null, loading: false,
-  enter() { Stats.load(); },
+  enter() {
+    const sc = S.stats.scope; // it may have been removed since
+    if (sc.startsWith('exit.') ? !exitByName(sc.slice(5)) : sc.startsWith('port.') && !S.ov.forwards.some(f => 'port.' + f.id === sc)) { S.stats.scope = 'server'; Stats.data = null; }
+    Stats.load();
+  },
   keys() {
     const sc = S.stats.scope;
     if (sc === 'server') {
@@ -702,7 +709,7 @@ const Speed = {
       Speed.poll = setInterval(async () => {
         try {
           Speed.job = await api('jobs/' + Speed.jobId);
-          if (S.page === 'speed') paint(true);
+          if (S.page === 'speed') paint(!busy() || !['ping', 'download', 'upload'].includes(Speed.job.phase));
           if (['done', 'error', 'cancelled'].includes(Speed.job.phase)) clearInterval(Speed.poll);
         } catch (e) { clearInterval(Speed.poll); }
       }, 500);

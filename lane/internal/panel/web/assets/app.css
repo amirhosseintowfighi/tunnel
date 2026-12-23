@@ -225,7 +225,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--focus)}
 @keyframes fade{from{opacity:0}}
 @keyframes slide{from{transform:translateX(30px);opacity:0}}
 @keyframes slider{from{transform:translateX(-30px);opacity:0}}
-.modal{margin:auto;width:min(520px,calc(100% - 24px));background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:20px;animation:fade .15s}
+.modal{margin:auto;width:min(520px,calc(100% - 24px));max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px);overflow-y:auto;overscroll-behavior:contain;background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:20px;animation:fade .15s}
 .scrim.center{justify-content:center;align-items:center}
 .modal h2{margin:0 0 6px;font-size:18px}
 .modal p{margin:0 0 14px;color:var(--mute)}

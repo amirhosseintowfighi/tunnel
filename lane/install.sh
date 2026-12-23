@@ -26,4 +26,7 @@ if [ -d "$T/lib" ]; then
   cp -r "$T/LICENSES" /usr/local/share/doc/fastlane/
 fi
 echo "Installed /usr/local/bin/fastlane (+ Golden-GRE, khaymali in /usr/local/lib/fastlane/bin)"
+if [ -d /run/systemd/system ] && systemctl is-active --quiet fastlane; then
+  echo "FastLane is running the previous version until you restart it: sudo systemctl restart fastlane"
+fi
 echo "Next: sudo fastlane      (interactive setup wizard)"

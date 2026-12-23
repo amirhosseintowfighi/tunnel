@@ -107,7 +107,7 @@ func SettingsFrom(c config.Client) Settings {
 		gb = DefaultBudgetGB
 	}
 	s.Budget = int64(gb*1e9) / int64(max(1, len(c.Exits)))
-	if s.Hysteresis <= 1 {
+	if s.Hysteresis < 1 {
 		s.Hysteresis = 1.2
 	}
 	return s
@@ -119,6 +119,8 @@ type slot struct {
 	st     CState
 	fails  int
 	nextUp time.Time
+	tries  int  // restarts since it last worked, for the backoff
+	busy   bool // a start is in progress
 }
 
 type Sup struct {
@@ -141,6 +143,9 @@ type Sup struct {
 
 	// OnSwitch, if set before Run, is called after the active carrier changes.
 	OnSwitch func()
+
+	bg      sync.WaitGroup // restarts in progress
+	saidOut bool           // "no carrier is working" was logged
 }
 
 type use struct {
@@ -316,7 +321,8 @@ func rate(h *carrier.Handle, st CState, capBytes int64, upload bool) (CState, in
 	if err == nil {
 		st.DownMbps, st.Note = v, ""
 	} else {
-		st.Note = "speed test failed: " + err.Error()
+		// it answers pings but moves no data: an old good result must not keep it in use
+		st.DownMbps, st.Note = 0, "speed test failed: "+err.Error()
 	}
 	if upload {
 		if v, err := speed.MeasureCap(addr, 2, 'U', capBytes); err == nil {
@@ -344,13 +350,19 @@ func (s *Sup) publish() {
 	}
 	os.MkdirAll(s.dir, 0o755)
 	b, _ := json.MarshalIndent(st, "", "  ")
-	os.WriteFile(filepath.Join(s.dir, s.exit.Name+".json"), b, 0o644)
+	p := filepath.Join(s.dir, s.exit.Name+".json")
+	if os.WriteFile(p+".tmp", b, 0o644) == nil { // never let a reader see half a file
+		os.Rename(p+".tmp", p)
+	}
 }
 
 func (s *Sup) startSlot(ctx context.Context, sl *slot) {
+	s.mu.Lock()
+	sl.busy = true
+	s.mu.Unlock()
 	h, st := Bring(ctx, s.exit, sl.c, s.logf)
 	s.mu.Lock()
-	sl.h = h
+	sl.h, sl.busy = h, false
 	st.Restarts = sl.st.Restarts
 	st.DownMbps, st.UpMbps, st.SpeedAt = sl.st.DownMbps, sl.st.UpMbps, sl.st.SpeedAt
 	st.Score = score(st)
@@ -359,6 +371,7 @@ func (s *Sup) startSlot(ctx context.Context, sl *slot) {
 	s.mu.Unlock()
 	if st.Up {
 		s.logf("carrier %s is up (%s)", sl.c.Name, st.Dev)
+		s.Kick()
 	} else {
 		s.logf("carrier %s did not come up: %s", sl.c.Name, st.Note)
 	}
@@ -366,58 +379,95 @@ func (s *Sup) startSlot(ctx context.Context, sl *slot) {
 
 // Run blocks until ctx ends.
 func (s *Sup) Run(ctx context.Context) {
+	ops.ClearPolicy(s.table) // left by a run that was killed
 	defer func() {
+		s.bg.Wait()
+		var wg sync.WaitGroup
 		for _, sl := range s.slots {
-			if sl.h != nil {
-				sl.h.Stop()
+			if h := s.handle(sl); h != nil {
+				wg.Add(1)
+				go func() { defer wg.Done(); h.Stop() }()
 			}
 		}
+		wg.Wait()
 		ops.ClearPolicy(s.table)
 		os.Remove(filepath.Join(s.dir, s.exit.Name+".json"))
 	}()
 	s.logf("starting %d carriers as hot standby", len(s.slots))
-	var wg sync.WaitGroup
+	var starting sync.WaitGroup
 	for _, sl := range s.slots {
-		wg.Add(1)
-		go func() { defer wg.Done(); s.startSlot(ctx, sl) }()
+		sl.busy = true // before the first health round looks at it
+		starting.Add(1)
+		s.bg.Add(1)
+		go func() {
+			defer s.bg.Done()
+			defer starting.Done()
+			s.startSlot(ctx, sl)
+		}()
 	}
-	wg.Wait()
+	started := make(chan struct{})
+	go func() { starting.Wait(); close(started) }()
 	s.loadUsage()
-	if s.Settings().SpeedOn {
-		s.speedRound(ctx, s.liveSlots())
-	}
-	s.choose("initial selection")
-	s.publish()
 
 	check := time.NewTimer(0)
 	var nextSpeed time.Time
+	// Speed tests run beside this loop: one test of a stuck carrier takes many
+	// seconds, and a failover or a pin must not wait for it.
+	tested := make(chan struct{}, 1)
+	testing, again := false, false
+	test := func(list []*slot) {
+		testing = true
+		go func() { s.speedRound(ctx, list); tested <- struct{}{} }()
+	}
 	s.mu.Lock()
 	s.planRound(s.set) // fills s.plan for the status page
 	s.mu.Unlock()
-	nextSpeed = time.Now().Add(s.planInterval())
 	for {
 		select {
+		case <-started:
+			// every carrier had its chance: compare them. Until now traffic
+			// used the first one that worked.
+			started = nil
+			if s.Settings().SpeedOn {
+				test(s.liveSlots())
+			} else {
+				nextSpeed = time.Now().Add(s.planInterval())
+				s.choose()
+				s.publish()
+			}
+			continue
+		case <-tested:
+			testing = false
+			nextSpeed = time.Now().Add(s.planInterval())
+			s.choose()
+			s.publish()
+			if again {
+				again = false
+				test(s.liveSlots())
+			}
+			continue
 		case <-ctx.Done():
 			return
 		case <-s.kick:
-			s.choose("")
+			s.choose()
 			s.publish()
 			continue
 		case <-s.testNow:
-			s.speedRound(ctx, s.liveSlots())
-			s.choose("")
-			s.publish()
+			if testing {
+				again = true
+			} else {
+				test(s.liveSlots())
+			}
 			continue
 		case <-check.C:
 		}
 		set := s.Settings()
 		s.healthRound(ctx)
-		if set.SpeedOn && !time.Now().Before(nextSpeed) {
+		if set.SpeedOn && !testing && !nextSpeed.IsZero() && !time.Now().Before(nextSpeed) {
 			s.mu.Lock()
 			list := s.planRound(set)
 			s.mu.Unlock()
-			s.speedRound(ctx, list)
-			nextSpeed = time.Now().Add(s.planInterval())
+			test(list)
 		}
 		s.mu.Lock()
 		if set.SpeedOn {
@@ -426,7 +476,7 @@ func (s *Sup) Run(ctx context.Context) {
 			s.plan.Next = time.Time{}
 		}
 		s.mu.Unlock()
-		s.choose("")
+		s.choose()
 		s.publish()
 		check.Reset(set.Check)
 	}
@@ -459,7 +509,7 @@ func (s *Sup) healthRound(ctx context.Context) {
 			s.mu.Lock()
 			sl.st.CheckedAt = time.Now()
 			if loss < 100 {
-				sl.fails = 0
+				sl.fails, sl.tries = 0, 0
 				sl.st.Up, sl.st.LossPct, sl.st.RTTms = true, loss, rtt
 				sl.st.Score = score(sl.st)
 			} else {
@@ -492,23 +542,50 @@ func (s *Sup) healthRound(ctx context.Context) {
 
 func (s *Sup) maybeRestart(ctx context.Context, sl *slot) {
 	s.mu.Lock()
-	if time.Now().Before(sl.nextUp) || s.active == sl {
+	if sl.busy || time.Now().Before(sl.nextUp) || ctx.Err() != nil {
 		s.mu.Unlock()
 		return
 	}
-	backoff := time.Duration(1<<min(sl.st.Restarts, 5)) * 15 * time.Second // 15s .. 8min
+	longest := 5
+	if !s.anyUp() {
+		longest = 2 // nothing works: do not leave the exit dead for minutes
+	}
+	backoff := time.Duration(1<<min(sl.tries, longest)) * 15 * time.Second // 15s .. 8min
 	sl.nextUp = time.Now().Add(backoff)
 	h := sl.h
-	sl.h = nil
+	sl.h, sl.busy = nil, true
+	sl.tries++
 	sl.st.Restarts++
+	if s.active == sl {
+		// its device is about to go, and the routes with it; choosing it again
+		// later must set them up again
+		s.active = nil
+	}
 	s.mu.Unlock()
+	s.bg.Add(1)
 	go func() {
+		defer s.bg.Done()
 		if h != nil {
 			h.Stop()
 		}
 		s.startSlot(ctx, sl)
-		s.Kick()
 	}()
+}
+
+func (s *Sup) handle(sl *slot) *carrier.Handle {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return sl.h
+}
+
+// anyUp reports whether some carrier works. Called with mu held.
+func (s *Sup) anyUp() bool {
+	for _, sl := range s.slots {
+		if sl.h != nil && sl.st.Up {
+			return true
+		}
+	}
+	return false
 }
 
 // liveSlots lists the carriers that are up.
@@ -599,9 +676,14 @@ func (s *Sup) speedRound(ctx context.Context, list []*slot) {
 			continue
 		}
 		st, moved := rate(h, st, set.SpeedBytes, false)
+		if ctx.Err() != nil {
+			return
+		}
 		s.mu.Lock()
-		st.Restarts = sl.st.Restarts
-		sl.st = st
+		if sl.h == h && !st.SpeedAt.IsZero() { // whether it is up is for the health rounds to say
+			sl.st.DownMbps, sl.st.Note, sl.st.SpeedAt = st.DownMbps, st.Note, st.SpeedAt
+			sl.st.Score = score(sl.st)
+		}
 		s.used = append(s.used, use{time.Now(), int64(float64(moved) * overhead)})
 		s.mu.Unlock()
 	}
@@ -657,7 +739,7 @@ func (s *Sup) saveUsage() {
 }
 
 // choose points the routes at the best carrier.
-func (s *Sup) choose(reason string) {
+func (s *Sup) choose() {
 	s.mu.Lock()
 	set := s.set
 	pinned := s.st.Pinned
@@ -688,9 +770,11 @@ func (s *Sup) choose(reason string) {
 	curOK := cur != nil && cur.st.Up && cur.h != nil
 	switch {
 	case best == nil:
+		say := !s.saidOut
+		s.saidOut = true
 		s.mu.Unlock()
-		if cur != nil {
-			s.logf("no carrier is working; keeping routes on %s and retrying", cur.c.Name)
+		if say {
+			s.logf("no carrier is working; retrying all of them")
 		}
 		return
 	case best == cur:
@@ -700,22 +784,27 @@ func (s *Sup) choose(reason string) {
 		s.mu.Unlock() // not enough better to be worth a switch
 		return
 	}
+	s.saidOut = false
+	first := s.st.Since.IsZero()
 	s.mu.Unlock()
 	if err := s.activate(best); err != nil {
 		s.logf("routing to %s failed: %v", best.c.Name, err)
 		return
 	}
-	why := reason
-	if why == "" {
-		if pinned == best.c.Name {
-			why = "pinned from the panel"
-		} else if !curOK && cur != nil {
-			why = cur.c.Name + " is down"
-		} else if !set.SpeedOn {
-			why = fmt.Sprintf("lower latency (%.0f ms)", best.st.RTTms)
-		} else {
-			why = fmt.Sprintf("faster (%.1f vs %.1f Mbit/s)", best.st.DownMbps, scoreOrZero(cur))
+	why := ""
+	if pinned == best.c.Name {
+		why = "pinned from the panel"
+	} else if !curOK && cur != nil {
+		why = cur.c.Name + " is down"
+	} else if cur == nil {
+		why = "it works again"
+		if first {
+			why = "first to come up"
 		}
+	} else if !set.SpeedOn {
+		why = fmt.Sprintf("lower latency (%.0f ms)", best.st.RTTms)
+	} else {
+		why = fmt.Sprintf("faster (%.1f vs %.1f Mbit/s)", best.st.DownMbps, scoreOrZero(cur))
 	}
 	s.logf("ACTIVE carrier: %s (%s) - %s", best.c.Name, best.h.Dev, why)
 }
@@ -742,7 +831,7 @@ func (s *Sup) activate(sl *slot) error {
 		}
 	}
 	s.mu.Lock()
-	if s.active != nil {
+	if s.st.Active != "" && s.st.Active != sl.c.Name {
 		s.st.Switches++
 	}
 	s.active = sl
@@ -769,7 +858,7 @@ func ReadStatus(dir string) ([]State, error) {
 			continue
 		}
 		var s State
-		if json.Unmarshal(b, &s) == nil {
+		if json.Unmarshal(b, &s) == nil && s.Exit != "" {
 			out = append(out, s)
 		}
 	}

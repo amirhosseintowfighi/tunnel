@@ -69,11 +69,12 @@ func (s *Sampler) Sample() Snapshot {
 	cur := cpuTimes()
 	if len(cur) > 0 && len(s.cpu) == len(cur) {
 		pct := func(i int) float64 {
-			db, dt := float64(cur[i][0]-s.cpu[i][0]), float64(cur[i][1]-s.cpu[i][1])
+			// iowait may go backwards, so the differences can be negative
+			db, dt := float64(int64(cur[i][0]-s.cpu[i][0])), float64(int64(cur[i][1]-s.cpu[i][1]))
 			if dt <= 0 {
 				return 0
 			}
-			return 100 * db / dt
+			return min(max(100*db/dt, 0), 100)
 		}
 		o.CPU = pct(0)
 		for i := 1; i < len(cur); i++ {
@@ -161,7 +162,7 @@ func mem() (total, used int64) {
 
 // DevBytes returns an interface's received and sent bytes (0, 0 if missing).
 func DevBytes(dev string) (rx, tx int64) {
-	if dev == "" || strings.ContainsAny(dev, "/.") {
+	if dev == "" || dev == "." || dev == ".." || strings.Contains(dev, "/") {
 		return 0, 0
 	}
 	p := "/sys/class/net/" + dev + "/statistics/"

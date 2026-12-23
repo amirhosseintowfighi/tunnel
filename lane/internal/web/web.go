@@ -26,6 +26,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	utls "github.com/refraction-networking/utls"
@@ -34,6 +35,9 @@ import (
 )
 
 var popts = PumpOpts{Keepalive: 5 * time.Second, Idle: 25 * time.Second}
+
+// handshakeTimeout bounds the TLS handshake and the HTTP answer.
+var handshakeTimeout = 15 * time.Second
 
 const Path = "/api/v2/sync"
 
@@ -171,13 +175,39 @@ func Pump(ctx context.Context, c net.Conn, br *bufio.Reader, dev tun.Device, o .
 	}
 }
 
+// Latest hands out session contexts of which only the newest stays alive: when
+// the other side reconnects, the session it left behind must stop at once, or
+// it keeps taking packets off the shared device and sending them nowhere.
+type Latest struct {
+	ctx  context.Context
+	mu   sync.Mutex
+	prev context.CancelFunc
+}
+
+func NewLatest(ctx context.Context) *Latest { return &Latest{ctx: ctx} }
+
+// Next ends the previous session and returns the context of a new one.
+func (l *Latest) Next() (context.Context, context.CancelFunc) {
+	c, cancel := context.WithCancel(l.ctx)
+	l.mu.Lock()
+	if l.prev != nil {
+		l.prev()
+	}
+	l.prev = cancel
+	l.mu.Unlock()
+	return c, cancel
+}
+
 const decoy = `<!doctype html><html><head><title>Welcome to nginx!</title></head><body><h1>Welcome to nginx!</h1><p>If you see this page, the nginx web server is successfully installed and working.</p></body></html>`
 
 // Serve accepts TLS connections on l. Anything that is not a valid tunnel
 // request receives the decoy page.
 func Serve(ctx context.Context, l net.Listener, cert tls.Certificate, secret []byte, dev tun.Device, logf func(string, ...any)) error {
 	tl := tls.NewListener(l, &tls.Config{Certificates: []tls.Certificate{cert}, NextProtos: []string{"http/1.1"}, MinVersion: tls.VersionTLS12})
-	go func() { <-ctx.Done(); l.Close() }()
+	stop := context.AfterFunc(ctx, func() { l.Close() })
+	defer stop()
+	defer l.Close()
+	last := NewLatest(ctx)
 	for {
 		c, err := tl.Accept()
 		if err != nil {
@@ -197,10 +227,12 @@ func Serve(ctx context.Context, l net.Listener, cert tls.Certificate, secret []b
 				c.Close()
 				return
 			}
-			c.SetDeadline(time.Time{})
 			fmt.Fprint(c, "HTTP/1.1 200 OK\r\nServer: nginx\r\nContent-Type: application/octet-stream\r\nConnection: close\r\n\r\n")
+			c.SetDeadline(time.Time{})
 			logf("web session from %s", c.RemoteAddr())
-			Pump(ctx, c, br, dev, popts)
+			sctx, end := last.Next()
+			defer end()
+			Pump(sctx, c, br, dev, popts)
 		}()
 	}
 }
@@ -211,6 +243,11 @@ func Dial(ctx context.Context, addr, sni, pin string, secret []byte, dev tun.Dev
 	if err != nil {
 		return err
 	}
+	// A filter may let the TCP connection open and then drop everything; without
+	// a deadline the carrier would wait for the answer for ever.
+	raw.SetDeadline(time.Now().Add(handshakeTimeout))
+	stop := context.AfterFunc(ctx, func() { raw.Close() })
+	defer stop()
 	uc := utls.UClient(raw, &utls.Config{
 		ServerName: sni, InsecureSkipVerify: true,
 		VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
@@ -240,5 +277,6 @@ func Dial(ctx context.Context, addr, sni, pin string, secret []byte, dev tun.Dev
 		uc.Close()
 		return errors.New("server returned decoy (bad secret?)")
 	}
+	raw.SetDeadline(time.Time{})
 	return Pump(ctx, uc, br, dev, popts)
 }

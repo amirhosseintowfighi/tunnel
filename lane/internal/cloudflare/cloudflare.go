@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"time"
 )
 
@@ -97,7 +98,7 @@ func (c *Client) ZoneID(ctx context.Context, name string) (string, error) {
 		ID   string `json:"id"`
 		Name string `json:"name"`
 	}
-	if err := c.do(ctx, http.MethodGet, "/zones?name="+name, nil, &zones); err != nil {
+	if err := c.do(ctx, http.MethodGet, "/zones?name="+url.QueryEscape(name), nil, &zones); err != nil {
 		return "", err
 	}
 	if len(zones) == 0 {
@@ -109,7 +110,7 @@ func (c *Client) ZoneID(ctx context.Context, name string) (string, error) {
 // FindRecord returns the A/AAAA record of the given name, or ok=false.
 func (c *Client) FindRecord(ctx context.Context, zoneID, recType, name string) (Record, bool, error) {
 	var recs []Record
-	path := fmt.Sprintf("/zones/%s/dns_records?type=%s&name=%s", zoneID, recType, name)
+	path := fmt.Sprintf("/zones/%s/dns_records?type=%s&name=%s", zoneID, url.QueryEscape(recType), url.QueryEscape(name))
 	if err := c.do(ctx, http.MethodGet, path, nil, &recs); err != nil {
 		return Record{}, false, err
 	}
@@ -136,7 +137,7 @@ func (c *Client) SetRecord(ctx context.Context, zoneID, recType, name, content s
 		err := c.do(ctx, http.MethodPost, "/zones/"+zoneID+"/dns_records", want, &out)
 		return out, err
 	}
-	if cur.Content == content && cur.Proxied == proxied {
+	if cur.Content == content && cur.Proxied == proxied && (proxied || cur.TTL == ttl) { // Cloudflare sets the TTL of proxied records itself
 		return cur, nil // already correct
 	}
 	var out Record

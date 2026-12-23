@@ -150,23 +150,10 @@ func Check(dir, version string) error {
 // Swap puts the unpacked release in place of bin (and lib), keeping the old
 // files as *.prev. It returns an undo function.
 func Swap(dir, bin, lib string) (func() error, error) {
-	if err := replace(filepath.Join(dir, "fastlane"), bin); err != nil {
-		return nil, err
-	}
 	var libs []string
-	if ents, _ := os.ReadDir(filepath.Join(dir, "lib")); len(ents) > 0 {
-		os.MkdirAll(lib, 0o755)
-		for _, e := range ents {
-			dst := filepath.Join(lib, e.Name())
-			if err := replace(filepath.Join(dir, "lib", e.Name()), dst); err != nil {
-				return nil, err
-			}
-			libs = append(libs, dst)
-		}
-	}
-	return func() error {
+	undo := func(files []string) error {
 		var first error
-		for _, p := range append([]string{bin}, libs...) {
+		for _, p := range files {
 			if _, err := os.Stat(p + ".prev"); err == nil {
 				if err := os.Rename(p+".prev", p); err != nil && first == nil {
 					first = err
@@ -174,7 +161,24 @@ func Swap(dir, bin, lib string) (func() error, error) {
 			}
 		}
 		return first
-	}, nil
+	}
+	if ents, _ := os.ReadDir(filepath.Join(dir, "lib")); len(ents) > 0 {
+		os.MkdirAll(lib, 0o755)
+		for _, e := range ents {
+			dst := filepath.Join(lib, e.Name())
+			if err := replace(filepath.Join(dir, "lib", e.Name()), dst); err != nil {
+				undo(libs) // e.g. the disk is full: leave everything as it was
+				return nil, err
+			}
+			libs = append(libs, dst)
+		}
+	}
+	// the main program last, so a failure above never leaves a new one behind
+	if err := replace(filepath.Join(dir, "fastlane"), bin); err != nil {
+		undo(libs)
+		return nil, err
+	}
+	return func() error { return undo(append([]string{bin}, libs...)) }, nil
 }
 
 // replace writes src over dst atomically and keeps dst as dst.prev.
@@ -185,6 +189,7 @@ func replace(src, dst string) error {
 	}
 	tmp := dst + ".new"
 	if err := os.WriteFile(tmp, b, 0o755); err != nil {
+		os.Remove(tmp)
 		return err
 	}
 	if _, err := os.Stat(dst); err == nil {

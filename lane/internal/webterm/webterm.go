@@ -18,7 +18,9 @@ import (
 	"os"
 	"os/exec"
 	"sync"
+	"sync/atomic"
 	"syscall"
+	"time"
 
 	"golang.org/x/net/websocket"
 	"golang.org/x/sys/unix"
@@ -36,15 +38,18 @@ type clientMsg struct {
 
 // startPTY starts cmd attached to a new pseudo-terminal and returns the master.
 func startPTY(cmd *exec.Cmd) (*os.File, error) {
-	ptmx, err := os.OpenFile("/dev/ptmx", os.O_RDWR, 0)
+	// Non-blocking, so that Close ends a Read in progress. (File.Fd would make
+	// it blocking again: the ioctls go through control.)
+	fd, err := unix.Open("/dev/ptmx", unix.O_RDWR|unix.O_NOCTTY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return nil, err
 	}
-	if err := unix.IoctlSetPointerInt(int(ptmx.Fd()), unix.TIOCSPTLCK, 0); err != nil {
+	ptmx := os.NewFile(uintptr(fd), "/dev/ptmx")
+	if err := unix.IoctlSetPointerInt(fd, unix.TIOCSPTLCK, 0); err != nil {
 		ptmx.Close()
 		return nil, err
 	}
-	n, err := unix.IoctlGetInt(int(ptmx.Fd()), unix.TIOCGPTN)
+	n, err := unix.IoctlGetInt(fd, unix.TIOCGPTN)
 	if err != nil {
 		ptmx.Close()
 		return nil, err
@@ -86,16 +91,30 @@ func setSize(f *os.File, rows, cols uint16) {
 	if rows == 0 || cols == 0 {
 		return
 	}
-	_ = unix.IoctlSetWinsize(int(f.Fd()), unix.TIOCSWINSZ, &unix.Winsize{Row: rows, Col: cols})
+	if c, err := f.SyscallConn(); err == nil {
+		c.Control(func(fd uintptr) {
+			_ = unix.IoctlSetWinsize(int(fd), unix.TIOCSWINSZ, &unix.Winsize{Row: rows, Col: cols})
+		})
+	}
 }
 
 // Handler returns a websocket.Handler that runs one shell session. The caller
 // must authenticate the request (admin only) before serving it.
-func Handler(logf func(string, ...any)) websocket.Handler {
+// allowed is asked every few seconds; the session ends once it says no (the
+// terminal was turned off, or the admin logged out). typed says whether the
+// user pressed a key since the last time.
+func Handler(logf func(string, ...any), allowed func(typed bool) bool) websocket.Handler {
 	return func(ws *websocket.Conn) {
 		defer ws.Close()
 		cmd := exec.Command(Shell, "-l")
-		cmd.Env = append(os.Environ(), "TERM=xterm-256color")
+		home := os.Getenv("HOME") // a systemd service has none
+		if home == "" {
+			home = "/root"
+		}
+		if st, err := os.Stat(home); err == nil && st.IsDir() {
+			cmd.Dir = home
+		}
+		cmd.Env = append(os.Environ(), "TERM=xterm-256color", "HOME="+home)
 		ptmx, err := startPTY(cmd)
 		if err != nil {
 			if logf != nil {
@@ -106,11 +125,15 @@ func Handler(logf func(string, ...any)) websocket.Handler {
 		defer ptmx.Close()
 		defer func() {
 			if cmd.Process != nil {
-				cmd.Process.Kill()
+				// the shell leads its session; the hangup reaches its jobs
+				syscall.Kill(-cmd.Process.Pid, syscall.SIGHUP)
+				time.Sleep(200 * time.Millisecond)
+				syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 			}
 			cmd.Wait()
 		}()
 
+		var typed atomic.Bool
 		var once sync.Once
 		stop := make(chan struct{})
 		done := func() { once.Do(func() { close(stop) }) }
@@ -139,6 +162,7 @@ func Handler(logf func(string, ...any)) websocket.Handler {
 				if err := websocket.Message.Receive(ws, &raw); err != nil {
 					break
 				}
+				typed.Store(true)
 				var m clientMsg
 				if json.Unmarshal(raw, &m) == nil && (m.D != "" || (m.R != 0 && m.C != 0)) {
 					if m.R != 0 && m.C != 0 {
@@ -159,6 +183,17 @@ func Handler(logf func(string, ...any)) websocket.Handler {
 			done()
 		}()
 
-		<-stop
+		t := time.NewTicker(3 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-t.C:
+				if allowed != nil && !allowed(typed.Swap(false)) {
+					return
+				}
+			}
+		}
 	}
 }

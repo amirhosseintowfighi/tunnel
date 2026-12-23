@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -127,6 +128,7 @@ func wizardExit(path string, existing *config.File) {
 	s := &config.Server{Host: host, Index: idx, Bind: "0.0.0.0", NAT: true}
 	needEntryIP := false
 	needV6 := false
+	taken := map[string]string{} // "tcp 443" -> the carrier that has it
 	for slot, i := range sel {
 		t := config.Catalog[i]
 		c := config.ServerCarrier{Carrier: config.Carrier{Name: t.Name, Short: t.Short, Proto: t.Proto, Wire: t.Wire, Port: t.Port, Subnet: subnetFor(idx, slot)}}
@@ -135,7 +137,23 @@ func wizardExit(path string, existing *config.File) {
 			if t.RandomPort {
 				def = 20000 + mrand.IntN(40000)
 			}
-			c.Port = ui.AskInt(t.Name+" port", def, 1, 65535)
+			for _, alt := range []int{8443, 2053, 2083, 2087, 2096} {
+				if taken[portKey(c.Carrier, def)] == "" {
+					break
+				}
+				def = alt
+			}
+			for {
+				c.Port = ui.AskInt(t.Name+" port", def, 1, 65535)
+				who := taken[portKey(c.Carrier, c.Port)]
+				if who == "" {
+					break
+				}
+				ui.Fail("port %d is already used by %s: choose another one", c.Port, who)
+			}
+		}
+		if c.Port != 0 {
+			taken[portKey(c.Carrier, c.Port)] = t.Name
 		}
 		if t.NeedsEntryIP {
 			needEntryIP = true
@@ -177,6 +195,7 @@ func wizardExit(path string, existing *config.File) {
 
 	ui.Step(5, total, "Saving")
 	f := &config.File{Role: "exit", Server: s}
+	backupConfig(path)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		die("%v", err)
 	}
@@ -199,6 +218,35 @@ func wizardExit(path string, existing *config.File) {
 		ui.Info("start manually with: fastlane run -c %s", path)
 	}
 	printInvite(s, id)
+}
+
+// portKey names the port a carrier occupies: raw-TCP and the TCP carriers must
+// not share one, nor may two UDP ones.
+func portKey(c config.Carrier, port int) string {
+	switch {
+	case c.Wire == "tcp", c.Wire == "raw-tcp":
+		return fmt.Sprint("tcp ", port)
+	case c.Wire == "udp" || c.Wire == "dns" || c.Wire == "spoof":
+		return fmt.Sprint("udp ", port)
+	}
+	switch c.Proto {
+	case "web", "ssh", "xray", "frp", "backhaul", "khaymali":
+		return fmt.Sprint("tcp ", port)
+	}
+	return fmt.Sprint("udp ", port)
+}
+
+// backupConfig keeps the config that is about to be replaced as path.bak: it
+// holds the keys of every client.
+func backupConfig(path string) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	if err := os.WriteFile(path+".bak", b, 0o600); err != nil {
+		die("cannot keep a copy of the current config: %v", err)
+	}
+	ui.Warn("the previous config was kept as %s.bak", path)
 }
 
 // fillCarrierSecrets generates the keys/certificates a carrier needs on the exit.
@@ -348,7 +396,7 @@ func cmdInvite(args []string) {
 		die("%v", err)
 	}
 	if len(f.Server.Clients) > 0 {
-		id.PublicIP = f.Server.Clients[0].PublicIP
+		id.PublicIP, id.PublicIP6 = f.Server.Clients[0].PublicIP, f.Server.Clients[0].PublicIP6
 	}
 	f.Server.Clients = append(f.Server.Clients, id)
 	if err := f.Save(*cp); err != nil {
@@ -392,7 +440,21 @@ func wizardEntry(path string, existing *config.File) {
 			break
 		}
 	}
-	e.Name = ui.Ask("Local name for this exit (e.g. de, nl, us)", strings.NewReplacer(".", "-").Replace(e.Host))
+	for {
+		e.Name = ui.Ask("Local name for this exit (e.g. de, nl, us)", strings.NewReplacer(".", "-", ":", "-").Replace(e.Host))
+		if !exitNameRe.MatchString(e.Name) {
+			ui.Fail("use letters, digits, dot, dash or underscore (40 at most)")
+			continue
+		}
+		used := false
+		for _, x := range c.Exits {
+			used = used || x.Name == e.Name
+		}
+		if !used {
+			break
+		}
+		ui.Fail("there is already an exit called %q", e.Name)
+	}
 	ui.OK("exit %s (%s), %d carriers: %s", e.Name, e.Host, len(e.Carriers), carrierNames(e))
 
 	ui.Step(2, total, "Which traffic should use this exit?")
@@ -428,7 +490,7 @@ func wizardEntry(path string, existing *config.File) {
 		if c.SpeedBudget <= 0 {
 			c.SpeedBudget = sup.DefaultBudgetGB
 		}
-		c.SpeedBudget = float64(ui.AskInt("Max speed-test traffic per day, GB (all exits together)", int(c.SpeedBudget), 1, 10000))
+		c.SpeedBudget = float64(ui.AskInt("Max speed-test traffic per day, GB (all exits together)", max(int(c.SpeedBudget), 1), 1, 10000))
 		ui.Info("Each round tests the active carrier plus as many others as the budget allows; you can change this or turn tests off in the panel.")
 	}
 
@@ -464,6 +526,9 @@ func wizardEntry(path string, existing *config.File) {
 
 	ui.Step(6, total, "Saving")
 	c.Exits = append(c.Exits, e)
+	if existing != nil && existing.Role != "entry" {
+		backupConfig(path)
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		die("%v", err)
 	}
@@ -499,6 +564,8 @@ func cloudflareCheck(d *config.CloudflareDNS) string {
 	}
 	return ""
 }
+
+var exitNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$`)
 
 func carrierNames(e config.Exit) string {
 	var n []string
@@ -538,6 +605,9 @@ func cmdService(args []string) {
 
 func installService(path string) {
 	exe, _ := os.Executable()
+	if p, err := filepath.Abs(path); err == nil {
+		path = p // the service does not run in this directory
+	}
 	unit := fmt.Sprintf(`[Unit]
 Description=FastLane tunnel manager
 After=network-online.target
@@ -557,7 +627,7 @@ WantedBy=multi-user.target
 		ui.Fail("cannot write unit: %v", err)
 		return
 	}
-	for _, a := range [][]string{{"daemon-reload"}, {"enable", "--now", "fastlane"}} {
+	for _, a := range [][]string{{"daemon-reload"}, {"enable", "fastlane"}, {"restart", "fastlane"}} {
 		if out, err := exec.Command("systemctl", a...).CombinedOutput(); err != nil {
 			ui.Fail("systemctl %s: %v %s", strings.Join(a, " "), err, strings.TrimSpace(string(out)))
 			return

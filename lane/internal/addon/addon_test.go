@@ -2,24 +2,29 @@ package addon
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 )
 
-// uses the archives already downloaded to the scratchpad, if present, to check
-// that the pinned sums match and extract pulls out a Linux ELF binary.
+// With FASTLANE_ADDON_ARCHIVES set to a directory that holds the upstream
+// archives, checks that the pinned sums match and that extract pulls out a
+// Linux ELF binary.
 func TestExtractRealArchives(t *testing.T) {
+	dir := os.Getenv("FASTLANE_ADDON_ARCHIVES")
+	if dir == "" {
+		t.Skip("FASTLANE_ADDON_ARCHIVES is not set")
+	}
 	cases := []struct {
 		name, file, arch string
 	}{
-		{"backhaul", "/tmp/claude-0/s/055223548653/scratchpad/dl/backhaul_linux_amd64.tar.gz", "amd64"},
-		{"frps", "/tmp/claude-0/s/055223548653/scratchpad/dl/frp_0.72.1_linux_amd64.tar.gz", "amd64"},
-		{"xray", "/tmp/claude-0/s/055223548653/scratchpad/dl/Xray-linux-64.zip", "amd64"},
+		{"backhaul", "backhaul_linux_amd64.tar.gz", "amd64"},
+		{"frps", "frp_0.72.1_linux_amd64.tar.gz", "amd64"},
+		{"xray", "Xray-linux-64.zip", "amd64"},
 	}
 	for _, c := range cases {
-		data, err := os.ReadFile(c.file)
+		data, err := os.ReadFile(filepath.Join(dir, c.file))
 		if err != nil {
-			t.Skipf("archive %s not present: %v", c.file, err)
-			continue
+			t.Fatal(err)
 		}
 		p := Catalog[c.name]
 		if got := sha256hex(data); got != p.Sum[c.arch] {

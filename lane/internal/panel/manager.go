@@ -6,9 +6,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -68,10 +70,11 @@ type Manager struct {
 	path, statusDir string
 	logf            func(string, ...any)
 
-	mu   sync.Mutex
-	ctx  context.Context
-	f    *config.File
-	runs map[string]*runner
+	mu    sync.Mutex
+	runMu sync.Mutex // starting and stopping supervisors, one change at a time
+	ctx   context.Context
+	f     *config.File
+	runs  map[string]*runner
 
 	Met   *metrics.Store
 	Fwd   *forward.Engine
@@ -85,6 +88,7 @@ type Manager struct {
 	fwdClosed map[int]string
 	fwdRoute  map[int]forward.Route
 	limitsSig string
+	limitMu   sync.Mutex
 	applyMu   sync.Mutex
 	lastSave  time.Time
 	dataDir   string
@@ -114,7 +118,7 @@ func NewManagerIn(path, statusDir, dataDir string, f *config.File, logf func(str
 func (m *Manager) configureNotify() {
 	var h *notify.Webhook
 	var t *notify.Telegram
-	if p := m.f.Client.Panel; p != nil {
+	if p := m.Client().Panel; p != nil {
 		if p.Webhook != nil && p.Webhook.URL != "" {
 			h = &notify.Webhook{URL: p.Webhook.URL, Secret: p.Webhook.Secret}
 		}
@@ -148,26 +152,107 @@ func (m *Manager) Start(ctx context.Context) {
 	exits := append([]config.Exit(nil), m.f.Client.Exits...)
 	m.mu.Unlock()
 	for _, e := range exits {
-		if !e.Disabled {
-			m.startExit(e)
-		}
+		m.applyExit(e.Name)
 	}
 	m.Sys.Sample()
 	m.applyForwards()
 	go m.loop(ctx)
 	go m.poolLoop(ctx)
 	if d := m.f.Client.DNS; d != nil && d.Token != "" && d.Zone != "" && d.Record != "" && len(d.Targets) > 0 {
-		m.dns = dnsfo.New(*d, nil)
-		go m.dns.Run(ctx, m.logf)
+		dns := dnsfo.New(*d, m.targetUp)
+		m.mu.Lock()
+		m.dns = dns
+		m.mu.Unlock()
+		go func() {
+			// the tunnels need a while to come up: until then this server
+			// would look down and the record would move away for nothing
+			select {
+			case <-ctx.Done():
+			case <-time.After(45 * time.Second):
+				dns.Run(ctx, m.logf)
+			}
+		}()
 	}
 }
 
 // DNSStatus reports the Cloudflare failover state, or ok=false when it is off.
 func (m *Manager) DNSStatus() (dnsfo.Status, bool) {
-	if m.dns == nil {
+	m.mu.Lock()
+	d := m.dns
+	m.mu.Unlock()
+	if d == nil {
 		return dnsfo.Status{}, false
 	}
-	return m.dns.Status(), true
+	return d.Status(), true
+}
+
+// dnsView is the failover state for the overview, nil when it is off.
+func (m *Manager) dnsView() any {
+	if st, ok := m.DNSStatus(); ok {
+		return st
+	}
+	return nil
+}
+
+// targetUp is the health check of the DNS failover. This server cannot dial
+// its own forwarded ports (their rules apply to packets that arrive from
+// outside), so for its own address it looks at the port's state instead.
+func (m *Manager) targetUp(ctx context.Context, target string, port int, timeout time.Duration) bool {
+	if m.isSelf(target) {
+		for _, f := range m.Client().Forwards {
+			rs, err := forward.ParsePorts(f.Ports)
+			if err != nil || f.Proto == "udp" || !inRanges(rs, port) {
+				continue
+			}
+			// an exit that is changing carriers gets the usual timeout
+			for end := time.Now().Add(timeout); ; {
+				m.lmu.Lock()
+				rt, closed := m.fwdRoute[f.ID], m.fwdClosed[f.ID]
+				m.lmu.Unlock()
+				if closed == "" && (rt.Peer != "" || len(rt.Targets) > 0) {
+					return true
+				}
+				if closed != "" || time.Now().After(end) || ctx.Err() != nil {
+					return false
+				}
+				time.Sleep(200 * time.Millisecond)
+			}
+		}
+	}
+	return dnsfo.TCPHealth(ctx, target, port, timeout)
+}
+
+// isSelf reports whether target is one of this server's addresses. Behind a
+// provider's NAT the public one is on no interface, but the exits know it.
+func (m *Manager) isSelf(target string) bool {
+	ip := net.ParseIP(target)
+	if ip == nil {
+		return false
+	}
+	addrs, _ := net.InterfaceAddrs()
+	for _, a := range addrs {
+		if n, ok := a.(*net.IPNet); ok && n.IP.Equal(ip) {
+			return true
+		}
+	}
+	for _, e := range m.Client().Exits {
+		if ip.Equal(net.ParseIP(e.ID.PublicIP)) || ip.Equal(net.ParseIP(e.ID.PublicIP6)) {
+			return true
+		}
+	}
+	return false
+}
+
+// applyExit makes an exit run, or not, as its settings say, restarting it if
+// it runs. Every start and stop goes through here, so two changes at once can
+// never leave two supervisors on the same tunnels.
+func (m *Manager) applyExit(name string) {
+	m.runMu.Lock()
+	defer m.runMu.Unlock()
+	m.stopExit(name)
+	if e, ok := m.exitCfg(name); ok && !e.Disabled && !m.quotaClosed(name) {
+		m.startExit(e)
+	}
 }
 
 func (m *Manager) startExit(e config.Exit) {
@@ -176,7 +261,7 @@ func (m *Manager) startExit(e config.Exit) {
 	if m.ctx == nil {
 		return
 	}
-	s := sup.New(*m.f.Client, e, m.statusDir, m.logf)
+	s := sup.New(cloneClient(*m.f.Client), e, m.statusDir, m.logf)
 	s.OnSwitch = func() { m.applyForwards() }
 	ctx, cancel := context.WithCancel(m.ctx)
 	r := &runner{s: s, cancel: cancel, done: make(chan struct{})}
@@ -264,7 +349,40 @@ func (m *Manager) state(name string) (sup.State, bool) {
 func (m *Manager) Client() config.Client {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return *m.f.Client
+	return cloneClient(*m.f.Client)
+}
+
+// cloneClient copies the lists that are changed in place, so that a caller can
+// read them without the lock.
+func cloneClient(c config.Client) config.Client {
+	c.Exits = slices.Clone(c.Exits)
+	c.Forwards = slices.Clone(c.Forwards)
+	for i := range c.Forwards {
+		c.Forwards[i].Members = slices.Clone(c.Forwards[i].Members)
+	}
+	if c.Panel != nil {
+		p := clonePanel(*c.Panel)
+		c.Panel = &p
+	}
+	return c
+}
+
+func clonePanel(p config.Panel) config.Panel {
+	p.Tokens, p.Users, p.Remotes, p.Recovery = slices.Clone(p.Tokens), slices.Clone(p.Users), slices.Clone(p.Remotes), slices.Clone(p.Recovery)
+	if p.Telegram != nil {
+		t := *p.Telegram
+		t.Users = slices.Clone(t.Users)
+		p.Telegram = &t
+	}
+	if p.Webhook != nil {
+		w := *p.Webhook
+		p.Webhook = &w
+	}
+	if p.Backup != nil {
+		b := *p.Backup
+		p.Backup = &b
+	}
+	return p
 }
 
 // File returns a deep-enough copy of the whole config (for backups).
@@ -272,7 +390,7 @@ func (m *Manager) File() config.File {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	f := *m.f
-	c := *m.f.Client
+	c := cloneClient(*m.f.Client)
 	f.Client = &c
 	return f
 }
@@ -322,7 +440,7 @@ func (m *Manager) AddExit(e config.Exit) error {
 	if err != nil {
 		return err
 	}
-	m.startExit(e)
+	m.applyExit(e.Name)
 	m.resync()
 	m.logf("[panel] exit %s added", e.Name)
 	return nil
@@ -348,11 +466,16 @@ func (m *Manager) RemoveExit(name string) error {
 	}
 	m.f.Client.Exits = append(m.f.Client.Exits[:idx], m.f.Client.Exits[idx+1:]...)
 	for i := range m.f.Client.Forwards {
-		m.f.Client.Forwards[i].Backups = without(m.f.Client.Forwards[i].Backups, name)
+		f := &m.f.Client.Forwards[i]
+		f.Backups = without(f.Backups, name)
+		f.Members = slices.DeleteFunc(slices.Clone(f.Members), func(x config.Member) bool { return x.Exit == name })
 	}
 	err := m.save()
 	m.mu.Unlock()
-	m.stopExit(name)
+	m.applyExit(name) // it is not in the config any more: this stops it
+	m.lmu.Lock()
+	delete(m.lv, name)
+	m.lmu.Unlock()
 	m.Met.Reset("exit." + name)
 	m.resync()
 	m.applyForwards()
@@ -386,27 +509,21 @@ func (m *Manager) editExit(name string, fn func(e *config.Exit) error) (config.E
 
 // SetRouting changes which traffic uses an exit (restarts its supervisor).
 func (m *Manager) SetRouting(name string, sources, dests []string) error {
-	e, err := m.editExit(name, func(e *config.Exit) error { e.Sources, e.Dests = sources, dests; return nil })
+	_, err := m.editExit(name, func(e *config.Exit) error { e.Sources, e.Dests = sources, dests; return nil })
 	if err != nil {
 		return err
 	}
-	if !e.Disabled {
-		m.stopExit(name)
-		m.startExit(e)
-	}
+	m.applyExit(name)
 	return nil
 }
 
 // SetEnabled turns an exit on or off; its settings stay.
 func (m *Manager) SetEnabled(name string, on bool) error {
-	e, err := m.editExit(name, func(e *config.Exit) error { e.Disabled = !on; return nil })
+	_, err := m.editExit(name, func(e *config.Exit) error { e.Disabled = !on; return nil })
 	if err != nil {
 		return err
 	}
-	m.stopExit(name)
-	if on && !m.quotaClosed(name) {
-		m.startExit(e)
-	}
+	m.applyExit(name)
 	m.resync()
 	m.applyForwards()
 	word := map[bool]string{true: "on", false: "off"}[on]
@@ -424,8 +541,10 @@ func (m *Manager) Restart(name string) error {
 	if e.Disabled {
 		return errors.New("the exit is off")
 	}
-	m.stopExit(name)
-	m.startExit(e)
+	if m.quotaClosed(name) {
+		return errors.New("the exit used its monthly quota; raise the quota to open it")
+	}
+	m.applyExit(name)
 	m.logf("[panel] exit %s restarted", name)
 	return nil
 }
@@ -1183,7 +1302,7 @@ func (m *Manager) checkExitQuota(now time.Time) {
 			m.lmu.Lock()
 			l.quota = month
 			m.lmu.Unlock()
-			m.stopExit(e.Name)
+			m.applyExit(e.Name)
 			m.logf("[panel] exit %s used its monthly quota (%g GB): off until next month", e.Name, e.QuotaGB)
 			m.Note.Send(notify.Event{Kind: "exit", Exit: e.Name, To: "quota", Text: fmt.Sprintf("Exit %s used its monthly %g GB and is off until next month", e.Name, e.QuotaGB), TextFa: fmt.Sprintf("حجم ماهانه‌ی خروجی %s (%g گیگ) تمام شد و تا ماه بعد خاموش است", e.Name, e.QuotaGB)})
 			m.applyForwards()
@@ -1193,7 +1312,7 @@ func (m *Manager) checkExitQuota(now time.Time) {
 			m.lmu.Unlock()
 			if !e.Disabled {
 				if _, running := m.state(e.Name); !running {
-					m.startExit(e)
+					m.applyExit(e.Name)
 					m.Note.Send(notify.Event{Kind: "exit", Exit: e.Name, To: "open", Text: "Exit " + e.Name + " is on again", TextFa: "خروجی " + e.Name + " دوباره روشن شد"})
 				}
 			}
@@ -1203,6 +1322,8 @@ func (m *Manager) checkExitQuota(now time.Time) {
 
 // applyLimits caps each exit's tunnels (both directions) in nftables.
 func (m *Manager) applyLimits() {
+	m.limitMu.Lock()
+	defer m.limitMu.Unlock()
 	var b strings.Builder
 	n := 0
 	for _, e := range m.Client().Exits {
@@ -1238,16 +1359,23 @@ func (m *Manager) applyLimits() {
 	sig := b.String()
 	m.lmu.Lock()
 	same := sig == m.limitsSig
-	m.limitsSig = sig
 	m.lmu.Unlock()
 	if same {
 		return
 	}
-	exec.Command("nft", "delete", "table", "ip", "fastlane_limits").Run()
+	done := func() {
+		m.lmu.Lock()
+		m.limitsSig = sig
+		m.lmu.Unlock()
+	}
 	if n == 0 {
+		exec.Command("nft", "delete", "table", "ip", "fastlane_limits").Run()
+		done()
 		return
 	}
+	// one transaction: the old limits hold until the new ones do
 	var script strings.Builder
+	script.WriteString("table ip fastlane_limits {}\ndelete table ip fastlane_limits\n")
 	script.WriteString("table ip fastlane_limits {\n")
 	for _, hook := range []string{"forward", "output", "input"} {
 		fmt.Fprintf(&script, " chain %s_l {\n  type filter hook %s priority filter - 4; policy accept;\n", hook, hook)
@@ -1263,7 +1391,9 @@ func (m *Manager) applyLimits() {
 	c.Stdin = strings.NewReader(script.String())
 	if out, err := c.CombinedOutput(); err != nil {
 		m.logf("[panel] speed limits: %v %s", err, strings.TrimSpace(string(out)))
+		return // tried again on the next tick
 	}
+	done()
 }
 
 // normPool keeps a pool's Exit field (used for statistics and older clients)

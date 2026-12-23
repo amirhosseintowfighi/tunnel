@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -217,8 +218,8 @@ type Client struct {
 }
 
 // CloudflareDNS keeps one DNS record pointed at a healthy server. The entry
-// health-checks every target and makes the record resolve to the first one
-// that is up, failing over (and back) as targets drop and recover.
+// health-checks every target and makes the record resolve to one that is
+// up. It moves to the first healthy target when the current one fails.
 type CloudflareDNS struct {
 	Token       string   `json:"token"`                  // API token, Zone.DNS:Edit for the zone
 	Zone        string   `json:"zone"`                   // zone name, e.g. example.com
@@ -310,8 +311,33 @@ func Load(path string) (*File, error) {
 }
 
 func (f *File) Save(path string) error {
-	b, _ := json.MarshalIndent(f, "", "  ")
-	return os.WriteFile(path, b, 0o600)
+	b, err := json.MarshalIndent(f, "", "  ")
+	if err != nil {
+		return err
+	}
+	// Write a new file and move it over the old one: a crash or a full disk
+	// must never leave a config that is cut off. Follow a symlinked config.
+	if p, err := filepath.EvalSymlinks(path); err == nil {
+		path = p
+	}
+	t, err := os.CreateTemp(filepath.Dir(path), ".config-*") // mode 0600
+	if err != nil {
+		return err
+	}
+	_, err = t.Write(b)
+	if err == nil {
+		err = t.Sync()
+	}
+	if e := t.Close(); err == nil {
+		err = e
+	}
+	if err == nil {
+		err = os.Rename(t.Name(), path)
+	}
+	if err != nil {
+		os.Remove(t.Name())
+	}
+	return err
 }
 
 // Invites are "FL2:" + base64url(deflate(JSON)). The older "FL1:" form

@@ -13,6 +13,8 @@ import (
 
 	"lane/internal/config"
 	"lane/internal/ops"
+	"lane/internal/panel"
+	"lane/internal/raw"
 	"lane/internal/ui"
 )
 
@@ -25,6 +27,7 @@ var installedPaths = []string{
 	"/usr/local/share/doc/fastlane",
 	"/etc/golden-gre",
 	statusDir,
+	panel.DataDir, // traffic history, backups, audit log, certificates
 }
 
 // cmdUninstall: fastlane uninstall [-c config] [-y] [-keep-config]
@@ -89,17 +92,18 @@ func uninstall(cfgPath string, yes, keepCfg bool) {
 			}
 		}
 	}
-	for _, p := range []string{"lightway-server", "lightway-client", "khaymali", "golden-gre-relay"} {
+	for _, p := range []string{"lightway-server", "lightway-client", "khaymali", "golden-gre-relay", "xray", "frpc", "frps", "backhaul"} {
 		exec.Command("pkill", "-f", "/usr/local/lib/fastlane/bin/"+p).Run()
 	}
 	time.Sleep(time.Second)
 
 	ui.Step(3, 3, "Cleaning up")
-	for _, t := range []string{"fastlane_exit", "fastlane_entry"} {
+	for _, t := range []string{"fastlane_exit", "fastlane_entry", "fastlane_fwd", "fastlane_limits"} {
 		if _, err := ops.Run("nft", "delete", "table", "ip", t); err == nil {
 			ui.OK("removed nft table %s", t)
 		}
 	}
+	raw.Cleanup()
 	if f != nil && f.Client != nil {
 		for _, e := range f.Client.Exits {
 			ops.ClearPolicy(100 + e.Index)
@@ -148,7 +152,8 @@ func icmpExit(f *config.File) bool {
 	return false
 }
 
-// FastLane's interfaces: fl* on the entry, fs* and gre5xx-8xx on the exit.
+// FastLane's interfaces: fl* on the entry, fs* on the exit (gre5xx-8xx
+// there with versions before 1.2).
 var ourLink = regexp.MustCompile(`^(fl|fs)[a-z0-9]*$|^gre[5-8][0-9][0-9]$`)
 
 func removeLinks() int {

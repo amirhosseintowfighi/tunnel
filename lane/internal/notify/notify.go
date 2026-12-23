@@ -80,7 +80,7 @@ func (s *Sender) Send(ev Event) {
 	if h != nil && h.URL != "" {
 		go s.deliver(*h, ev)
 	}
-	if t != nil && t.Token != "" && t.Chat != "" {
+	if t != nil && t.Token != "" && (t.Chat != "" || len(t.Extra) > 0) {
 		go func() {
 			if err := s.telegram(*t, ev); err != nil && s.logf != nil {
 				s.logf("[notify] telegram: %v", err)

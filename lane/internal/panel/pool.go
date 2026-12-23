@@ -446,7 +446,9 @@ func routeSig(r forward.Route) string {
 
 // Failback sends a failover pool back to its first member (manual failback).
 func (m *Manager) Failback(id int) error {
+	m.mu.Lock()
 	i := m.fwdIndex(id)
+	m.mu.Unlock()
 	if i < 0 {
 		return errors.New("no such port")
 	}

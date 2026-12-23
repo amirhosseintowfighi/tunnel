@@ -33,6 +33,34 @@ const MTU = 1200
 
 type Logf = func(string, ...any)
 
+// spawn runs f in a goroutine that the carrier waits for when it stops, so a
+// restart (or a config reload) never races with the previous run's cleanup.
+type bgKey struct{}
+
+func withBG(ctx context.Context, wg *sync.WaitGroup) context.Context {
+	return context.WithValue(ctx, bgKey{}, wg)
+}
+
+func spawn(ctx context.Context, f func()) {
+	wg, _ := ctx.Value(bgKey{}).(*sync.WaitGroup)
+	if wg == nil {
+		go f()
+		return
+	}
+	wg.Add(1)
+	go func() { defer wg.Done(); f() }()
+}
+
+// waitFor waits until wg is done, at most d.
+func waitFor(wg *sync.WaitGroup, d time.Duration) {
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(d):
+	}
+}
+
 // Addrs returns the exit and entry tunnel IPs of a /30.
 func Addrs(subnet string) (server, client string, err error) {
 	p, err := netip.ParsePrefix(subnet)
@@ -128,11 +156,12 @@ func StartClient(parent context.Context, e config.Exit, c config.Carrier, logf L
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithCancel(parent)
+	bg := &sync.WaitGroup{}
+	ctx, cancel := context.WithCancel(withBG(parent, bg))
 	h := &Handle{Name: c.Name, Dev: DevName("fl", e.Index, c.Short), Peer: srvIP, Local: cliIP, cancel: cancel, Done: make(chan struct{})}
 	lg := func(f string, a ...any) { logf("["+e.Name+"/"+c.Name+"] "+f, a...) }
-	fail := func(err error) (*Handle, error) { cancel(); return nil, err }
-	finish := func() { go func() { <-ctx.Done(); time.Sleep(200 * time.Millisecond); close(h.Done) }() }
+	fail := func(err error) (*Handle, error) { cancel(); waitFor(bg, 5*time.Second); return nil, err }
+	finish := func() { go func() { <-ctx.Done(); waitFor(bg, 8*time.Second); close(h.Done) }() }
 
 	switch proto(c) {
 	case "lightway":
@@ -148,12 +177,11 @@ func StartClient(parent context.Context, e config.Exit, c config.Carrier, logf L
 		finish()
 		return h, nil
 	case "golden-gre":
-		h.Dev = fmt.Sprintf("gre%d%d", 50+e.Index%40, c.GREKey%10)
-		local := e.ID.PublicIP
-		if local == "" {
-			local = localSrcFor(e.Host)
+		local, remote, err := v4Ends(e.ID.PublicIP, e.Host)
+		if err != nil {
+			return fail(err)
 		}
-		if err := goldenGRE(ctx, fmt.Sprintf("fl%d", e.Index), h.Dev, local, e.Host, cliIP+"/30", c.Wire, c.GREKey, c.Secret, lg); err != nil {
+		if err := goldenGRE(ctx, e.Index, h.Dev, local, remote, cliIP+"/30", c.Wire, c.GREKey, c.Secret, lg); err != nil {
 			return fail(err)
 		}
 		finish()
@@ -163,17 +191,21 @@ func StartClient(parent context.Context, e config.Exit, c config.Carrier, logf L
 		if proto(c) == "gre" {
 			id = c.GREKey
 		}
-		if err := kernelLink(ctx, proto(c), h.Dev, "", e.Host, c.Port, id, cliIP+"/30", lg); err != nil {
+		_, remote, err := v4Ends("", e.Host)
+		if err != nil {
+			return fail(err)
+		}
+		if err := kernelLink(ctx, proto(c), h.Dev, "", remote, c.Port, id, cliIP+"/30", lg); err != nil {
 			return fail(err)
 		}
 		finish()
 		return h, nil
 	case "6to4":
-		local := e.ID.PublicIP
-		if local == "" {
-			local = localSrcFor(e.Host)
+		local, remote, err := v4Ends(e.ID.PublicIP, e.Host)
+		if err != nil {
+			return fail(err)
 		}
-		if err := sixToFour(ctx, h.Dev, local, e.Host, cliIP+"/30", c.GREKey, true, lg); err != nil {
+		if err := sixToFour(ctx, h.Dev, local, remote, cliIP+"/30", c.GREKey, true, lg); err != nil {
 			return fail(err)
 		}
 		finish()
@@ -217,6 +249,8 @@ func StartClient(parent context.Context, e config.Exit, c config.Carrier, logf L
 	}
 	go func() {
 		defer close(h.Done)
+		defer waitFor(bg, 8*time.Second)
+		defer cancel()
 		defer dev.Close()
 		switch proto(c) {
 		case "fastlane":
@@ -271,17 +305,15 @@ func StartClient(parent context.Context, e config.Exit, c config.Carrier, logf L
 				lg("ssh ended: %v", err)
 			}
 		case "xray":
-			if err := xrayClient(ctx, e, c, dev, e.Index, lg); err != nil {
+			if err := xrayClient(ctx, e, c, dev, lg); err != nil && ctx.Err() == nil {
 				lg("xray: %v", err)
-				return
 			}
-			<-ctx.Done()
 		case "frp":
-			if err := frpClient(ctx, e, c, dev, e.Index, lg); err != nil && ctx.Err() == nil {
+			if err := frpClient(ctx, e, c, dev, lg); err != nil && ctx.Err() == nil {
 				lg("frp: %v", err)
 			}
 		case "backhaul":
-			if err := backhaulClient(ctx, e, c, dev, e.Index, lg); err != nil && ctx.Err() == nil {
+			if err := backhaulClient(ctx, e, c, dev, lg); err != nil && ctx.Err() == nil {
 				lg("backhaul: %v", err)
 			}
 		default:
@@ -332,47 +364,113 @@ func endpointFor(c config.Carrier, host string) (string, error) {
 
 // ---- exit server ----------------------------------------------------------------
 
-// RunServer starts every carrier of the exit and blocks until ctx ends or a
-// carrier fails fatally.
+// RunServer runs every carrier of the exit until ctx ends. A carrier that
+// cannot start or fails (its port is taken, a download failed, ...) is retried
+// on its own; the others keep running.
 func RunServer(ctx context.Context, s config.Server, logf Logf) error {
+	if len(s.Carriers) == 0 {
+		return errors.New("the config has no carriers")
+	}
 	bind := s.Bind
 	if bind == "" {
 		bind = "0.0.0.0"
 	}
-	allowPin := func(pin string) bool {
-		for _, c := range s.Clients {
-			if c.RakhshPin == pin {
-				return true
-			}
-		}
-		return false
+	x := &exitServer{s: s, bind: bind, shares: map[int]*dnsShare{}}
+	if len(s.Clients) > 0 {
+		x.entryIP, x.entryIP6 = s.Clients[0].PublicIP, s.Clients[0].PublicIP6
 	}
-	allowPub := func(pub []byte) bool {
-		h := hex.EncodeToString(pub)
-		for _, c := range s.Clients {
-			if c.NoisePub == h {
-				return true
-			}
-		}
-		return false
+	var wg sync.WaitGroup
+	for _, sc := range s.Carriers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			x.keep(ctx, sc, func(f string, a ...any) { logf("[exit/"+sc.Name+"] "+f, a...) })
+		}()
 	}
-	// One UDP/53 (or other DNS port) socket is shared by the noise, fastlane and
-	// sayeh DNS carriers; the first byte of the unwrapped payload tells them apart.
-	type dnsShare struct{ noise, dtls, sayeh net.PacketConn }
-	shares := map[int]*dnsShare{}
-	var smu sync.Mutex
-	shared := func(port int) (*dnsShare, error) {
-		smu.Lock()
-		defer smu.Unlock()
-		if sp, ok := shares[port]; ok {
-			return sp, nil
+	<-ctx.Done()
+	x.closeShares()
+	waitFor(&wg, 12*time.Second)
+	return ctx.Err()
+}
+
+type exitServer struct {
+	s                 config.Server
+	bind              string
+	entryIP, entryIP6 string
+
+	mu     sync.Mutex
+	shares map[int]*dnsShare
+}
+
+// retryMin and retryMax bound the wait before a failed exit carrier is tried again.
+var retryMin, retryMax = 5 * time.Second, time.Minute
+
+// keep runs one carrier, starting it again whenever it fails, until ctx ends.
+func (x *exitServer) keep(ctx context.Context, sc config.ServerCarrier, lg Logf) {
+	wait := retryMin
+	last := ""
+	for ctx.Err() == nil {
+		var bg sync.WaitGroup
+		actx, cancel := context.WithCancel(withBG(ctx, &bg))
+		start := time.Now()
+		err := x.run(actx, sc, lg)
+		cancel()
+		waitFor(&bg, 10*time.Second)
+		if ctx.Err() != nil {
+			return
 		}
-		pc, err := ops.ListenPacket("udp", net.JoinHostPort(bind, fmt.Sprint(port)))
+		if time.Since(start) > 2*time.Minute {
+			wait, last = retryMin, ""
+		}
+		if msg := fmt.Sprint(err); msg != last { // say it once, not every minute
+			last = msg
+			lg("not running: %v; trying again until it works", err)
+		}
+		sleepCtx(ctx, wait)
+		wait = min(wait*2, retryMax)
+	}
+}
+
+func (x *exitServer) allowPin(pin string) bool {
+	for _, c := range x.s.Clients {
+		if c.RakhshPin == pin {
+			return true
+		}
+	}
+	return false
+}
+
+func (x *exitServer) allowPub(pub []byte) bool {
+	h := hex.EncodeToString(pub)
+	for _, c := range x.s.Clients {
+		if c.NoisePub == h {
+			return true
+		}
+	}
+	return false
+}
+
+// dnsShare is one UDP/53 (or other DNS port) socket shared by the noise,
+// fastlane and sayeh DNS carriers; the first byte of the unwrapped payload
+// tells them apart.
+type dnsShare struct {
+	pc    net.PacketConn
+	parts []*shim.Part // 0 noise, 1 dtls, 2 sayeh
+}
+
+func (x *exitServer) shared(port, part int) (net.PacketConn, error) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if x.shares == nil {
+		return nil, net.ErrClosed
+	}
+	sp := x.shares[port]
+	if sp == nil || sp.parts[part].Dead() {
+		pc, err := ops.ListenPacket("udp", net.JoinHostPort(x.bind, fmt.Sprint(port)))
 		if err != nil {
 			return nil, err
 		}
-		go func() { <-ctx.Done(); pc.Close() }()
-		parts := shim.SplitN(&shim.Conn{PacketConn: pc, F: &facade.DNS{}, Reply: true}, 3, func(b byte) int {
+		sp = &dnsShare{pc: pc, parts: shim.SplitN(&shim.Conn{PacketConn: pc, F: &facade.DNS{}, Reply: true}, 3, func(b byte) int {
 			switch {
 			case b < 10:
 				return 0
@@ -382,227 +480,216 @@ func RunServer(ctx context.Context, s config.Server, logf Logf) error {
 				return 2
 			}
 			return -1
-		})
-		sp := &dnsShare{parts[0], parts[1], parts[2]}
-		shares[port] = sp
-		return sp, nil
+		})}
+		x.shares[port] = sp
 	}
-	wire := func(sc config.ServerCarrier, which func(*dnsShare) net.PacketConn) (net.PacketConn, error) {
-		switch sc.Wire {
-		case "udp":
-			pc, err := ops.ListenPacket("udp", net.JoinHostPort(bind, fmt.Sprint(sc.Port)))
-			if err == nil {
-				go func() { <-ctx.Done(); pc.Close() }()
-			}
-			return pc, err
-		case "dns":
-			port := sc.Port
-			if port == 0 {
-				port = 53
-			}
-			sp, err := shared(port)
-			if err != nil {
-				return nil, err
-			}
-			return which(sp), nil
-		case "icmp":
-			pc, err := ops.ListenPacket("ip4:icmp", bind)
-			if err != nil {
-				return nil, err
-			}
-			go func() { <-ctx.Done(); pc.Close() }()
-			return &shim.Conn{PacketConn: pc, F: &facade.ICMP{ID: sc.ICMPID}, Reply: true}, nil
+	sp.parts[part] = sp.parts[part].Reopen()
+	return sp.parts[part], nil
+}
+
+func (x *exitServer) closeShares() {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	for _, sp := range x.shares {
+		sp.pc.Close()
+	}
+	x.shares = nil
+}
+
+// wire opens the datagram socket of a carrier; it is closed when ctx ends.
+func (x *exitServer) wire(ctx context.Context, sc config.ServerCarrier, part int) (net.PacketConn, error) {
+	var pc net.PacketConn
+	var err error
+	switch sc.Wire {
+	case "raw-tcp", "spoof":
+		pc, err = rawServerConn(sc.Carrier, x.entryIP)
+	case "udp":
+		pc, err = ops.ListenPacket("udp", net.JoinHostPort(x.bind, fmt.Sprint(sc.Port)))
+	case "dns":
+		port := sc.Port
+		if port == 0 {
+			port = 53
 		}
-		return nil, fmt.Errorf("unknown wire %q", sc.Wire)
+		pc, err = x.shared(port, part)
+	case "icmp":
+		pc, err = ops.ListenPacket("ip4:icmp", x.bind)
+		if err == nil {
+			pc = &shim.Conn{PacketConn: pc, F: &facade.ICMP{ID: sc.ICMPID}, Reply: true}
+		}
+	default:
+		err = fmt.Errorf("unknown wire %q", sc.Wire)
+	}
+	if err != nil {
+		return nil, err
+	}
+	spawn(ctx, func() { <-ctx.Done(); pc.Close() })
+	return pc, nil
+}
+
+func (x *exitServer) listen(ctx context.Context, port int) (net.Listener, error) {
+	l, err := net.Listen("tcp", net.JoinHostPort(x.bind, fmt.Sprint(port)))
+	if err == nil {
+		spawn(ctx, func() { <-ctx.Done(); l.Close() })
+	}
+	return l, err
+}
+
+// run starts one carrier and blocks until it fails or ctx ends.
+func (x *exitServer) run(ctx context.Context, sc config.ServerCarrier, lg Logf) error {
+	srvIP, cliIP, err := Addrs(sc.Subnet)
+	if err != nil {
+		return err
+	}
+	devName := "fs" + sc.Short
+	p := proto(sc.Carrier)
+	speedServer := func() {
+		spawn(ctx, func() { speed.ServeWhenReady(ctx, net.JoinHostPort(srvIP, fmt.Sprint(speed.Port))) })
+	}
+	needEntry := func() error {
+		if x.entryIP == "" {
+			return fmt.Errorf("%s needs the entry's public IP (set it in the wizard)", p)
+		}
+		return nil
 	}
 
-	errc := make(chan error, len(s.Carriers))
-	started := 0
-	for _, sc := range s.Carriers {
-		lg := func(f string, a ...any) { logf("[exit/"+sc.Name+"] "+f, a...) }
-		srvIP, cliIP, err := Addrs(sc.Subnet)
+	external := true
+	switch p {
+	case "lightway":
+		err = lightwayServer(ctx, sc, x.bind, devName, srvIP, cliIP, lg)
+	case "khaymali":
+		err = khaymaliServer(ctx, sc, x.bind, devName, srvIP, x.s.Clients, lg)
+	case "golden-gre", "6to4", "vxlan", "gre":
+		if err = needEntry(); err != nil {
+			break
+		}
+		var local, remote string
+		if local, remote, err = v4Ends(x.s.Host, x.entryIP); err != nil {
+			break
+		}
+		switch p {
+		case "golden-gre":
+			err = goldenGRE(ctx, x.s.Index, devName, local, remote, srvIP+"/30", sc.Wire, sc.GREKey, sc.Secret, lg)
+		case "6to4":
+			err = sixToFour(ctx, devName, local, remote, srvIP+"/30", sc.GREKey, false, lg)
+		case "vxlan":
+			err = kernelLink(ctx, p, devName, "", remote, sc.Port, sc.VNI, srvIP+"/30", lg)
+		case "gre":
+			err = kernelLink(ctx, p, devName, "", remote, sc.Port, sc.GREKey, srvIP+"/30", lg)
+		}
+	case "4in6":
+		err = fourInSix(ctx, devName, sc.RemoteV6, x.entryIP6, srvIP+"/30", lg)
+	default:
+		external = false
+	}
+	if external {
 		if err != nil {
 			return err
 		}
-		devName := "fs" + sc.Short
-		p := proto(sc.Carrier)
-		entryIP := ""
-		if len(s.Clients) > 0 {
-			entryIP = s.Clients[0].PublicIP
-		}
-		external := true
-		switch p {
-		case "lightway":
-			err = lightwayServer(ctx, sc, bind, devName, srvIP, cliIP, lg)
-		case "khaymali":
-			err = khaymaliServer(ctx, sc, bind, devName, srvIP, s.Clients, lg)
-		case "golden-gre":
-			devName = fmt.Sprintf("gre%d%d", 50+s.Index%40, sc.GREKey%10)
-			if entryIP == "" {
-				err = errors.New("golden-gre needs the entry's public IP (set it in the wizard)")
-				break
-			}
-			err = goldenGRE(ctx, fmt.Sprintf("fl%d", s.Index), devName, s.Host, entryIP, srvIP+"/30", sc.Wire, sc.GREKey, sc.Secret, lg)
-		case "vxlan", "gre":
-			if entryIP == "" {
-				err = fmt.Errorf("%s needs the entry's public IP (set it in the wizard)", p)
-				break
-			}
-			id := sc.VNI
-			if p == "gre" {
-				id = sc.GREKey
-			}
-			err = kernelLink(ctx, p, devName, "", entryIP, sc.Port, id, srvIP+"/30", lg)
-		case "6to4":
-			if entryIP == "" {
-				err = errors.New("6to4 needs the entry's public IP (set it in the wizard)")
-				break
-			}
-			err = sixToFour(ctx, devName, s.Host, entryIP, srvIP+"/30", sc.GREKey, false, lg)
-		case "4in6":
-			entry6 := ""
-			if len(s.Clients) > 0 {
-				entry6 = s.Clients[0].PublicIP6
-			}
-			err = fourInSix(ctx, devName, sc.RemoteV6, entry6, srvIP+"/30", lg)
-		default:
-			external = false
-		}
-		if external {
-			if err != nil {
-				lg("not started: %v", err)
-				continue
-			}
-			started++
-			go speed.ServeWhenReady(ctx, net.JoinHostPort(srvIP, fmt.Sprint(speed.Port)))
-			continue
-		}
-
-		if p == "sayeh" {
-			w, err := wire(sc, func(d *dnsShare) net.PacketConn { return d.sayeh })
-			if err != nil {
-				lg("not started: %v", err)
-				continue
-			}
-			var peers []sayeh.Peer
-			for _, c := range s.Clients {
-				if c.SayehPub != "" {
-					peers = append(peers, sayeh.Peer{PublicKey: c.SayehPub, AllowedIP: cliIP + "/32"})
-				}
-			}
-			once := false
-			b := &sayeh.Bind{P: sayehParams(sc.Sayeh), ToAddr: toAddr(sc.Wire), Listen: func() (net.PacketConn, error) {
-				if once {
-					return nil, errors.New("sayeh exit socket cannot be reopened")
-				}
-				once = true
-				return w, nil
-			}}
-			d, err := sayeh.Start(devName, MTU, b, sc.SayehPriv, peers, lg)
-			if err != nil {
-				lg("not started: %v", err)
-				continue
-			}
-			if err := ops.SetupTun(devName, srvIP+"/30", MTU); err != nil {
-				d.Close()
-				lg("not started: %v", err)
-				continue
-			}
-			go func() { <-ctx.Done(); d.Close() }()
-			go speed.ServeWhenReady(ctx, net.JoinHostPort(srvIP, fmt.Sprint(speed.Port)))
-			started++
-			continue
-		}
-
-		dev, err := tun.Open(devName)
-		if err != nil {
-			lg("not started: %v", err)
-			continue
-		}
-		if err = ops.SetupTun(devName, srvIP+"/30", MTU); err != nil {
-			dev.Close()
-			lg("not started: %v", err)
-			continue
-		}
-		go speed.ServeWhenReady(ctx, net.JoinHostPort(srvIP, fmt.Sprint(speed.Port)))
-		started++
-		go func() {
-			defer dev.Close()
-			switch p {
-			case "fastlane", "noise":
-				var w net.PacketConn
-				var err error
-				if sc.Wire == "raw-tcp" || sc.Wire == "spoof" {
-					w, err = rawServerConn(sc.Carrier, entryIP)
-				} else {
-					w, err = wire(sc, func(d *dnsShare) net.PacketConn {
-						if p == "noise" {
-							return d.noise
-						}
-						return d.dtls
-					})
-				}
-				if err != nil {
-					errc <- fmt.Errorf("%s: %w", sc.Name, err)
-					return
-				}
-				if p == "fastlane" {
-					cert, err := tls.X509KeyPair([]byte(sc.CertPEM), []byte(sc.KeyPEM))
-					if err != nil {
-						errc <- err
-						return
-					}
-					errc <- rakhsh.RunServer(ctx, rakhsh.ServerOpts{Cert: cert, Allow: allowPin, Conn: w, Dev: dev, Logf: lg})
-					return
-				}
-				priv, _ := hex.DecodeString(sc.NoisePriv)
-				pub, _ := secure.PublicFromPrivate(priv)
-				l := link.New(link.Config{Server: true, Static: noise.DHKey{Private: priv, Public: pub}, Allow: allowPub, Conn: w,
-					Facades: []facade.Facade{facade.Raw{}}, Dev: dev, MaxPad: 32, MaxFrame: MTU, Logf: lg})
-				errc <- l.RunNoClose(ctx)
-			case "web":
-				cert, err := tls.X509KeyPair([]byte(sc.CertPEM), []byte(sc.KeyPEM))
-				if err != nil {
-					errc <- err
-					return
-				}
-				l, err := net.Listen("tcp", net.JoinHostPort(bind, fmt.Sprint(sc.Port)))
-				if err != nil {
-					errc <- err
-					return
-				}
-				errc <- web.Serve(ctx, l, cert, []byte(sc.Secret), dev, lg)
-			case "ssh":
-				l, err := net.Listen("tcp", net.JoinHostPort(bind, fmt.Sprint(sc.Port)))
-				if err != nil {
-					errc <- err
-					return
-				}
-				var authKeys []string
-				for _, cl := range s.Clients {
-					if cl.SSHPub != "" {
-						authKeys = append(authKeys, cl.SSHPub)
-					}
-				}
-				errc <- sshcarrier.Serve(ctx, l, sc.SSHHostKey, authKeys, dev, lg)
-			case "xray":
-				errc <- xrayServer(ctx, sc, bind, dev, s.Index, lg)
-			case "frp":
-				errc <- frpServer(ctx, sc, bind, dev, s.Index, lg)
-			case "backhaul":
-				errc <- backhaulServer(ctx, sc, bind, dev, s.Index, lg)
-			default:
-				errc <- errors.New("unknown proto " + sc.Proto)
-			}
-		}()
-	}
-	if started == 0 {
-		return errors.New("no carrier could be started")
-	}
-	select {
-	case <-ctx.Done():
+		speedServer()
+		<-ctx.Done()
 		return ctx.Err()
-	case err := <-errc:
+	}
+
+	if p == "sayeh" {
+		w, err := x.wire(ctx, sc, 2)
+		if err != nil {
+			return err
+		}
+		var peers []sayeh.Peer
+		for _, c := range x.s.Clients {
+			if c.SayehPub != "" {
+				peers = append(peers, sayeh.Peer{PublicKey: c.SayehPub, AllowedIP: cliIP + "/32"})
+			}
+		}
+		opened := false
+		b := &sayeh.Bind{P: sayehParams(sc.Sayeh), ToAddr: toAddr(sc.Wire), Listen: func() (net.PacketConn, error) {
+			if opened {
+				return nil, errors.New("sayeh exit socket cannot be reopened")
+			}
+			opened = true
+			return w, nil
+		}}
+		d, err := sayeh.Start(devName, MTU, b, sc.SayehPriv, peers, lg)
+		if err != nil {
+			return err
+		}
+		defer d.Close()
+		if err := ops.SetupTun(devName, srvIP+"/30", MTU); err != nil {
+			return err
+		}
+		speedServer()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-d.Wait():
+			return errors.New("the WireGuard device closed")
+		}
+	}
+
+	dev, err := tun.Open(devName)
+	if err != nil {
 		return err
 	}
+	defer dev.Close()
+	if err = ops.SetupTun(devName, srvIP+"/30", MTU); err != nil {
+		return err
+	}
+	speedServer()
+	switch p {
+	case "fastlane":
+		w, err := x.wire(ctx, sc, 1)
+		if err != nil {
+			return err
+		}
+		cert, err := tls.X509KeyPair([]byte(sc.CertPEM), []byte(sc.KeyPEM))
+		if err != nil {
+			return err
+		}
+		return rakhsh.RunServer(ctx, rakhsh.ServerOpts{Cert: cert, Allow: x.allowPin, Conn: w, Dev: dev, Logf: lg})
+	case "noise":
+		w, err := x.wire(ctx, sc, 0)
+		if err != nil {
+			return err
+		}
+		priv, err := hex.DecodeString(sc.NoisePriv)
+		if err != nil {
+			return fmt.Errorf("noise key: %w", err)
+		}
+		pub, err := secure.PublicFromPrivate(priv)
+		if err != nil {
+			return fmt.Errorf("noise key: %w", err)
+		}
+		l := link.New(link.Config{Server: true, Static: noise.DHKey{Private: priv, Public: pub}, Allow: x.allowPub, Conn: w,
+			Facades: []facade.Facade{facade.Raw{}}, Dev: dev, MaxPad: 32, MaxFrame: MTU, Logf: lg})
+		return l.RunNoClose(ctx)
+	case "web":
+		cert, err := tls.X509KeyPair([]byte(sc.CertPEM), []byte(sc.KeyPEM))
+		if err != nil {
+			return err
+		}
+		l, err := x.listen(ctx, sc.Port)
+		if err != nil {
+			return err
+		}
+		return web.Serve(ctx, l, cert, []byte(sc.Secret), dev, lg)
+	case "ssh":
+		l, err := x.listen(ctx, sc.Port)
+		if err != nil {
+			return err
+		}
+		var authKeys []string
+		for _, cl := range x.s.Clients {
+			if cl.SSHPub != "" {
+				authKeys = append(authKeys, cl.SSHPub)
+			}
+		}
+		return sshcarrier.Serve(ctx, l, sc.SSHHostKey, authKeys, dev, lg)
+	case "xray":
+		return xrayServer(ctx, sc, x.bind, dev, lg)
+	case "frp":
+		return frpServer(ctx, sc, x.bind, dev, lg)
+	case "backhaul":
+		return backhaulServer(ctx, sc, x.bind, dev, lg)
+	}
+	return errors.New("unknown proto " + sc.Proto)
 }

@@ -38,12 +38,16 @@ func (s *Server) accountRoutes(api *http.ServeMux) {
 			errOut(w, 400, errors.New("the current password is wrong"))
 			return
 		}
-		if len(req.New) < 8 {
-			errOut(w, 400, errors.New("the new password needs 8 characters at least"))
+		h, err := hashPassword(req.New)
+		if err != nil {
+			errOut(w, 400, err)
 			return
 		}
-		h, _ := bcrypt.GenerateFromPassword([]byte(req.New), bcrypt.DefaultCost)
-		reply(w, s.editAccount(c.Name, func(_ *string, _ *[]string, ph *string) error { *ph = string(h); return nil }))
+		err = s.editAccount(c.Name, func(_ *string, _ *[]string, ph *string) error { *ph = h; return nil })
+		if err == nil {
+			s.dropSessionsOf(c.Name) // the panel asks to log in again
+		}
+		reply(w, err)
 	})
 	api.HandleFunc("POST /api/me/2fa/start", func(w http.ResponseWriter, r *http.Request) {
 		c := caller(r)
@@ -126,11 +130,11 @@ func (s *Server) accountRoutes(api *http.ServeMux) {
 			errOut(w, 400, errors.New("role must be admin or viewer"))
 			return
 		}
-		if len(req.Pass) < 8 {
-			errOut(w, 400, errors.New("password: 8 characters at least"))
+		h, err := hashPassword(req.Pass)
+		if err != nil {
+			errOut(w, 400, err)
 			return
 		}
-		h, _ := bcrypt.GenerateFromPassword([]byte(req.Pass), bcrypt.DefaultCost)
 		reply(w, s.editPanel(func(p *config.Panel) error {
 			if req.Name == p.User {
 				return errors.New("this name is taken")
@@ -143,7 +147,7 @@ func (s *Server) accountRoutes(api *http.ServeMux) {
 			if len(p.Users) >= 20 {
 				return errors.New("20 accounts at most")
 			}
-			p.Users = append(p.Users, config.User{Name: req.Name, PassHash: string(h), Role: req.Role, Created: time.Now().Unix()})
+			p.Users = append(p.Users, config.User{Name: req.Name, PassHash: h, Role: req.Role, Created: time.Now().Unix()})
 			return nil
 		}))
 	})

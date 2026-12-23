@@ -13,7 +13,7 @@ import (
 
 func TestShellRoundTrip(t *testing.T) {
 	Shell = "/bin/sh"
-	srv := httptest.NewServer(Handler(nil))
+	srv := httptest.NewServer(Handler(nil, nil))
 	defer srv.Close()
 
 	url := "ws" + strings.TrimPrefix(srv.URL, "http")

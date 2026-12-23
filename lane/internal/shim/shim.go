@@ -19,8 +19,13 @@ type Conn struct {
 	Reply bool
 }
 
+// bufs saves allocating (and clearing) 64 KB for every packet.
+var bufs = sync.Pool{New: func() any { b := make([]byte, 65536); return &b }}
+
 func (c *Conn) ReadFrom(b []byte) (int, net.Addr, error) {
-	buf := make([]byte, 65536)
+	bp := bufs.Get().(*[]byte)
+	defer bufs.Put(bp)
+	buf := *bp
 	for {
 		n, a, err := c.PacketConn.ReadFrom(buf)
 		if err != nil {
@@ -54,6 +59,7 @@ type pkt struct {
 // branch; the shared socket is closed by its owner.
 type Part struct {
 	s    *splitter
+	idx  int
 	in   chan pkt
 	done chan struct{}
 	once sync.Once
@@ -61,7 +67,34 @@ type Part struct {
 
 type splitter struct {
 	net.PacketConn
+	mu    sync.Mutex
 	parts []*Part
+	dead  bool // the shared socket failed or was closed
+}
+
+func (s *splitter) newPart(i int) *Part {
+	return &Part{s: s, idx: i, in: make(chan pkt, 512), done: make(chan struct{})}
+}
+
+// Reopen returns a fresh part for the same branch, for a carrier that starts
+// again on the shared socket. p stops receiving.
+func (p *Part) Reopen() *Part {
+	p.Close()
+	p.s.mu.Lock()
+	defer p.s.mu.Unlock()
+	n := p.s.newPart(p.idx)
+	if p.s.dead {
+		close(n.in)
+	}
+	p.s.parts[p.idx] = n
+	return n
+}
+
+// Dead reports whether the shared socket no longer works.
+func (p *Part) Dead() bool {
+	p.s.mu.Lock()
+	defer p.s.mu.Unlock()
+	return p.s.dead
 }
 
 // SplitN routes each incoming packet to parts[classify(first byte)]; an
@@ -69,32 +102,39 @@ type splitter struct {
 func SplitN(pc net.PacketConn, n int, classify func(first byte) int) []*Part {
 	s := &splitter{PacketConn: pc}
 	for i := 0; i < n; i++ {
-		s.parts = append(s.parts, &Part{s: s, in: make(chan pkt, 512), done: make(chan struct{})})
+		s.parts = append(s.parts, s.newPart(i))
 	}
+	out := append([]*Part(nil), s.parts...)
 	go func() {
 		buf := make([]byte, 65536)
 		for {
 			k, a, err := pc.ReadFrom(buf)
 			if err != nil {
+				s.mu.Lock()
+				s.dead = true
 				for _, p := range s.parts {
 					close(p.in)
 				}
+				s.mu.Unlock()
 				return
 			}
 			if k == 0 {
 				continue
 			}
 			i := classify(buf[0])
-			if i < 0 || i >= len(s.parts) {
+			if i < 0 || i >= n {
 				continue
 			}
+			s.mu.Lock()
+			p := s.parts[i]
+			s.mu.Unlock()
 			select {
-			case s.parts[i].in <- pkt{append([]byte(nil), buf[:k]...), a}:
+			case p.in <- pkt{append([]byte(nil), buf[:k]...), a}:
 			default: // consumer absent or slow: drop
 			}
 		}
 	}()
-	return s.parts
+	return out
 }
 
 // Split is SplitN with two branches: pred true -> first.

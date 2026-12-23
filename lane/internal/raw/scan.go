@@ -78,10 +78,13 @@ func ScanRecv(proto Mode, dur time.Duration, tries int) ([]ScanResult, error) {
 	deadline := time.Now().Add(dur)
 	counts := map[string]int{}
 	buf := make([]byte, 2048)
-	for time.Now().Before(deadline) {
+	for time.Until(deadline) > time.Millisecond {
 		tv := unix.NsecToTimeval(time.Until(deadline).Nanoseconds())
 		_ = unix.SetsockoptTimeval(fd, unix.SOL_SOCKET, unix.SO_RCVTIMEO, &tv)
 		n, _, err := unix.Recvfrom(fd, buf, 0)
+		if err == unix.EINTR {
+			continue
+		}
 		if err != nil {
 			break
 		}

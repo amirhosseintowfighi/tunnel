@@ -58,18 +58,29 @@ type Jobs struct {
 
 func NewJobs() *Jobs { return &Jobs{} }
 
-func (j *Jobs) add(x *Job) {
+var errBusy = errors.New("another test is running")
+
+// add starts a job unless one is running already.
+func (j *Jobs) add(x *Job) error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
+	if j.busy() {
+		return errBusy
+	}
 	j.list = append(j.list, x)
 	if len(j.list) > 20 {
 		j.list = j.list[len(j.list)-20:]
 	}
+	return nil
 }
 
 func (j *Jobs) running() bool {
 	j.mu.Lock()
 	defer j.mu.Unlock()
+	return j.busy()
+}
+
+func (j *Jobs) busy() bool {
 	for _, x := range j.list {
 		if x.Phase != "done" && x.Phase != "error" && x.Phase != "cancelled" {
 			return true
@@ -165,9 +176,12 @@ func (m *Manager) StartTest(exit, carrier string, secs, streams int) (string, er
 	if err != nil {
 		return "", err
 	}
-	ctx, cancel := context.WithTimeout(m.ctx, time.Duration(2*secs+40)*time.Second)
+	ctx, cancel := context.WithTimeout(m.context(), time.Duration(2*secs+40)*time.Second)
 	j := &Job{ID: newID(), Kind: "test", Exit: exit, Carrier: c.Name, Secs: secs, Streams: streams, Phase: "ping", Started: time.Now(), cancel: cancel}
-	m.Jobs.add(j)
+	if err := m.Jobs.add(j); err != nil {
+		cancel()
+		return "", err
+	}
 	go func() {
 		defer cancel()
 		p, jit, loss := speed.Ping(c.Local, c.Peer, 10)
@@ -201,8 +215,9 @@ func (m *Manager) StartTest(exit, carrier string, secs, streams int) (string, er
 				}
 			})
 		}
-		m.Jobs.set(j, func(j *Job) { j.Phase, j.Bytes = "done", total })
-		m.logf("[panel] speed test %s/%s: ping %.0f ms, down %.1f, up %.1f Mbit/s", exit, c.Name, p, j.Down, j.Up)
+		var down, up float64
+		m.Jobs.set(j, func(j *Job) { j.Phase, j.Bytes, down, up = "done", total, j.Down, j.Up })
+		m.logf("[panel] speed test %s/%s: ping %.0f ms, down %.1f, up %.1f Mbit/s", exit, c.Name, p, down, up)
 	}()
 	return j.ID, nil
 }
@@ -222,12 +237,15 @@ func (m *Manager) StartCompare(exit string, secs int) (string, error) {
 	if !ok {
 		return "", fmt.Errorf("exit %q is not running", exit)
 	}
-	ctx, cancel := context.WithTimeout(m.ctx, 5*time.Minute)
+	ctx, cancel := context.WithTimeout(m.context(), 5*time.Minute)
 	j := &Job{ID: newID(), Kind: "compare", Exit: exit, Secs: secs, Streams: 4, Phase: "ping", Started: time.Now(), cancel: cancel}
 	for _, c := range st.Carriers {
 		j.Rows = append(j.Rows, CompareRow{Carrier: c.Name, Proto: c.Proto, Wire: c.Wire, State: "waiting"})
 	}
-	m.Jobs.add(j)
+	if err := m.Jobs.add(j); err != nil {
+		cancel()
+		return "", err
+	}
 	go func() {
 		defer cancel()
 		// connectivity of all carriers at once

@@ -90,6 +90,28 @@ func (s *Server) dropSessionsOf(user string) {
 	s.mu.Unlock()
 }
 
+// renameSessions keeps an account logged in under its new name.
+func (s *Server) renameSessions(old, name string) {
+	s.mu.Lock()
+	for k, v := range s.sessions {
+		if v.user == old {
+			c := *v // requests in progress may still read the old one
+			c.user = name
+			s.sessions[k] = &c
+		}
+	}
+	s.mu.Unlock()
+}
+
+// hashPassword checks the length (bcrypt takes 72 bytes at most) and hashes.
+func hashPassword(p string) (string, error) {
+	if len(p) < 8 || len(p) > 72 {
+		return "", errors.New("the password must be 8 to 72 characters (letters outside English count double)")
+	}
+	h, err := bcrypt.GenerateFromPassword([]byte(p), bcrypt.DefaultCost)
+	return string(h), err
+}
+
 func (s *Server) dropSessions() { s.dropSessionsOf("") }
 
 // ---- lockout --------------------------------------------------------------------

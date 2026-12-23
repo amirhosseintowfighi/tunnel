@@ -214,8 +214,12 @@ func RunServer(ctx context.Context, o ServerOpts) error {
 				c.Close()
 				return
 			}
+			// a peer that finished DTLS but never speaks KCP must not be kept
+			guard := time.AfterFunc(30*time.Second, func() { kl.Close(); c.Close() })
 			ks, err := kl.AcceptKCP()
+			guard.Stop()
 			if err != nil {
+				kl.Close()
 				c.Close()
 				return
 			}

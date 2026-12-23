@@ -208,4 +208,4 @@ echo "  tables while running: $before"
 ok $([ -z "$left" ] && echo 1) "port and limit tables removed on exit ${left:+(left: $left)}"
 echo
 echo "passed $pass, failed $fail"
-[ $fail = 0 ] || { echo "--- entry log tail"; strip < $T/entry.log | tail -30; }
+[ $fail = 0 ] || { echo "--- entry log tail"; strip < $T/entry.log | tail -30; exit 1; }

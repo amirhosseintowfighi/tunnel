@@ -297,14 +297,20 @@ const dateStr = unix => new Date(unix * 1000).toLocaleDateString(loc(), { year: 
 const dtStr = unix => new Date(unix * 1000).toLocaleString(loc(), { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
 /* ---------------------------------------------------------------- api */
+// The page asks for news every few seconds, which must not keep an abandoned
+// session alive: requests say so unless the person did something since the last one.
+let acted = true;
+['pointerdown', 'keydown'].forEach(ev => addEventListener(ev, () => { acted = true; }, true));
 async function api(path, opt = {}) {
   opt.headers = Object.assign({ 'X-FastLane': '1' }, opt.body ? { 'Content-Type': 'application/json' } : {}, opt.headers || {});
+  if (!acted) opt.headers['X-FastLane-Poll'] = '1';
+  acted = false;
   if (opt.body && typeof opt.body !== 'string') opt.body = JSON.stringify(opt.body);
   let r;
   try { r = await fetch('api/' + path, opt); } catch (e) { throw new Error(t('err_net')); }
   let j = {};
   try { j = await r.json(); } catch (e) {}
-  if (r.status === 401 && path !== 'login') { showLogin(); throw new Error(j.error || 'login required'); }
+  if (r.status === 401 && path !== 'login') { if (!$('#lf')) showLogin(); throw new Error(j.error || 'login required'); }
   if (!r.ok) { const er = new Error(j.error || r.statusText); er.data = j; er.status = r.status; throw er; }
   return j;
 }
@@ -318,7 +324,7 @@ function toast(msg, err) {
   setTimeout(() => el.remove(), err ? 5000 : 2600);
 }
 async function act(fn, okMsg) {
-  try { const r = await fn(); if (okMsg) toast(okMsg); await refresh(); return r; } catch (e) { toast(e.message, true); }
+  try { const r = await fn(); if (S.drawer) S.drawer.dirty = false; if (okMsg) toast(okMsg); await refresh(); return r; } catch (e) { toast(e.message, true); }
 }
 function copy(text) {
   (navigator.clipboard?.writeText(text) || Promise.reject()).then(() => toast(t('copied'))).catch(() => {
@@ -337,7 +343,10 @@ const PAGES = ['dash', 'exits', 'ports', 'stats', 'speed', 'servers', 'commands'
 /* ---------------------------------------------------------------- login */
 function showLogin() {
   clearInterval(S.timer);
+  closeOverlay();
+  window.Term?.close();
   S.ov = null;
+  S.page = ''; // stops the timers of the page that was open
   $('#root').innerHTML = `
   <div class="login"><div class="box">
     <div class="mark">${logo(40)}<div><b>FastLane</b><span>${t('login_sub')}</span></div></div>
@@ -419,22 +428,22 @@ function shell() {
   };
   $$('#live,#live2').forEach(b => b.onclick = () => { S.live = !S.live; liveBtn(); if (S.live) refresh(); });
   liveBtn();
-  $('#lang').onclick = () => { setLang(LANG === 'fa' ? 'en' : 'fa'); shell(); paint(); };
+  $('#lang').onclick = () => { setLang(LANG === 'fa' ? 'en' : 'fa'); shell(); paint(true); };
   $('#theme').onclick = toggleTheme;
   $('#out').onclick = async () => { try { await post('logout'); } catch (e) {} showLogin(); };
   $('#moreBtn').onclick = e => { e.preventDefault(); moreSheet(); };
 }
 
 function moreSheet() {
-  const o = $('#overlay');
+  const o = $('#overlay'), admin = (S.ov?.role || 'admin') === 'admin';
   o.innerHTML = `<div class="sheet" id="sh"><div class="in" role="menu">
-    ${['speed', 'commands', 'settings', 'logs'].map(p => `<a href="#/${p}" role="menuitem">${icon(p)}${t(p)}</a>`).join('')}
+    ${['speed', ...(admin ? ['servers'] : []), 'commands', ...(admin && S.ov?.terminal ? ['terminal'] : []), 'settings', 'logs'].map(p => `<a href="#/${p}" role="menuitem">${icon(p)}${t(p)}</a>`).join('')}
     <button class="row" id="shl">${icon('lang')}${t('lang_switch')}</button>
     <button class="row" id="sht">${icon('sun')}${t('theme')}</button>
     <button class="row" id="sho">${icon('out')}${t('signout')}</button></div></div>`;
   const close = () => { o.innerHTML = ''; };
   $('#sh').onclick = e => { if (e.target.id === 'sh' || e.target.closest('a')) close(); };
-  $('#shl').onclick = () => { close(); setLang(LANG === 'fa' ? 'en' : 'fa'); shell(); paint(); };
+  $('#shl').onclick = () => { close(); setLang(LANG === 'fa' ? 'en' : 'fa'); shell(); paint(true); };
   $('#sht').onclick = () => { close(); toggleTheme(); };
   $('#sho').onclick = async () => { close(); try { await post('logout'); } catch (e) {} showLogin(); };
 }
@@ -468,7 +477,8 @@ function paint(force) {
       window.scrollTo(0, keepScroll);
     }
   }
-  if (S.drawer && !(busy() && $('#overlay').contains(document.activeElement))) S.drawer.update?.();
+  // a form that was changed but not saved keeps what was typed
+  if (S.drawer && !S.drawer.dirty && !(busy() && $('#overlay').contains(document.activeElement))) S.drawer.update?.();
 }
 
 async function refresh() {
@@ -496,6 +506,7 @@ async function start() {
   shell();
   go();
   clearInterval(S.timer);
+  if (!S.update) api('update').then(u => { S.update = u; }).catch(() => {}); // a new release? asked once per visit
   S.timer = setInterval(() => { if (S.live && !document.hidden) refresh(); }, 3000);
 }
 window.addEventListener('hashchange', () => { if (S.ov) go(); });
@@ -515,8 +526,10 @@ function drawer(title, tabs, render, opts = {}) {
     <div class="content" id="dc"></div></aside></div>`;
   $('#scrim').onclick = e => { if (e.target.id === 'scrim') closeOverlay(); };
   $('#dx').onclick = closeOverlay;
+  $('#dc').addEventListener('input', () => { d.dirty = true; });
   d.update = () => {
     if (S.drawer !== d) return;
+    d.dirty = false;
     $$('[data-tab]', o).forEach(b => b.setAttribute('aria-selected', b.dataset.tab === d.tab));
     const c = $('#dc');
     const st = c.scrollTop;

@@ -23,11 +23,15 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"os"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"lane/internal/ops"
 )
 
 func atomicInc(p *uint32) uint32 { return atomic.AddUint32(p, 1) }
@@ -36,9 +40,9 @@ func atomicInc(p *uint32) uint32 { return atomic.AddUint32(p, 1) }
 type Mode int
 
 const (
-	TCP      Mode = iota // payload inside a TCP segment, real src/dst
-	SpoofUDP             // payload inside a UDP datagram, forged source
-	SpoofICMP            // payload inside an ICMP echo, forged source
+	TCP       Mode = iota // payload inside a TCP segment, real src/dst
+	SpoofUDP              // payload inside a UDP datagram, forged source
+	SpoofICMP             // payload inside an ICMP echo, forged source
 )
 
 // Config describes one end of a raw carrier.
@@ -62,14 +66,12 @@ func (p peerAddr) String() string  { return p.s }
 // Conn is a net.PacketConn with one fixed peer.
 type Conn struct {
 	cfg      Config
-	send     int // raw socket, IP_HDRINCL
-	recv     int // raw socket for the carried protocol
+	send     *os.File // raw socket, IP_HDRINCL
+	recv     *os.File // raw socket for the carried protocol
+	sendRC   syscall.RawConn
 	peer     peerAddr
 	seq, ack uint32
 	mu       sync.Mutex
-	rdl      time.Time
-	closed   chan struct{}
-	once     sync.Once
 }
 
 func proto(m Mode) int {
@@ -89,49 +91,50 @@ func Open(cfg Config) (*Conn, error) {
 	if !cfg.LocalReal.Is4() || !cfg.PeerReal.Is4() {
 		return nil, errors.New("raw: needs IPv4 real addresses")
 	}
-	p := proto(cfg.Mode)
-	send, err := unix.Socket(unix.AF_INET, unix.SOCK_RAW, unix.IPPROTO_RAW)
+	// Non-blocking sockets behind os.File use Go's poller: deadlines work and
+	// Close wakes a pending read.
+	const typ = unix.SOCK_RAW | unix.SOCK_NONBLOCK | unix.SOCK_CLOEXEC
+	send, err := unix.Socket(unix.AF_INET, typ, unix.IPPROTO_RAW)
 	if err != nil {
 		return nil, fmt.Errorf("raw send socket: %w", err)
 	}
+	sf := os.NewFile(uintptr(send), "raw-send")
 	if err := unix.SetsockoptInt(send, unix.IPPROTO_IP, unix.IP_HDRINCL, 1); err != nil {
-		unix.Close(send)
+		sf.Close()
 		return nil, err
 	}
-	recv, err := unix.Socket(unix.AF_INET, unix.SOCK_RAW, p)
+	recv, err := unix.Socket(unix.AF_INET, typ, proto(cfg.Mode))
 	if err != nil {
-		unix.Close(send)
+		sf.Close()
 		return nil, fmt.Errorf("raw recv socket: %w", err)
 	}
+	rf := os.NewFile(uintptr(recv), "raw-recv")
 	// Bind the recv socket to the real local address so we only capture our
 	// own flow and not every TCP/UDP packet on the host.
-	sa := &unix.SockaddrInet4{}
-	copy(sa.Addr[:], cfg.LocalReal.AsSlice())
+	sa := &unix.SockaddrInet4{Addr: cfg.LocalReal.As4()}
 	_ = unix.Bind(recv, sa) // best effort; a bound raw socket still gets full IP headers
-	c := &Conn{cfg: cfg, send: send, recv: recv, peer: peerAddr{cfg.PeerReal.String()}, closed: make(chan struct{})}
-	c.seq, c.ack = 1, 0
-	return c, nil
+	ops.BigBuffers(sf)
+	ops.BigBuffers(rf)
+	rc, err := sf.SyscallConn()
+	if err != nil {
+		sf.Close()
+		rf.Close()
+		return nil, err
+	}
+	return &Conn{cfg: cfg, send: sf, recv: rf, sendRC: rc, peer: peerAddr{cfg.PeerReal.String()}, seq: 1}, nil
 }
 
+// Close releases the sockets; a pending ReadFrom returns net.ErrClosed.
 func (c *Conn) Close() error {
-	c.once.Do(func() {
-		close(c.closed)
-		unix.Close(c.send)
-		unix.Close(c.recv)
-	})
-	return nil
+	c.send.Close()
+	return c.recv.Close()
 }
 
 func (c *Conn) LocalAddr() net.Addr                { return peerAddr{c.cfg.LocalReal.String()} }
 func (c *Conn) SetWriteDeadline(t time.Time) error { return nil }
 func (c *Conn) SetDeadline(t time.Time) error      { return c.SetReadDeadline(t) }
 
-func (c *Conn) SetReadDeadline(t time.Time) error {
-	c.mu.Lock()
-	c.rdl = t
-	c.mu.Unlock()
-	return nil
-}
+func (c *Conn) SetReadDeadline(t time.Time) error { return c.recv.SetReadDeadline(t) }
 
 // WriteTo crafts one packet carrying b. addr is ignored: the peer is fixed.
 func (c *Conn) WriteTo(b []byte, _ net.Addr) (int, error) {
@@ -153,52 +156,42 @@ func (c *Conn) WriteTo(b []byte, _ net.Addr) (int, error) {
 	case SpoofICMP:
 		pkt = buildIPv4(src, c.cfg.PeerReal, unix.IPPROTO_ICMP, icmpEcho(c.cfg.ICMPID, b))
 	}
-	var da unix.SockaddrInet4
-	copy(da.Addr[:], c.cfg.PeerReal.AsSlice())
-	if err := unix.Sendto(c.send, pkt, 0, &da); err != nil {
-		return 0, err
+	da := &unix.SockaddrInet4{Addr: c.cfg.PeerReal.As4()}
+	var serr error
+	err := c.sendRC.Write(func(fd uintptr) bool {
+		serr = unix.Sendto(int(fd), pkt, 0, da)
+		return serr != unix.EAGAIN
+	})
+	if err != nil {
+		return 0, net.ErrClosed
+	}
+	if serr != nil {
+		return 0, serr
 	}
 	return len(b), nil
 }
 
 // ReadFrom returns the payload of the next matching packet.
 func (c *Conn) ReadFrom(b []byte) (int, net.Addr, error) {
-	buf := make([]byte, 65535)
+	bp := bufs.Get().(*[]byte)
+	defer bufs.Put(bp)
 	for {
-		select {
-		case <-c.closed:
+		n, err := c.recv.Read(*bp)
+		switch {
+		case errors.Is(err, os.ErrClosed):
 			return 0, nil, net.ErrClosed
-		default:
+		case errors.Is(err, os.ErrDeadlineExceeded):
+			return 0, nil, os.ErrDeadlineExceeded // a net.Error with Timeout() true
+		case err != nil:
+			return 0, nil, err
 		}
-		c.mu.Lock()
-		dl := c.rdl
-		c.mu.Unlock()
-		if !dl.IsZero() {
-			tv := unix.NsecToTimeval(time.Until(dl).Nanoseconds())
-			if time.Until(dl) <= 0 {
-				return 0, nil, timeoutErr{}
-			}
-			_ = unix.SetsockoptTimeval(c.recv, unix.SOL_SOCKET, unix.SO_RCVTIMEO, &tv)
+		if payload, ok := c.match((*bp)[:n]); ok {
+			return copy(b, payload), c.peer, nil
 		}
-		n, _, err := unix.Recvfrom(c.recv, buf, 0)
-		if err != nil {
-			if err == unix.EAGAIN || err == unix.EWOULDBLOCK {
-				return 0, nil, timeoutErr{}
-			}
-			select {
-			case <-c.closed:
-				return 0, nil, net.ErrClosed
-			default:
-			}
-			continue
-		}
-		payload, ok := c.match(buf[:n])
-		if !ok {
-			continue
-		}
-		return copy(b, payload), c.peer, nil
 	}
 }
+
+var bufs = sync.Pool{New: func() any { b := make([]byte, 65535); return &b }}
 
 // match validates a received IPv4 packet against the flow and returns the
 // carried payload.
@@ -267,12 +260,6 @@ func (c *Conn) match(ip []byte) ([]byte, bool) {
 	}
 	return nil, false
 }
-
-type timeoutErr struct{}
-
-func (timeoutErr) Error() string   { return "i/o timeout" }
-func (timeoutErr) Timeout() bool   { return true }
-func (timeoutErr) Temporary() bool { return true }
 
 // ---- header construction -------------------------------------------------
 
@@ -346,8 +333,8 @@ func tcpSegment(src, dst netip.Addr, sport, dport uint16, seq, ack uint32, data 
 	binary.BigEndian.PutUint16(seg[2:], dport)
 	binary.BigEndian.PutUint32(seg[4:], seq)
 	binary.BigEndian.PutUint32(seg[8:], ack)
-	seg[12] = 5 << 4       // data offset 5 words
-	seg[13] = 0x18         // PSH|ACK
+	seg[12] = 5 << 4                             // data offset 5 words
+	seg[13] = 0x18                               // PSH|ACK
 	binary.BigEndian.PutUint16(seg[14:], 0xffff) // window
 	copy(seg[20:], data)
 	binary.BigEndian.PutUint16(seg[16:], fold(sumBytes(pseudoSum(src, dst, unix.IPPROTO_TCP, seg), seg)))

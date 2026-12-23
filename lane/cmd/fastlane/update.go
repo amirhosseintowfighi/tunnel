@@ -80,9 +80,9 @@ func cmdUpdate(args []string) {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
 	defer cancel()
-	c := &http.Client{Timeout: 5 * time.Minute}
+	c := &http.Client{Timeout: 50 * time.Minute} // the link may be slow
 	if *ver == "" {
 		v, err := latest(ctx, c)
 		if err != nil {

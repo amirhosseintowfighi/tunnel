@@ -421,8 +421,10 @@ From v1.1.0 the panel is new: Persian and English, dark and light, and it works 
 **Cloudflare DNS failover (optional).** The entry can keep one Cloudflare DNS record pointed at a server that is
 actually up. Give it an API token scoped to *Zone.DNS\:Edit*, the zone, the record (e.g. `tunnel.example.com`) and a
 priority-ordered list of candidate server IPs; the entry health-checks each one (a TCP dial, default `:443`) and
-makes the record resolve to the highest-priority target that answers, failing over when it drops and back when it
-recovers. It stays on the current target while that target is healthy, so it does not flap. Set it up in the entry
+moves the record to the highest-priority target that answers when the current one drops. It then stays on that target
+as long as it is healthy, even after the first one recovers, so users are not cut off a second time. For its own
+address the entry checks that the forwarded port has a working tunnel. The dashboard shows where the record points.
+Set it up in the entry
 wizard (it verifies the token against the live API before saving), or under `dns` in the config file.
 
 **Web terminal (optional, off by default).** An admin-only shell on the entry, in the browser, for when you would

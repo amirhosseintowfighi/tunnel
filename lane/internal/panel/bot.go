@@ -214,15 +214,18 @@ type tgBot struct {
 }
 
 func (b *tgBot) call(ctx context.Context, method string, params any, out any) error {
+	b.mu.Lock()
+	token := b.token
+	b.mu.Unlock()
 	body, _ := json.Marshal(params)
-	req, err := http.NewRequestWithContext(ctx, "POST", b.base+"/bot"+b.token+"/"+method, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, "POST", b.base+"/bot"+token+"/"+method, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	res, err := b.client.Do(req)
 	if err != nil {
-		return errors.New(strings.ReplaceAll(err.Error(), b.token, "***"))
+		return errors.New(strings.ReplaceAll(err.Error(), token, "***"))
 	}
 	defer res.Body.Close()
 	var j struct {

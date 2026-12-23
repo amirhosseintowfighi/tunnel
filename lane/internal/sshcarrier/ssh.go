@@ -1,30 +1,30 @@
 // Package sshcarrier carries FastLane's TUN packets inside SSH channels. The
 // exit runs an ordinary SSH server (OpenSSH-looking banner, host key); the
 // entry opens a pool of SSH connections to it, authenticates with a public
-// key, and spreads the TUN's packets across the pool's channels. It is useful
+// key, and spreads the TUN's packets across the pool (each
+// connection takes the next packet when it can send). It is useful
 // where only SSH reaches the foreign server. The entry pins the exit's host
 // key, so a man in the middle cannot impersonate it.
 package sshcarrier
 
 import (
+	"bufio"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/binary"
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/ssh"
 
 	"lane/internal/tun"
+	"lane/internal/web"
 )
 
 const channelType = "fastlane"
@@ -32,7 +32,7 @@ const channelType = "fastlane"
 // GenHostKey returns a new ed25519 host key (PEM) and its pin (sha256 of the
 // SSH wire-format public key, base64).
 func GenHostKey() (privPEM, pin string, err error) {
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		return "", "", err
 	}
@@ -40,7 +40,6 @@ func GenHostKey() (privPEM, pin string, err error) {
 	if err != nil {
 		return "", "", err
 	}
-	_ = pub
 	pem, err := marshalPEM(priv)
 	if err != nil {
 		return "", "", err
@@ -103,53 +102,126 @@ func Serve(ctx context.Context, l net.Listener, hostKeyPEM string, authKeys []st
 		},
 	}
 	cfg.AddHostKey(signer)
-	go func() { <-ctx.Done(); l.Close() }()
-
-	lk := &link{dev: dev, logf: logf}
-	go lk.fromDev(ctx)
+	stop := context.AfterFunc(ctx, func() { l.Close() })
+	defer stop()
+	defer l.Close()
+	dev = shareReader(ctx, dev)
+	pl := &pools{ctx: ctx}
 	for {
 		c, err := l.Accept()
 		if err != nil {
 			return err
 		}
-		go serveConn(ctx, c, cfg, lk, logf)
+		go serveConn(ctx, c, cfg, pl, dev, logf)
 	}
 }
 
-func serveConn(ctx context.Context, c net.Conn, cfg *ssh.ServerConfig, lk *link, logf func(string, ...any)) {
+// pools keeps only the newest pool of the entry alive. Each pool has a random
+// id; when the entry restarts, the connections it left behind must not keep
+// taking packets off the TUN.
+type pools struct {
+	ctx    context.Context
+	mu     sync.Mutex
+	id     string
+	cur    context.Context
+	cancel context.CancelFunc
+}
+
+func (p *pools) join(id string) context.Context {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.cur == nil || p.id != id {
+		if p.cancel != nil {
+			p.cancel()
+		}
+		p.id = id
+		p.cur, p.cancel = context.WithCancel(p.ctx)
+	}
+	return p.cur
+}
+
+func serveConn(ctx context.Context, c net.Conn, cfg *ssh.ServerConfig, pl *pools, dev tun.Device, logf func(string, ...any)) {
+	defer c.Close()
+	stop := context.AfterFunc(ctx, func() { c.Close() })
+	defer stop()
+	c.SetDeadline(time.Now().Add(handshakeTimeout))
 	sc, chans, reqs, err := ssh.NewServerConn(c, cfg)
 	if err != nil {
-		c.Close()
 		return
 	}
-	defer sc.Close()
 	go ssh.DiscardRequests(reqs)
-	done := make(chan struct{})
-	go func() { sc.Wait(); close(done) }()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-done:
-			return
-		case nc, ok := <-chans:
-			if !ok {
-				return
-			}
-			if nc.ChannelType() != channelType {
-				nc.Reject(ssh.UnknownChannelType, "no")
-				continue
-			}
-			ch, r, err := nc.Accept()
-			if err != nil {
-				continue
-			}
-			go ssh.DiscardRequests(r)
-			lk.add(ch)
-			logf("ssh channel from %s", sc.RemoteAddr())
+	open := false
+	for nc := range chans { // ends when the connection does
+		if nc.ChannelType() != channelType || open {
+			nc.Reject(ssh.UnknownChannelType, "no")
+			continue
 		}
+		id := string(nc.ExtraData())
+		ch, r, err := nc.Accept()
+		if err != nil {
+			continue
+		}
+		open = true
+		c.SetDeadline(time.Time{})
+		go ssh.DiscardRequests(r)
+		logf("ssh channel from %s", sc.RemoteAddr())
+		go pump(pl.join(id), ch, c, dev)
 	}
 }
+
+// chanConn is an SSH channel as the pump sees it. The read deadline is that of
+// the TCP connection below, so a connection that went silent (or whose peer
+// vanished) is closed as a whole, which also releases a blocked Write.
+type chanConn struct {
+	ssh.Channel
+	net.Conn
+}
+
+func (c chanConn) Read(b []byte) (int, error)  { return c.Channel.Read(b) }
+func (c chanConn) Write(b []byte) (int, error) { return c.Channel.Write(b) }
+func (c chanConn) Close() error                { return c.Conn.Close() }
+
+func pump(ctx context.Context, ch ssh.Channel, c net.Conn, dev tun.Device) error {
+	cc := chanConn{ch, c}
+	return web.Pump(ctx, cc, bufio.NewReaderSize(cc, 64<<10), dev, pumpOpts)
+}
+
+var pumpOpts = web.PumpOpts{Keepalive: 5 * time.Second, Idle: 20 * time.Second}
+
+// handshakeTimeout bounds everything up to the open tunnel channel.
+var handshakeTimeout = 15 * time.Second
+
+// shareReader gives a device without its own reader one, so that the pool
+// members share a single queue of packets.
+func shareReader(ctx context.Context, dev tun.Device) tun.Device {
+	if _, ok := dev.(tun.Packeter); ok {
+		return dev
+	}
+	d := &queued{Device: dev, ch: make(chan []byte, 64)}
+	go func() {
+		defer close(d.ch)
+		buf := make([]byte, 65536)
+		for {
+			n, err := dev.Read(buf)
+			if err != nil {
+				return
+			}
+			select {
+			case d.ch <- append([]byte(nil), buf[:n]...):
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	return d
+}
+
+type queued struct {
+	tun.Device
+	ch chan []byte
+}
+
+func (q *queued) Packets() <-chan []byte { return q.ch }
 
 // Dial opens a pool of SSH connections to addr and pumps them to dev. It keeps
 // the pool full, reconnecting dropped members, until ctx ends.
@@ -173,15 +245,16 @@ func Dial(ctx context.Context, addr, clientKeyPEM, hostPin string, pool int, dev
 		},
 		Timeout: 10 * time.Second,
 	}
-	lk := &link{dev: dev, logf: logf}
-	go lk.fromDev(ctx)
+	dev = shareReader(ctx, dev)
+	id := make([]byte, 16)
+	rand.Read(id)
 	var wg sync.WaitGroup
 	for i := 0; i < pool; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			for ctx.Err() == nil {
-				if err := dialOne(ctx, addr, cfg, lk); err != nil && ctx.Err() == nil {
+				if err := dialOne(ctx, addr, cfg, id, dev); err != nil && ctx.Err() == nil {
 					logf("ssh dial: %v", err)
 				}
 				select {
@@ -196,139 +269,32 @@ func Dial(ctx context.Context, addr, clientKeyPEM, hostPin string, pool int, dev
 	return ctx.Err()
 }
 
-func dialOne(ctx context.Context, addr string, cfg *ssh.ClientConfig, lk *link) error {
+func dialOne(ctx context.Context, addr string, cfg *ssh.ClientConfig, id []byte, dev tun.Device) error {
 	d := net.Dialer{Timeout: cfg.Timeout}
 	raw, err := d.DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return err
 	}
+	defer raw.Close()
+	stop := context.AfterFunc(ctx, func() { raw.Close() })
+	defer stop()
+	raw.SetDeadline(time.Now().Add(handshakeTimeout))
 	sc, chans, reqs, err := ssh.NewClientConn(raw, addr, cfg)
 	if err != nil {
-		raw.Close()
 		return err
 	}
-	defer sc.Close()
 	go ssh.DiscardRequests(reqs)
 	go func() {
-		for range chans {
+		for nc := range chans {
+			nc.Reject(ssh.Prohibited, "no")
 		}
 	}()
-	ch, r, err := sc.OpenChannel(channelType, nil)
+	ch, r, err := sc.OpenChannel(channelType, id)
 	if err != nil {
 		return err
 	}
 	go ssh.DiscardRequests(r)
-	lk.add(ch)
-	done := make(chan struct{})
-	go func() { sc.Wait(); close(done) }()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-done:
-		return errors.New("ssh connection closed")
-	}
-}
-
-// ---- link: fan TUN packets across a set of SSH channels --------------------
-
-type link struct {
-	dev    tun.Device
-	logf   func(string, ...any)
-	mu     sync.Mutex
-	chans  []io.ReadWriteCloser
-	rr     uint64
-	readip sync.Once
-}
-
-func (lk *link) add(ch io.ReadWriteCloser) {
-	lk.mu.Lock()
-	lk.chans = append(lk.chans, ch)
-	lk.mu.Unlock()
-	go lk.toDev(ch)
-}
-
-func (lk *link) remove(ch io.ReadWriteCloser) {
-	lk.mu.Lock()
-	for i, c := range lk.chans {
-		if c == ch {
-			lk.chans = append(lk.chans[:i], lk.chans[i+1:]...)
-			break
-		}
-	}
-	lk.mu.Unlock()
-	ch.Close()
-}
-
-// pick returns the next channel round-robin, or nil if none.
-func (lk *link) pick() io.ReadWriteCloser {
-	lk.mu.Lock()
-	defer lk.mu.Unlock()
-	if len(lk.chans) == 0 {
-		return nil
-	}
-	i := atomic.AddUint64(&lk.rr, 1)
-	return lk.chans[int(i)%len(lk.chans)]
-}
-
-// fromDev reads IP packets from the TUN and writes each, length-prefixed, to a
-// pool channel chosen round-robin.
-func (lk *link) fromDev(ctx context.Context) {
-	var in <-chan []byte
-	if pk, ok := lk.dev.(tun.Packeter); ok {
-		in = pk.Packets()
-	} else {
-		ch := make(chan []byte, 64)
-		go func() {
-			buf := make([]byte, 65536)
-			for {
-				n, err := lk.dev.Read(buf)
-				if err != nil {
-					close(ch)
-					return
-				}
-				ch <- append([]byte(nil), buf[:n]...)
-			}
-		}()
-		in = ch
-	}
-	var hdr [2]byte
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case p, ok := <-in:
-			if !ok {
-				return
-			}
-			ch := lk.pick()
-			if ch == nil {
-				continue // no channel up yet; drop (FastLane retransmits above)
-			}
-			binary.BigEndian.PutUint16(hdr[:], uint16(len(p)))
-			if _, err := ch.Write(append(hdr[:], p...)); err != nil {
-				lk.remove(ch)
-			}
-		}
-	}
-}
-
-// toDev reads length-prefixed packets from one channel and writes them to the TUN.
-func (lk *link) toDev(ch io.ReadWriteCloser) {
-	var h [2]byte
-	buf := make([]byte, 65536)
-	for {
-		if _, err := io.ReadFull(ch, h[:]); err != nil {
-			lk.remove(ch)
-			return
-		}
-		n := int(binary.BigEndian.Uint16(h[:]))
-		if n == 0 || n > len(buf) {
-			continue
-		}
-		if _, err := io.ReadFull(ch, buf[:n]); err != nil {
-			lk.remove(ch)
-			return
-		}
-		lk.dev.Write(buf[:n])
-	}
+	raw.SetDeadline(time.Time{})
+	err = pump(ctx, ch, raw, dev)
+	return fmt.Errorf("connection ended: %w", err)
 }

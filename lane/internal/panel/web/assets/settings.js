@@ -305,7 +305,7 @@ const SECS = {
         if (!(await confirmBox(t('update_q', esc(S.update.latest)), t('update_now')))) return;
         try { await post('update/apply', { version: S.update.latest }); } catch (e) { return toast(e.message, true); }
         SECS.system.log = [t('update_started')]; paint(true);
-        const until = Date.now() + 6 * 60e3;
+        const until = Date.now() + 60 * 60e3;
         const tick = async () => {
           try {
             const x = await api('update/log');
@@ -346,6 +346,7 @@ function loadXterm() {
     document.head.appendChild(s);
   });
   _xtermLoading = load('assets/vendor/xterm.js').then(() => load('assets/vendor/addon-fit.js'));
+  _xtermLoading.catch(() => { _xtermLoading = null; }); // try again next time
   return _xtermLoading;
 }
 
@@ -406,6 +407,4 @@ const Term = {
 
 /* ---------------------------------------------------------------- wiring */
 const PAGEFN = { dash: Dash, exits: Exits, ports: Ports, stats: Stats, speed: Speed, servers: Servers, commands: Commands, terminal: Term, settings: Settings, logs: Logs };
-// check for a new release once per session, quietly
-setTimeout(async () => { if (S.ov) { try { S.update = await api('update'); } catch (e) {} } }, 4000);
 start();

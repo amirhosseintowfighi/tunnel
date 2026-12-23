@@ -187,8 +187,8 @@ func (b *Bind) Open(uint16) ([]conn.ReceiveFunc, uint16, error) {
 		return nil, 0, err
 	}
 	b.pc = pc
+	buf := make([]byte, 65536) // wireguard-go calls recv from one goroutine
 	recv := func(packets [][]byte, sizes []int, eps []conn.Endpoint) (int, error) {
-		buf := make([]byte, 65536)
 		for {
 			n, a, err := pc.ReadFrom(buf)
 			if err != nil {

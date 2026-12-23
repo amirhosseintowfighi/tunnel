@@ -38,7 +38,18 @@ func (s *Server) termWS() http.Handler {
 				}
 				return nil
 			},
-			Handler: webterm.Handler(s.M.logf),
+			Handler: webterm.Handler(s.M.logf, func(typed bool) bool {
+				if !s.panelCfg().Terminal {
+					return false
+				}
+				// typing counts as activity, an open but unused terminal does not
+				r := r.Clone(r.Context())
+				if r.Header.Del("X-FastLane-Poll"); !typed {
+					r.Header.Set("X-FastLane-Poll", "1")
+				}
+				ss, ok := s.session(r)
+				return ok && ss.role == "admin"
+			}),
 		}
 		srv.ServeHTTP(w, r)
 	})

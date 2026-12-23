@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
@@ -21,6 +22,13 @@ type report struct {
 	Exit    string       `json:"exit"`
 	Host    string       `json:"host"`
 	Results []sup.CState `json:"results"`
+}
+
+// runningExits lists the exits a FastLane on this host is serving right now
+// (it rewrites their status files every few seconds).
+func runningExits() []sup.State {
+	st, _ := sup.ReadStatus(statusDir)
+	return slices.DeleteFunc(st, func(s sup.State) bool { return time.Since(s.Updated) > 3*time.Minute })
 }
 
 // cmdProbe measures every carrier once. It is what the tester inside Iran runs.
@@ -49,6 +57,15 @@ func cmdProbe(args []string) {
 		for _, e := range f.Client.Exits {
 			if *only == "" || *only == e.Name {
 				exits = append(exits, e)
+			}
+		}
+	}
+	// The running service owns the tunnels: a second set to the same exit would
+	// take its interfaces and addresses.
+	for _, s := range runningExits() {
+		for _, e := range exits {
+			if s.Host == e.Host && *inv != "" || s.Exit == e.Name && *inv == "" {
+				die("the FastLane service is running with exit %s: its measurements are in the panel and in `fastlane status`.\nTo probe anyway, stop it first: systemctl stop fastlane", s.Exit)
 			}
 		}
 	}

@@ -43,11 +43,10 @@ table inet f {
 NFT
 fi
 # all carriers except golden-gre and gre (kernel modules missing in this sandbox)
-SEL=${ONLY:-}; [ -n "$SEL" ] || SEL=$(python3 -c "
-import json,sys
-names=['fastlane','fastlane-dns','fastlane-icmp','sayeh','sayeh-dns','noise-dns','noise-icmp','web-tls','lightway','khaymali','golden-gre','vxlan','gre']
-print(','.join(str(i+1) for i,n in enumerate(names) if n not in ('golden-gre','gre')))")
-# answers: type, host, index, carriers, ports(fastlane,sayeh,web,lightway,khaymali,vxlan), sni, NAT, iface, client, entry ip, service
+names=$(grep -o '{Name: "[^"]*"' internal/config/catalog.go | cut -d'"' -f2)
+WANT="fastlane fastlane-dns fastlane-icmp sayeh sayeh-dns noise-dns noise-icmp web-tls lightway khaymali vxlan"
+SEL=${ONLY:-}; [ -n "$SEL" ] || SEL=$(for w in $WANT; do echo "$names" | grep -nx "$w" | cut -d: -f1; done | paste -sd,)
+# answers: type, host, index, carriers, ports(fastlane,sayeh,web), sni, ports(lightway,khaymali,vxlan), NAT, iface, client, entry ip, service
 printf '1\n10.0.2.2\n1\n%s\n\n\n\n\n\n\n\ny\ns0\nentry\n10.0.1.2\nn\n' "$SEL" | ip netns exec lsrv $BIN setup -c $T/exit.json > $T/wiz-exit.out 2>&1
 INV=$(grep -o 'FL[12]:[A-Za-z0-9_-]*' $T/wiz-exit.out | head -1)
 [ -n "$INV" ] || { sed 's/\x1b\[[0-9;]*m//g' $T/wiz-exit.out | tail -30; exit 1; }

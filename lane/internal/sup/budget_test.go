@@ -81,7 +81,7 @@ func TestSpeedRoundStopsAtBudget(t *testing.T) {
 	s := testSup(3, set)
 	s.logf = func(string, ...any) {}
 	s.used = []use{{time.Now(), set.Budget}}
-	s.speedRound(context.Background(), s.slots)
+	s.speedRound(context.Background(), s.slots, false)
 	if s.plan.Note == "" {
 		t.Fatal("over-budget round did not report it")
 	}

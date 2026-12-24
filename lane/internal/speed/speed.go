@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"strconv"
+	"sync"
 	"time"
 )
 
@@ -88,22 +89,102 @@ func Measure(dst string, secs int, mode byte) (float64, error) { return MeasureC
 
 // MeasureCap is Measure that stops after maxBytes in total (0 = no cap).
 func MeasureCap(dst string, secs int, mode byte, maxBytes int64) (float64, error) {
-	v, _, err := parallel(maxBytes, func(capEach int64) (int64, float64, error) { return measure(dst, secs, mode, capEach) })
+	v, _, err := parallel(maxBytes, func(capEach int64) (int64, float64, error) { return measure(dst, secs, mode, capEach, nil) })
 	return v, err
 }
 
-// Download measures download speed, asking the server to send at most
-// maxBytes in total. It also returns how many bytes went through, for
-// budgeting. Exits running an older FastLane do not know the capped mode;
+// Capacity measures how fast a download gets, asking the server to send at most
+// maxBytes in total (0 = no cap). mbps leaves the start of the test out: until
+// the TCP windows are open the speed says how long the round trip is, not what
+// the tunnel can carry. early is the speed over the first mark bytes, start
+// included, to compare short tests of the same tunnel with each other. moved is
+// for budgeting. Exits running an older FastLane do not know the capped mode;
 // then it falls back to a plain download that the client cuts off.
-func Download(dst string, secs int, maxBytes int64) (float64, int64, error) {
-	return parallel(maxBytes, func(capEach int64) (int64, float64, error) {
-		n, el, err := measure(dst, secs, 'C', capEach)
+func Capacity(dst string, secs int, maxBytes, mark int64) (mbps, early float64, moved int64, err error) {
+	m := &meter{start: time.Now(), mark: mark}
+	avg, moved, err := parallel(maxBytes, func(capEach int64) (int64, float64, error) {
+		if capEach == 0 {
+			return measure(dst, secs, 'D', 0, m)
+		}
+		n, el, err := measure(dst, secs, 'C', capEach, m)
 		if n == 0 && err == io.ErrUnexpectedEOF {
-			return measure(dst, secs, 'D', capEach)
+			return measure(dst, secs, 'D', capEach, m)
 		}
 		return n, el, err
 	})
+	if err != nil {
+		return 0, 0, moved, err
+	}
+	mbps, early = m.result(avg)
+	return mbps, early, moved, nil
+}
+
+// meter follows the bytes of all streams of a test over time.
+type meter struct {
+	mu     sync.Mutex
+	start  time.Time
+	mark   int64
+	markAt time.Duration
+	total  int64
+	points []point // at most one per 2 ms
+}
+
+type point struct {
+	at time.Duration
+	n  int64
+}
+
+func (m *meter) add(n int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	at := time.Since(m.start)
+	m.total += int64(n)
+	if m.markAt == 0 && m.total >= m.mark {
+		m.markAt = at
+	}
+	if k := len(m.points); k == 0 || at-m.points[k-1].at >= 2*time.Millisecond {
+		m.points = append(m.points, point{at, m.total})
+	} else {
+		m.points[k-1].n = m.total
+	}
+}
+
+// result takes the stretch between 35% and 85% of the bytes: after the start,
+// and before the first streams are done and leave the others alone.
+func (m *meter) result(avg float64) (mbps, early float64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	early = avg
+	if m.markAt > 0 && m.mark > 0 {
+		early = float64(m.mark) * 8 / m.markAt.Seconds() / 1e6
+	}
+	var a, b point
+	for _, p := range m.points {
+		if a.n == 0 && p.n*100 >= m.total*35 {
+			a = p
+		}
+		if p.n*100 >= m.total*85 {
+			b = p
+			break
+		}
+	}
+	if d := b.at - a.at; d >= 5*time.Millisecond {
+		return max(avg, float64(b.n-a.n)*8/d.Seconds()/1e6), early
+	}
+	return avg, early
+}
+
+type meteredReader struct {
+	r io.Reader
+	m *meter
+}
+
+func (r meteredReader) Read(b []byte) (int, error) {
+	n, err := r.r.Read(b)
+	if n > 0 {
+		r.m.add(n)
+	}
+	return n, err
 }
 
 // parallel runs Streams copies of one test at the same time, splitting the
@@ -146,7 +227,7 @@ func parallel(maxBytes int64, one func(capEach int64) (int64, float64, error)) (
 }
 
 // measure runs one stream and returns bytes moved and seconds taken.
-func measure(dst string, secs int, mode byte, maxBytes int64) (int64, float64, error) {
+func measure(dst string, secs int, mode byte, maxBytes int64, m *meter) (int64, float64, error) {
 	c, err := net.DialTimeout("tcp", dst, 5*time.Second)
 	if err != nil {
 		return 0, 0, err
@@ -166,6 +247,9 @@ func measure(dst string, secs int, mode byte, maxBytes int64) (int64, float64, e
 		var r io.Reader = c
 		if maxBytes > 0 {
 			r = io.LimitReader(c, maxBytes)
+		}
+		if m != nil {
+			r = meteredReader{r, m}
 		}
 		n, _ = io.Copy(io.Discard, r)
 	} else {

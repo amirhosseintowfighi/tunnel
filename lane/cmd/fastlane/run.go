@@ -211,7 +211,13 @@ func cmdStatus() {
 		die("no status in %s (is `fastlane run` active on this host?)", statusDir)
 	}
 	for _, s := range st {
-		fmt.Printf("\n%s%s%s  (%s)   active: %s%s%s  since %s  switches: %d\n", ui.Bold, s.Exit, ui.Reset, s.Host, ui.Green, s.Active, ui.Reset, s.Since.Format("01-02 15:04"), s.Switches)
+		since := "-"
+		if s.Active == "" {
+			s.Active = "none"
+		} else {
+			since = s.Since.Format("01-02 15:04")
+		}
+		fmt.Printf("\n%s%s%s  (%s)   active: %s%s%s  since %s  switches: %d\n", ui.Bold, s.Exit, ui.Reset, s.Host, ui.Green, s.Active, ui.Reset, since, s.Switches)
 		rows := [][]string{{"carrier", "state", "rtt", "loss", "down", "up", "checked", "note"}}
 		for _, c := range s.Carriers {
 			state := ui.Red + "down" + ui.Reset
@@ -224,8 +230,12 @@ func cmdStatus() {
 			if c.Name == s.Pinned {
 				state += " (pinned)"
 			}
+			up := "-" // the automatic tests only download; the panel measures both
+			if c.UpMbps > 0 {
+				up = fmt.Sprintf("%.1f", c.UpMbps)
+			}
 			rows = append(rows, []string{c.Name, state, fmt.Sprintf("%.0fms", c.RTTms), fmt.Sprintf("%.0f%%", c.LossPct),
-				fmt.Sprintf("%.1f", c.DownMbps), fmt.Sprintf("%.1f", c.UpMbps), c.CheckedAt.Format("15:04:05"), c.Note})
+				fmt.Sprintf("%.1f", c.DownMbps), up, c.CheckedAt.Format("15:04:05"), c.Note})
 		}
 		ui.Table(rows)
 	}

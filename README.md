@@ -313,19 +313,21 @@ encrypted.
 * This costs only a few MB per day.
 
 **Speed tests (on by default):**
-* Every minute, the active tunnel and some of the others, taken in turn, are speed-tested one at a time.
-* Each test downloads at most 2 MB, over 4 parallel streams. One stream underestimates long, lossy
-  links, because a single TCP connection can't fill them.
+* At startup and every 6 hours, each tunnel gets a **large test**: a download of at most 32 MB in 3 seconds, over
+  4 parallel streams. The start is left out of the result, because TCP needs a while to reach full speed on a long path.
+* In between, the active tunnel and some of the others, taken in turn, get a **small test** of at most 2 MB. It only
+  checks that the tunnel hasn't become much slower; if it has, a new large test follows within minutes.
+* **Speed-test all** in the panel runs the large test at once.
 * A different tunnel becomes active only if it is at least **1.2× faster**, so traffic doesn't bounce
   between two equally good tunnels.
 
 **Daily budget, 10 GB per day by default, shared by all exits:**
 * Each round tests only as many tunnels as the budget allows. If even two don't fit, the interval is stretched.
+* At most half of it goes to the large tests; with many tunnels they get smaller.
 * Every test is counted, with 30% added for tunnel overhead.
 * When the last 24 hours reach the budget, tests pause until it frees up.
 * The counter survives restarts.
-* With the defaults and one exit, that is the active tunnel plus one other every minute, about 8 GB/day.
-  Every tunnel gets tested every few minutes.
+* With the defaults and one exit, small tests of the active tunnel plus one other run about every 1.5 minutes.
 
 **Turning speed tests off:**
 * Use the **Speed test: ON/OFF** button at the top of the panel, the Settings page, or the wizard.

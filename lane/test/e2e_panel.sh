@@ -44,7 +44,7 @@ J(){ python3 -c "import json,sys;d=json.load(sys.stdin);print($1)"; }
 $C -o /dev/null -H 'X-FastLane: 1' -d "{\"user\":\"admin\",\"pass\":\"$PASS\"}" $U/api/login
 ok $([ "$($C -o /dev/null -w '%{http_code}' $U/api/overview)" = 200 ] && echo 1) "logged in, overview answers"
 ok $($C $U/ | grep -q 'assets/app.js' && echo 1) "new panel page served"
-ok $([ "$($C -o /dev/null -w '%{http_code}' $U/assets/vazirmatn.woff2)" = 200 ] && echo 1) "font served"
+ok $([ "$($C -o /dev/null -w '%{http_code}' $U/assets/estedad-arabic.woff2)" = 200 ] && echo 1) "font served"
 
 echo "### services on the exit"
 ip netns exec lsrv bash -c "cd $T && head -c 8000000 /dev/urandom > big && exec -a fl-e2e-web python3 -m http.server 8080 --bind 0.0.0.0" >/dev/null 2>&1 &

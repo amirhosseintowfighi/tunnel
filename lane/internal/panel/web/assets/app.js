@@ -111,7 +111,7 @@ const I18N = {
     restart_service: 'ری‌استارت سرویس', restart_q: 'سرویس FastLane ری‌استارت شود؟ تانل‌ها چند ثانیه قطع می‌شوند.', restarting: 'در حال ری‌استارت…',
     version: 'نسخه', check_update: 'بررسی نسخه‌ی تازه', up_to_date: 'آخرین نسخه نصب است', update_avail: 'نسخه‌ی {0} آمده است', update_how: 'برای به‌روزرسانی روی سرور اجرا کنید:',
     logs_sub: 'آخرین ۵۰۰ خط گزارش سرویس.', refresh: 'تازه کردن', follow: 'دنبال کردن',
-    err_net: 'سرور جواب نداد', err_page: 'این صفحه نمایش داده نشد. متن خطا را گزارش کنید:', gb: 'GB', mbps: 'Mbps', ms: 'ms', days: 'روز', hours: 'ساعت', minutes: 'دقیقه', seconds: 'ثانیه',
+    cores: 'هسته', err_net: 'سرور جواب نداد', err_page: 'این صفحه نمایش داده نشد. متن خطا را گزارش کنید:', gb: 'GB', mbps: 'Mbps', ms: 'ms', days: 'روز', hours: 'ساعت', minutes: 'دقیقه', seconds: 'ثانیه',
     ago_s: 'همین الان', ago_m: '{0} دقیقه پیش', ago_h: '{0} ساعت پیش', ago_d: '{0} روز پیش',
   },
   en: {
@@ -217,7 +217,7 @@ const I18N = {
     restart_service: 'Restart service', restart_q: 'Restart FastLane? Tunnels drop for a few seconds.', restarting: 'Restarting…',
     version: 'Version', check_update: 'Check for updates', up_to_date: 'You have the latest version', update_avail: 'Version {0} is out', update_how: 'To update, run on the server:',
     logs_sub: 'The last 500 lines of the service log.', refresh: 'Refresh', follow: 'Follow',
-    err_net: 'The server did not answer', err_page: 'This page could not be shown. Please report the error:', gb: 'GB', mbps: 'Mbps', ms: 'ms', days: 'days', hours: 'h', minutes: 'min', seconds: 's',
+    cores: 'cores', err_net: 'The server did not answer', err_page: 'This page could not be shown. Please report the error:', gb: 'GB', mbps: 'Mbps', ms: 'ms', days: 'days', hours: 'h', minutes: 'min', seconds: 's',
     ago_s: 'just now', ago_m: '{0} min ago', ago_h: '{0} h ago', ago_d: '{0} days ago',
   },
 };
@@ -237,6 +237,8 @@ const ICONS = {
   settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
   logs: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/>',
   more: '<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>',
+  pause: '<path d="M9 5v14M15 5v14"/>',
+  play: '<path d="M7 4.5v15l12-7.5z"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
   out: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
@@ -254,7 +256,7 @@ const ICONS = {
   pool: '<circle cx="5" cy="6" r="2"/><circle cx="5" cy="18" r="2"/><circle cx="19" cy="12" r="2"/><path d="M7 6c5 0 5 6 10 6M7 18c5 0 5-6 10-6"/>',
   lang: '<path d="M4 5h9M8.5 3v2M6 5c0 4 3 7 6 8M11 5c-1 4-4 7-7 8"/><path d="m13 21 4-9 4 9M14.5 18h5"/>',
 };
-const icon = (n, cls = '') => `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n] || ''}</svg>`;
+const icon = (n, cls = '') => `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 
 /* ---------------------------------------------------------------- formatting */
 const fmtN = (v, d = 1) => (v >= 100 || d === 0 ? Math.round(v).toString() : v.toFixed(d));
@@ -279,9 +281,11 @@ const Rt = v => bps(v).join(' ');
 function dur(s) {
   s = Math.max(0, Math.floor(s || 0));
   const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
-  if (d) return `${d}d ${h}h`;
-  if (h) return `${h}h ${m}m`;
-  return `${m}m ${s % 60}s`;
+  const p = (a, ua, b, ub) => (LANG === 'fa' ? `${a} ${ua} و ${b} ${ub}` : `${a}${ua} ${b}${ub}`);
+  const [D, HH, M, SS] = LANG === 'fa' ? ['روز', 'ساعت', 'دقیقه', 'ثانیه'] : ['d', 'h', 'm', 's'];
+  if (d) return p(d, D, h, HH);
+  if (h) return p(h, HH, m, M);
+  return p(m, M, s % 60, SS);
 }
 function ago(unix) {
   if (!unix) return t('never');
@@ -349,18 +353,16 @@ function showLogin() {
   S.page = ''; // stops the timers of the page that was open
   $('#root').innerHTML = `
   <div class="login"><div class="box">
-    <div class="mark">${logo(40)}<div><b>FastLane</b><span>${t('login_sub')}</span></div></div>
     <form class="panel form" id="lf">
+      <div class="mark">${logo(44)}<div><b>FastLane</b><span>${t('login_sub')}</span></div></div>
       <div class="field"><label for="lu">${t('username')}</label><input type="text" id="lu" autocomplete="username" dir="ltr" required></div>
       <div class="field"><label for="lp">${t('password')}</label><input type="password" id="lp" autocomplete="current-password" dir="ltr" required></div>
       <div class="field hide" id="lcw"><label for="lc">${t('code_l')}</label><input type="text" id="lc" autocomplete="one-time-code" inputmode="numeric" dir="ltr" maxlength="9" placeholder="123456"><span class="hint">${t('need_code')}</span></div>
       <button class="btn pri" style="justify-content:center">${t('signin')}</button>
       <div class="msg err" id="lm"></div>
+      <div class="foot"><button type="button" class="btn ghost sm" id="llang">${icon('lang')}${t('lang_switch')}</button>
+        <button type="button" class="btn ghost sm" id="ltheme">${icon('sun')}${t('theme')}</button></div>
     </form>
-    <div style="display:flex;justify-content:center;gap:8px;margin-top:14px">
-      <button class="btn ghost sm" id="llang">${icon('lang')}${t('lang_switch')}</button>
-      <button class="btn ghost sm" id="ltheme">${icon('sun')}${t('theme')}</button>
-    </div>
   </div></div>`;
   $('#lu').focus();
   $('#lf').onsubmit = async e => {
@@ -377,8 +379,29 @@ function showLogin() {
   $('#ltheme').onclick = toggleTheme;
 }
 
-function logo(sz = 30) {
-  return `<svg width="${sz}" height="${sz}" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="var(--raise)" stroke="var(--line2)"/><path d="M7 22c6 0 7-12 18-12" stroke="var(--r0)" stroke-width="3" fill="none" stroke-linecap="round"/><path d="M7 25c8 0 9-6 18-6" stroke="var(--r1)" stroke-width="3" fill="none" stroke-linecap="round"/><circle cx="7" cy="23.5" r="2.6" fill="var(--text)"/></svg>`;
+function logo(sz = 30) { // a tunnel portal with the road going in
+  return `<svg width="${sz}" height="${sz}" viewBox="0 0 32 32" aria-hidden="true"><path d="M2 28V16a14 14 0 0 1 28 0v12z" fill="var(--text)"/><path d="M13.5 11h5L25 28H7z" fill="var(--solid)"/><path d="M16 13v3M16 19v3.5M16 25v3" stroke="var(--lamp)" stroke-width="2.4"/></svg>`;
+}
+
+/* small vector scenes for empty pages */
+function art(kind) {
+  const hill = '<path d="M8 128 58 70l22 20 44-62 16-10 18 12 50 62 24-22 60 58z" fill="var(--mid)"/><path d="m140 18 18 12 50 62 24-22 60 58H176l-20-46 6-34z" fill="var(--mid2)"/><path d="m124 28 16-10 18 12 10 13-14 9-12-11-12 13-14-6z" fill="var(--snow)"/>';
+  const ground = '<path d="M0 128h300v4H0z" fill="var(--line2)"/>';
+  const tree = (x, h) => `<path d="M${x} 128C${x - h * .2} ${128 - h * .3} ${x - h * .14} ${128 - h * .74} ${x} ${128 - h}C${x + h * .14} ${128 - h * .74} ${x + h * .2} ${128 - h * .3} ${x} 128z" fill="var(--near)"/>`;
+  const body = {
+    exits: `${hill}<path d="M118 128V98a32 32 0 0 1 64 0v30z" fill="var(--far)"/><path d="M126 128V98a24 24 0 0 1 48 0v30z" fill="var(--road)"/>
+      <path d="M96 106h108v9H96z" fill="var(--snow)"/><path d="M106 106h14l-7 9h-14zM134 106h14l-7 9h-14zM162 106h14l-7 9h-14zM190 106h14l-7 9h-14z" fill="var(--bad)"/><path d="M102 115h5v13h-5zM193 115h5v13h-5z" fill="var(--near)"/>${tree(40, 46)}${tree(252, 58)}`,
+    ports: `${hill}<path d="M138 74h24l66 54H72z" fill="var(--road)"/><path d="M150 80v7M150 94v9M150 111v12" stroke="var(--lamp)" stroke-width="3.5"/><path d="M61 58h4v70h-4zM235 58h4v70h-4zM61 58h178v4H61z" fill="var(--near)"/><rect x="88" y="50" width="52" height="24" rx="4" fill="var(--btn)"/><rect x="160" y="50" width="52" height="24" rx="4" fill="var(--btn)"/><path d="M114 55v12m-5-5 5 5 5-5M186 55v12m-5-5 5 5 5-5" stroke="var(--btn-text)" stroke-width="2.4" fill="none"/>`,
+    servers: `${hill}${[70, 150, 230].map(x => `<path d="M${x - 24} 128v-16a24 24 0 0 1 48 0v16z" fill="var(--far)"/><path d="M${x - 17} 128v-16a17 17 0 0 1 34 0v16z" fill="var(--road)"/><circle cx="${x}" cy="103" r="3" fill="var(--lamp)"/>`).join('')}`,
+  }[kind];
+  return `<svg class="art" viewBox="0 0 300 132" aria-hidden="true">${body}${ground}</svg>`;
+}
+/* state as a sign, not only a colour: a tick, a warning, a cross, or a plain dot */
+const signal = (up, cls = up ? 'ok' : 'bad') => `<svg class="sig ${cls}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${cls === 'none' || cls === '' ? 'M8 8h.01' : !up ? 'm4 4 8 8M12 4l-8 8' : cls === 'warn' ? 'M8 3v6M8 13h.01' : 'm3 8.5 3.4 3.4L13 5'}"/></svg>`;
+/* a tunnel mouth: lit and with a moving lane when traffic can pass */
+function portal(col, open) {
+  return `<svg class="portal" viewBox="0 0 104 72" aria-hidden="true"><path d="M0 72 22 34l14 10L56 8l8-4 9 6 31 62z" fill="var(--mid)"/><path d="m64 4 9 6 31 62H78L66 40z" fill="var(--mid2)"/><path d="m56 8 8-4 9 6 5 10-7 5-6-6-6 7-7-4z" fill="var(--snow)"/>
+    <path d="M26 72V54a24 24 0 0 1 48 0v18z" fill="var(--far)"/><path d="M32 72V54a18 18 0 0 1 36 0v18z" fill="${open ? col : 'var(--road)'}"/>${open ? '<path d="M46 50h8l12 22H34z" fill="var(--road)"/><path d="M50 53v4M50 61v7" stroke="var(--snow)" stroke-width="2.4"/>' : '<path d="m43 50 14 14M57 50 43 64" stroke="var(--bad)" stroke-width="4" stroke-linecap="round"/>'}</svg>`;
 }
 
 function setLang(l) {
@@ -397,34 +420,28 @@ function toggleTheme() {
 /* ---------------------------------------------------------------- shell */
 function shell() {
   const admin = (S.ov?.role || 'admin') === 'admin';
-  const nav = PAGES.filter(p => (p !== 'servers' || admin) && (p !== 'terminal' || (admin && S.ov?.terminal))).map(p => `<a href="#/${p}" data-p="${p}">${icon(p)}<span>${t(p)}</span><span class="count" data-count="${p}"></span></a>`).join('');
+  const nav = PAGES.filter(p => (p !== 'servers' || admin) && (p !== 'terminal' || (admin && S.ov?.terminal))).map(p => `<a href="#/${p}" data-p="${p}">${t(p)}</a>`).join('');
   const tabs = ['dash', 'exits', 'ports', 'stats'].map(p => `<a href="#/${p}" data-p="${p}">${icon(p)}<span>${t(p)}</span></a>`).join('') +
     `<a href="#" id="moreBtn">${icon('more')}<span>${t('more')}</span></a>`;
   $('#root').innerHTML = `
   <div class="shell">
-    <aside class="rail">
-      <div class="brand">${logo()}<div><b>FastLane</b><small id="ver"></small></div></div>
+    <header class="rail">
+      <div class="brand">${logo(28)}<b>FastLane</b></div>
       <nav class="nav" aria-label="main">${nav}</nav>
-      <div class="grow"></div>
       <div class="tools">
-        <button class="livepill" id="live" title="${t('pause_live')}"><i></i><span>${t('live')}</span></button>
-        <span style="flex:1"></span>
-        <button class="iconbtn" id="lang" title="${t('lang_switch')}">${icon('lang')}</button>
-        <button class="iconbtn" id="theme" title="${t('theme')}">${icon('sun')}</button>
-        <button class="iconbtn" id="out" title="${t('signout')}">${icon('out')}</button>
+        <button class="iconbtn" id="live"></button>
+        <button class="iconbtn" id="lang" title="${t('lang_switch')}" aria-label="${t('lang_switch')}">${icon('lang')}</button>
+        <button class="iconbtn" id="theme" title="${t('theme')}" aria-label="${t('theme')}">${icon('sun')}</button>
+        <button class="iconbtn" id="out" title="${t('signout')}" aria-label="${t('signout')}">${icon('out')}</button>
       </div>
-    </aside>
-    <div>
-      <div class="topbar">${logo(26)}<b>FastLane</b><span class="sp"></span>
-        <button class="livepill" id="live2"><i></i><span>${t('live')}</span></button>
-      </div>
-      <main id="main" tabindex="-1"></main>
-    </div>
+    </header>
+    <header class="topbar">${logo(26)}<b>FastLane</b><span class="sp"></span><button class="iconbtn" id="live2"></button></header>
+    <main id="main" tabindex="-1"></main>
   </div>
   <nav class="tabbar" aria-label="main">${tabs}</nav>
   <div id="overlay"></div>`;
   const liveBtn = () => {
-    $$('#live,#live2').forEach(b => { b.classList.toggle('paused', !S.live); b.querySelector('span').textContent = S.live ? t('live') : t('paused'); b.title = S.live ? t('pause_live') : t('resume_live'); });
+    $$('#live,#live2').forEach(b => { b.classList.toggle('paused', !S.live); b.innerHTML = icon(S.live ? 'pause' : 'play'); b.title = S.live ? t('pause_live') : t('resume_live'); b.setAttribute('aria-label', b.title); });
   };
   $$('#live,#live2').forEach(b => b.onclick = () => { S.live = !S.live; liveBtn(); if (S.live) refresh(); });
   liveBtn();
@@ -450,11 +467,6 @@ function moreSheet() {
 
 function markNav() {
   $$('[data-p]').forEach(a => { if (a.dataset.p === S.page) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
-  const ov = S.ov;
-  if (!ov) return;
-  const c = { exits: ov.exits?.length, ports: ov.forwards?.length };
-  $$('[data-count]').forEach(el => { el.textContent = c[el.dataset.count] ?? ''; });
-  $('#ver') && ($('#ver').textContent = ov.version || '');
 }
 
 /* the page is repainted on every poll unless the user is typing in it */
@@ -596,7 +608,7 @@ function lineChart(series, { height = 220, fmt = Rt, step = 60, band = true, yMa
           g += `<polygon points="${up} ${dn}" fill="${s.color}" opacity=".14"/>`;
         }
         const d = seg.map((p, i) => `${i ? 'L' : 'M'}${x(p.t + step / 2).toFixed(1)},${y(p.avg).toFixed(1)}`).join('');
-        g += seg.length > 1 ? `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round"/>` : `<circle cx="${x(seg[0].t + step / 2)}" cy="${y(seg[0].avg)}" r="2.5" fill="${s.color}"/>`;
+        g += seg.length > 1 ? `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="2.2" stroke-linejoin="round"/>` : `<circle cx="${x(seg[0].t + step / 2)}" cy="${y(seg[0].avg)}" r="2.5" fill="${s.color}"/>`;
       }
     }
     CHARTS[id] = { series, x, t0, t1, step, fmt, W, P };

@@ -6,11 +6,34 @@
 <meta name="color-scheme" content="dark light">
 <meta name="robots" content="noindex,nofollow">
 <title>FastLane</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2310151f'/%3E%3Cpath d='M7 22c6 0 7-12 18-12' stroke='%235aa9ff' stroke-width='3.2' fill='none' stroke-linecap='round'/%3E%3Cpath d='M7 25c8 0 9-6 18-6' stroke='%23f08bd0' stroke-width='3.2' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M2 28V16a14 14 0 0 1 28 0v12z' fill='%23113a49'/%3E%3Cpath d='M13.5 11h5L25 28H7z' fill='%23cfe4ea'/%3E%3Cpath d='M16 13v3M16 19v3.5M16 25v3' stroke='%23e39a00' stroke-width='2.4'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="assets/app.css">
 <script src="assets/boot.js"></script>
 </head>
 <body>
+<!-- the scene: Damavand, a road, and the tunnel it goes through -->
+<div class="scene" aria-hidden="true"><svg viewBox="0 0 1440 900" preserveAspectRatio="xMidYMax slice">
+  <circle class="s-halo" cx="600" cy="176" r="118"/><circle class="s-disc" cx="600" cy="176" r="58"/>
+  <g class="s-star"><circle cx="96" cy="120" r="2"/><circle cx="400" cy="86" r="2.4"/><circle cx="280" cy="176" r="1.7"/><circle cx="772" cy="70" r="2"/><circle cx="1010" cy="118" r="1.7"/><circle cx="1180" cy="64" r="2.4"/><circle cx="1330" cy="170" r="2"/><circle cx="1398" cy="60" r="1.6"/><circle cx="196" cy="48" r="1.6"/><circle cx="430" cy="300" r="1.6"/></g>
+  <g transform="translate(-120)"><path class="s-far" d="M-10 560 130 470 260 540 400 440 540 530 700 420 860 246 890 238 918 244 1080 420 1210 500 1320 430 1440 510 1600 420V900H-10z"/>
+  <path class="s-far2" d="M890 238 918 244 1080 420 1210 500 1320 430 1440 510 1600 420V900H960L930 620 960 470 905 360z"/>
+  <path class="s-snow" d="M860 246 890 238 905 330 872 352 846 326 812 372 786 352 762 354z"/>
+  <path class="s-snow2" d="M890 238 918 244 1006 340 980 372 948 340 926 372 905 330z"/>
+  </g>
+  <path class="s-mid" d="M0 660 170 560 300 640 470 520 640 650 820 560 1000 660 1180 540 1330 640 1440 590V900H0z"/>
+  <path class="s-mid2" d="M170 560 300 640 340 900H210L230 700zM470 520 640 650 700 900H520L540 680zM820 560 1000 660 1040 900H880L890 690zM1180 540 1330 640 1360 900H1230L1240 690z"/>
+  <path class="s-near" d="M0 700 120 610 250 520 330 470 450 540 560 640 700 730 900 790 1440 730V900H0z"/>
+  <path class="s-near2" d="M330 470 450 540 560 640 700 730 900 790 900 900H480L470 760 400 640 380 560z"/>
+  <path class="s-ground" d="M0 812 260 800 620 806 1000 830 1440 800V900H0z"/>
+  <!-- the portal -->
+  <path class="s-stone" d="M262 806V712a86 86 0 0 1 172 0v94z"/>
+  <path class="s-road" d="M282 806V712a66 66 0 0 1 132 0v94z"/>
+  <path class="s-road" d="M300 804H396L760 900H190z"/>
+  <path class="s-line" stroke-width="4" d="M347 808l3 8"/><path class="s-line" stroke-width="6" d="M354 826l6 14"/><path class="s-line" stroke-width="9" d="M368 854l18 32"/>
+  <g class="s-lamp"><circle cx="312" cy="690" r="4"/><circle cx="348" cy="672" r="4"/><circle cx="384" cy="690" r="4"/></g>
+  <!-- cypresses -->
+  <g class="s-tree"><path d="M96 812c-20-38-14-96 0-132 14 36 20 94 0 132z"/><path d="M146 814c-15-28-11-72 0-100 11 28 15 72 0 100z"/><path d="M560 812c-15-28-11-74 0-102 11 28 15 74 0 102z"/><path d="M1130 824c-20-40-14-100 0-138 14 38 20 98 0 138z"/><path d="M1182 822c-14-26-10-66 0-92 10 26 14 66 0 92z"/><path d="M1330 812c-17-34-12-86 0-118 12 32 17 84 0 118z"/></g>
+</svg></div>
 <div id="root"></div>
 <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
 <script src="assets/app.js"></script>

@@ -20,7 +20,7 @@ const Settings = {
     const secs = adm ? [['failover', t('set_failover')], ['account', t('set_account')], ['users', t('set_users')], ['activity', t('set_activity')], ['access', t('set_access')], ['look', t('set_look')], ['notify', t('set_notify')], ['api', t('set_api')], ['backup', t('set_backup')], ['system', t('set_system')]]
       : [['account', t('set_account')], ['look', t('set_look')]];
     if (!secs.some(x => x[0] === Settings.sec)) Settings.sec = secs[0][0];
-    return head(t('settings')) + `<div class="settings"><nav aria-label="${t('settings')}">${secs.map(([k, l]) => `<button data-sec2="${k}" aria-current="${k === Settings.sec}">${l}</button>`).join('')}</nav>
+    return head(t('settings')) + `<div class="settings"><nav class="panel" aria-label="${t('settings')}">${secs.map(([k, l]) => `<button data-sec2="${k}" aria-current="${k === Settings.sec}">${l}</button>`).join('')}</nav>
       <section id="secbody">${(SECS[Settings.sec] || SECS.failover).html()}</section></div>`;
   },
   bind(root) {
@@ -62,7 +62,7 @@ const SECS = {
       const adm = me.role === 'admin', main = adm && p.user && me.name === p.user;
       const pass = card(t('change_pass'), `<div class="row2">${fld('po', t('cur_pass'), 'type="password" autocomplete="current-password" dir="ltr"')}${fld('pn', t('new_pass'), 'type="password" autocomplete="new-password" minlength="8" dir="ltr"')}</div>
           <div style="display:flex;gap:12px;align-items:center"><button class="btn pri" id="pc">${t('change_pass')}</button><span class="msg" id="pm"></span></div>`,
-        me.name ? `${t('username')}: <b class="ltr">${esc(me.name)}</b> · ${t(me.role === 'viewer' ? 'r_viewer' : 'r_admin')}` : '');
+        me.name ? `${t('username')}: <b class="ltr">${esc(me.name)}</b>, ${t(me.role === 'viewer' ? 'r_viewer' : 'r_admin')}` : '');
       let two;
       if (A.codes) {
         two = `<p style="margin:0">${t('rec_once')}</p><div class="codes ltr">${A.codes.map(c => `<code>${esc(c)}</code>`).join('')}</div>
@@ -382,7 +382,7 @@ const Term = {
     loadXterm().then(() => {
       if (ctl.dead) return;
       const Fit = window.FitAddon.FitAddon || window.FitAddon;
-      ctl.term = new window.Terminal({ cursorBlink: true, fontSize: 13, fontFamily: 'ui-monospace,Menlo,Consolas,monospace', theme: { background: '#0b0f17' } });
+      ctl.term = new window.Terminal({ cursorBlink: true, fontSize: 13, fontFamily: 'ui-monospace,Menlo,Consolas,monospace', theme: { background: '#0c252e' } });
       ctl.fit = new Fit();
       ctl.term.loadAddon(ctl.fit);
       ctl.term.open(host);

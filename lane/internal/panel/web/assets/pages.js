@@ -1,6 +1,8 @@
 'use strict';
 /* Pages of the FastLane panel. Each has html() and optionally bind(root) and enter(). */
 
+const GAP = ' <span style="display:inline-block;width:10px"></span>'; // sets two facts on one line apart
+const of = (what, dir) => (LANG === 'fa' ? `${t(what)} ${t(dir)}` : `${t(dir)}, ${t(what)}`);
 const head = (title, sub, acts = '') => `<div class="pagehead"><div><h1>${title}</h1>${sub ? `<p>${sub}</p>` : ''}</div>${acts ? `<div class="acts">${acts}</div>` : ''}</div>`;
 const healthDot = h => ({ ok: 'ok', degraded: 'warn', down: 'bad' }[h] || '');
 const healthText = e => e.closed === 'quota' ? t('h_quota') : t('h_' + e.health);
@@ -28,43 +30,37 @@ const Dash = {
     const memPct = n.mem_total ? 100 * n.mem_used / n.mem_total : 0;
     const lvl = v => v > 90 ? 'bad' : v > 70 ? 'warn' : '';
     const h = Dash.hist;
-    return `${upd}${head(t('dash'), t('dash_sub'), `<button class="btn pri" id="addExit">${icon('plus')}${t('add_exit')}</button>`)}
+    return `${upd}${head(t('dash'), '', `<button class="btn pri" id="addExit">${icon('plus')}${t('add_exit')}</button>`)}
     <section class="panel" aria-label="${t('dash')}">
-      ${ov.exits.length ? `<div class="routemap">${routeMap(ov)}</div>` : `<div class="empty"><h3>${t('no_exits_title')}</h3><div>${t('no_exits')}</div><button class="btn pri" id="addExit2">${icon('plus')}${t('add_exit')}</button></div>`}
+      ${ov.exits.length ? `<div class="routemap">${routeMap(ov)}</div>` : `<div class="empty">${art('exits')}<h3>${t('no_exits_title')}</h3><div>${t('no_exits')}</div><button class="btn pri" id="addExit2">${icon('plus')}${t('add_exit')}</button></div>`}
       <div class="readouts">
-        <div><div class="lbl">${t('cpu')}</div><div class="val num">${fmtN(n.cpu || 0, 0)}<small>%</small></div>
-          <div class="sub">${t('busiest_core')} <span class="num">${fmtN(n.top_core || 0, 0)}%</span> · ${n.cores || '?'} cores</div>
-          <div class="meter"><i class="${lvl(n.cpu)}" style="width:${Math.min(100, n.cpu || 0)}%"></i></div></div>
-        <div><div class="lbl">${t('memory')}</div><div class="val num">${fmtN(memPct, 0)}<small>%</small></div>
-          <div class="sub"><span class="num">${Bt(n.mem_used)} / ${Bt(n.mem_total)}</span></div>
-          <div class="meter"><i class="${lvl(memPct)}" style="width:${memPct}%"></i></div></div>
-        <div><div class="lbl">${t('ping')}</div><div class="val num">${avgPing ? fmtN(avgPing, 0) : '—'}<small>${t('ms')}</small></div>
-          <div class="sub">${rtts.length ? `${t('min')} <span class="num">${fmtN(Math.min(...rtts), 0)}</span> · ${t('max')} <span class="num">${fmtN(Math.max(...rtts), 0)}</span> ${t('ms')}` : '&nbsp;'}</div>
-          ${sparkline(ov.rtt_hour, 'var(--text)', 30)}</div>
         <div><div class="lbl">${t('nic')} <span class="faint ltr">${esc(n.iface || '')}</span></div>
-          <div class="val" style="font-size:18px;line-height:1.5">↓ ${R(n.rx_bps)}<br>↑ ${R(n.tx_bps)}</div>
-          <div class="sub">${t('today')} <span class="num">${Bt((ov.nic_today?.rx || 0) + (ov.nic_today?.tx || 0))}</span> · ${t('month')} <span class="num">${Bt((ov.nic_month?.rx || 0) + (ov.nic_month?.tx || 0))}</span></div></div>
+          <div class="val num"><i>↓</i> ${R(n.rx_bps)} &nbsp;<i>↑</i> ${R(n.tx_bps)}</div>
+          <div class="sub">${t('today')} <span class="num">${Bt((ov.nic_today?.rx || 0) + (ov.nic_today?.tx || 0))}</span>${GAP}${t('month')} <span class="num">${Bt((ov.nic_month?.rx || 0) + (ov.nic_month?.tx || 0))}</span></div></div>
+        <div><div class="lbl">${t('ping')}</div><div class="val num">${avgPing ? fmtN(avgPing, 0) : '—'}<small>ms</small></div>
+          <div class="sub">${rtts.length ? `${t('min')} <span class="num">${fmtN(Math.min(...rtts), 0)}</span>${GAP}${t('max')} <span class="num">${fmtN(Math.max(...rtts), 0)}</span>` : ''}</div></div>
+        <div><div class="lbl">${t('cpu')}</div><div class="val num lvl-${lvl(n.cpu)}">${fmtN(n.cpu || 0, 0)}<small>%</small></div>
+          <div class="sub">${t('busiest_core')} <span class="num">${fmtN(n.top_core || 0, 0)}%</span></div></div>
+        <div><div class="lbl">${t('memory')}</div><div class="val num lvl-${lvl(memPct)}">${fmtN(memPct, 0)}<small>%</small></div>
+          <div class="sub num">${Bt(n.mem_used)} / ${Bt(n.mem_total)}</div></div>
       </div>
     </section>
-    <div class="split" style="margin-top:16px">
+    <div class="split" style="margin-top:20px">
       <section class="panel"><header><h2>${t('traffic_hour')}</h2><span class="sp"></span>
         <div class="legend"><span><i class="swatch" style="background:var(--r0)"></i>${t('down')}</span><span><i class="swatch" style="background:var(--r1)"></i>${t('up')}</span></div></header>
-        <div class="body">${h ? lineChart([{ name: t('down'), color: 'var(--r0)', points: h['tun.rx']?.points || [] }, { name: t('up'), color: 'var(--r1)', points: h['tun.tx']?.points || [] }], { step: h['tun.rx']?.step || 10, height: 200 }) : ''}</div></section>
-      <section class="panel"><header><h2>${t('server')}</h2></header><div class="body">
-        <dl class="kv">
-          <dt>${t('server')}</dt><dd><b class="ltr">${esc(n.host || '')}</b> <span class="mute ltr">${esc(n.ip || '')}</span></dd>
-          <dt>${t('healthy')}</dt><dd class="num">${healthy} / ${ov.exits.length}</dd>
-          <dt>${t('forwarded')}</dt><dd class="num">${ov.forwards.length}</dd>
-          <dt>${t('uptime')}</dt><dd class="num">${dur(n.uptime)}</dd>
-          <dt>${t('service_uptime')}</dt><dd class="num">${dur(ov.service_uptime)}</dd>
-          <dt>${t('bbr')}</dt><dd>${n.bbr ? `<span class="tag ok">${t('on')}</span>` : `<a class="tag warn" href="#/settings" data-sec="system">${t('off')}</a>`}</dd>
-          ${ov.dns ? `<dt>DNS</dt><dd><span class="ltr">${esc(ov.dns.record)} → ${esc(ov.dns.current || '…')}</span>${ov.dns.last_error ? ` <span class="tag bad" title="${esc(ov.dns.last_error)}">${t('failed')}</span>` : (ov.dns.down || []).length ? ` <span class="tag warn ltr">${t('h_down')}: ${ov.dns.down.map(esc).join(', ')}</span>` : ''}</dd>` : ''}
-          <dt>${t('kernel')}</dt><dd class="ltr mute">${esc(n.kernel || '')}</dd>
-          <dt>${t('version')}</dt><dd class="ltr mute">${esc(ov.version || '')}</dd>
-        </dl>
-      </div></section>
+        <div class="body">${h ? lineChart([{ name: t('down'), color: 'var(--r0)', points: h['tun.rx']?.points || [] }, { name: t('up'), color: 'var(--r1)', points: h['tun.tx']?.points || [] }], { step: h['tun.rx']?.step || 10, height: 230 }) : ''}</div></section>
+      <section class="panel"><header><h2>${t('events')}</h2></header><div class="body">${eventList(ov.events, 6)}</div></section>
     </div>
-    <section class="panel" style="margin-top:16px"><header><h2>${t('events')}</h2></header><div class="body">${eventList(ov.events, 8)}</div></section>`;
+    <section class="panel" style="margin-top:20px"><dl class="facts">
+      ${[[t('server'), `<span class="ltr">${esc(n.host || '')}</span> <span class="mute ltr">${esc(n.ip || '')}</span>`],
+        [t('healthy'), `<span class="num">${healthy} / ${ov.exits.length}</span>`],
+        [t('forwarded'), `<span class="num">${ov.forwards.length}</span>`],
+        [t('uptime'), dur(n.uptime)], [t('service_uptime'), dur(ov.service_uptime)],
+        [t('bbr'), n.bbr ? t('on') : `<a class="tag warn" href="#/settings" data-sec="system">${t('off')}</a>`],
+        ...(ov.dns ? [['DNS', `<span class="ltr">${esc(ov.dns.record)} → ${esc(ov.dns.current || '…')}</span>${ov.dns.last_error ? ` <span class="tag bad" title="${esc(ov.dns.last_error)}">${t('failed')}</span>` : (ov.dns.down || []).length ? ` <span class="tag warn ltr">${t('h_down')}: ${ov.dns.down.map(esc).join(', ')}</span>` : ''}`]] : []),
+        [t('kernel'), `<span class="ltr">${esc(n.kernel || '')}</span>`, 1], [t('cores'), `<span class="num">${n.cores || '?'}</span>`], [t('version'), `<span class="ltr">${esc(ov.version || '')}</span>`],
+      ].map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}
+    </dl></section>`;
   },
   bind(root) {
     $$('#addExit,#addExit2', root).forEach(b => b.onclick = addExitModal);
@@ -79,61 +75,73 @@ function eventList(evs, n) {
   if (!evs.length) return `<p class="mute" style="margin:0">${t('no_events')}</p>`;
   return `<ul class="timeline">${evs.map(e => {
     const cls = { down: 'bad', quota: 'bad', expired: 'bad', off: 'bad', up: 'ok', open: 'ok', on: 'ok', paused: 'warn' }[e.to] || '';
-    return `<li><span class="dot ${cls}"></span><span>${esc(LANG === 'fa' && e.text_fa ? e.text_fa : e.text)}</span><time>${ago(e.at)}</time></li>`;
+    return `<li>${signal(cls !== 'bad', cls || 'none')}<span>${esc(LANG === 'fa' && e.text_fa ? e.text_fa : e.text)}</span><time>${ago(e.at)}</time></li>`;
   }).join('')}</ul>`;
 }
 
-/* The route map: this server on one side, every exit on the other, one line
-   per exit in its route colour; thickness follows its live traffic. */
+/* The route map: this server on one side, every exit on the other, and the
+   mountain between them. Each exit is a road, as wide as its live traffic; the
+   name written inside the mountain is the tunnel it takes. */
 function routeMap(ov) {
-  return fitBox('rmap', W => drawRouteMap(ov, W), 1000);
+  return fitBox('rmap', W => drawRouteMap(ov, W), 1100);
 }
 function drawRouteMap(ov, W) {
-  const ex = ov.exits;
-  const small = W < 640, rowH = 66, H = Math.max(small ? 200 : 230, ex.length * rowH + 50);
-  const rtl = dirRTL();
-  const inset = small ? 22 : 150, lab = small ? 190 : 290;
-  const srcX = rtl ? W - inset : inset, dstX = rtl ? lab : W - lab, cy = H / 2;
+  const ex = ov.exits, n = ov.node || {};
+  const small = W < 700, row = small ? 86 : 76, top = small ? 66 : 74;
+  const H = Math.max(small ? 230 : 270, top + ex.length * row + 6);
+  const rtl = dirRTL(), X = v => (rtl ? W - v : v).toFixed(1);
+  const mL = small ? 38 : W * .2, mR = small ? W * .42 : W * .66, mw = mR - mL;
+  // the massif, as [part of its width, part of its height]
+  const M = [[0, 1], [.05, .6], [.12, .27], [.2, .24], [.3, .1], [.38, 0], [.43, .03], [.55, .2], [.63, .16], [.8, .22], [.88, .26], [.95, .6], [1, 1]];
+  const at = p => [mL + p[0] * mw, 10 + (small && p[1] < .27 ? .27 - (.27 - p[1]) * .45 : p[1]) * (H - 10)]; // no needle on a phone
+  const poly = ps => ps.map((p, i) => { const [x, y] = at(p); return `${i ? 'L' : 'M'}${X(x)},${y.toFixed(1)}`; }).join('') + 'Z';
+  const side = (y, l) => { // where the slope is at this height: left (in) or right (out)
+    const f = (y - 10) / (H - 10), a = l ? [.12, .27] : [.88, .26], m = l ? [.05, .6] : [.95, .6];
+    const [p, q] = f < .6 ? [a, m] : [m, [l ? 0 : 1, 1]];
+    return mL + mw * (p[0] + (q[0] - p[0]) * Math.max(0, (f - p[1]) / (q[1] - p[1])));
+  };
   const maxRate = Math.max(1e6, ...ex.map(e => e.rx_bps + e.tx_bps));
-  const anchorOut = rtl ? 'end' : 'start';
-  let paths = '', nodes = '';
+  const srcX = small ? 20 : 62, end = small ? mR + 22 : mR + W * .07;
+  const y0 = top + (H - top - 6 - ex.length * row) / 2 + row / 2, cy = y0 + (ex.length - 1) * row / 2;
+  let roads = '', bores = '', labels = '';
   ex.forEach((e, i) => {
-    const y = 40 + i * rowH + (H - 80 - (ex.length - 1) * rowH) / 2;
-    const col = `var(--r${i % 6})`;
-    const rate = e.rx_bps + e.tx_bps;
-    const w = e.health === 'off' ? 2 : 2.5 + 20 * Math.sqrt(rate / maxRate);
-    const down = e.health === 'down' || e.health === 'off';
-    const mx = (srcX + dstX) / 2;
-    const d = `M${srcX},${cy} C${mx},${cy} ${mx},${y} ${dstX},${y}`;
-    paths += `<path class="flow${down ? ' down' : ''}" d="${d}" stroke="${col}" stroke-width="${w.toFixed(1)}" opacity="${e.health === 'off' ? .35 : .9}"/>`;
-    if (!down && rate > 2e4) paths += `<path class="pulse" d="${d}" stroke="var(--bg)" stroke-width="${Math.max(1.2, w / 3).toFixed(1)}"/>`;
-    const carrier = e.active || '—';
-    const lx = rtl ? dstX - 18 : dstX + 18;
-    const state = e.health === 'ok' ? '' : ` · ${healthText(e)}`;
-    nodes += `<g class="exit" data-exit="${esc(e.name)}" tabindex="0" role="button" aria-label="${esc(exitLabel(e))}">
-      <rect x="${rtl ? 20 : dstX}" y="${y - 28}" width="${rtl ? dstX - 20 : W - 20 - dstX}" height="56" rx="10" fill="transparent" stroke="transparent"/>
-      <circle cx="${dstX}" cy="${y}" r="7" fill="var(--surface)" stroke="${col}" stroke-width="3"/>
-      <text class="exit-name" x="${lx}" y="${y - 4}" text-anchor="${anchorOut}">${esc(exitLabel(e))}<tspan class="sub" dx="8">${esc(carrier)}${esc(state)}</tspan></text>
-      <text class="rate" x="${lx}" y="${y + 16}" text-anchor="${anchorOut}">↓ ${esc(Rt(e.rx_bps))}   ↑ ${esc(Rt(e.tx_bps))}${!small && e.health !== 'off' && (e.carriers || []).find(c => c.name === e.active)?.rtt_ms ? `   ${fmtN(e.carriers.find(c => c.name === e.active).rtt_ms, 0)} ms` : ''}</text>
-    </g>`;
+    const y = y0 + i * row, col = `var(--r${i % 6})`, rate = e.rx_bps + e.tx_bps;
+    const open = e.health === 'ok' || e.health === 'degraded';
+    const w = open ? 7 + 13 * Math.sqrt(rate / maxRate) : 4;
+    const inX = side(y, true), out = side(y), mx = (srcX + inX) / 2;
+    const d = `M${X(srcX)},${cy} C${X(mx)},${cy} ${X(mx)},${y} ${X(inX)},${y} L${X(inX + 16)},${y}`, d2 = `M${X(out - 8)},${y} L${X(end)},${y}`;
+    const paint = p => `<path class="flow" d="${p}" stroke="${open ? col : 'var(--line2)'}" stroke-width="${w.toFixed(1)}"/>${open && rate > 2e4 ? `<path class="pulse" d="${p}"/>` : ''}`;
+    roads += paint(d) + (open ? paint(d2) : '');
+    const r = 15;
+    bores += `<path class="bore" d="M${X(inX + 12)},${y} L${X(out - 22)},${y}" stroke="${open ? col : 'var(--faint)'}"/>
+      <path d="M${X(out - r - 4)},${y + 12} v-12 a${r},${r} 0 0 ${1} ${2 * r},0 v12z" ${rtl ? `transform="translate(${-2 * r},0)"` : ''} fill="var(--road)"/>
+      ${open ? '' : `<path d="M${X(out - 4) - 5},${y - 7} l10,10 m0,-10 l-10,10" stroke="var(--bad)" stroke-width="3" stroke-linecap="round" fill="none"/>`}`;
+    if (!small && open) labels += `<text class="carrier" x="${X(mL + mw * .5)}" y="${y - 10}" text-anchor="middle">${esc(e.active || '')}</text>`;
+    const lx = X(end + 14), a = rtl ? 'end' : 'start';
+    const ping = (e.carriers || []).find(c => c.name === e.active)?.rtt_ms;
+    const second = open ? `↓ ${Rt(e.rx_bps)}   ↑ ${Rt(e.tx_bps)}` : healthText(e);
+    labels += `<g class="exit" data-exit="${esc(e.name)}" tabindex="0" role="button" aria-label="${esc(exitLabel(e))}">
+      <rect x="${rtl ? 2 : X(end + 4)}" y="${y - 30}" width="${W - end - 6}" height="62" rx="14" fill="transparent" stroke="transparent" stroke-width="2"/>
+      <text class="exit-name" x="${lx}" y="${y - 4}" text-anchor="${a}">${esc(exitLabel(e))}</text>
+      <text class="rate" x="${lx}" y="${y + 18}" text-anchor="${a}"${open ? '' : ' style="fill:var(--bad)"'}>${esc(second)}${W > 860 && open && ping ? `   ${fmtN(ping, 0)} ms` : ''}</text>
+      ${small && open ? `<text class="sub" x="${lx}" y="${y + 37}" text-anchor="${a}">${esc(e.active || '')}${ping ? `  ${fmtN(ping, 0)} ms` : ''}</text>` : ''}</g>`;
   });
   const total = ex.reduce((a, e) => a + e.rx_bps + e.tx_bps, 0);
-  const n = ov.node || {};
-  const sx = small ? (rtl ? srcX + 13 : srcX - 13) : rtl ? srcX + 26 : srcX - 26;
-  const sa = small ? (rtl ? 'end' : 'start') : rtl ? 'start' : 'end';
-  const ly = small ? [cy + 34, cy + 52] : [cy - 4, cy + 15];
-  const src = `<circle cx="${srcX}" cy="${cy}" r="13" fill="var(--text)"/><circle cx="${srcX}" cy="${cy}" r="5" fill="var(--bg)"/>
-    <text class="node-label" x="${sx}" y="${ly[0]}" text-anchor="${sa}">${esc(n.host || t('this_server'))}</text>
-    <text class="sub" x="${sx}" y="${ly[1]}" text-anchor="${sa}">${esc(Rt(total))}</text>`;
-  return `<svg viewBox="0 0 ${W} ${H}" style="direction:ltr;height:${H}px" role="img" aria-label="${t('dash_sub')}">${paths}${src}${nodes}</svg>`;
+  const sa = rtl ? 'end' : 'start', sx = X(small ? 6 : 22), sy = small ? 20 : cy + 42;
+  return `<svg viewBox="0 0 ${W} ${H}" style="direction:ltr;height:${H}px" role="img" aria-label="${t('dash_sub')}">${roads}
+    <path d="${poly(M)}" fill="var(--mid)"/><path d="${poly([[.38, 0], [.43, .03], [.55, .2], [.63, .16], [.8, .22], [.88, .26], [.95, .6], [1, 1], [.52, 1], [.45, .62], [.48, .36]])}" fill="var(--mid2)"/>
+    <path d="${poly([[.3, .1], [.38, 0], [.43, .03], [.5, .13], [.47, .17], [.43, .12], [.39, .2], [.345, .13], [.3, .16]])}" fill="var(--snow)"/>
+    ${bores}<circle cx="${X(srcX)}" cy="${cy}" r="13" fill="var(--text)"/><circle cx="${X(srcX)}" cy="${cy}" r="5" fill="var(--lamp)"/>
+    <text class="node-label" x="${sx}" y="${sy}" text-anchor="${sa}">${esc(n.host || t('this_server'))}</text>
+    <text class="sub" x="${sx}" y="${sy + 21}" text-anchor="${sa}">${esc(Rt(total))}</text>${labels}</svg>`;
 }
 
 /* ================================================================= exits */
 const Exits = {
   html() {
     const ex = S.ov.exits;
-    let h = head(t('exits'), t('exits_sub'), `<button class="btn pri" id="addExit">${icon('plus')}${t('add_exit')}</button>`);
-    if (!ex.length) return h + `<div class="panel empty"><h3>${t('no_exits_title')}</h3><div>${t('no_exits')}</div><button class="btn pri" id="addExit2">${icon('plus')}${t('add_exit')}</button></div>`;
+    let h = head(t('exits'), '', `<button class="btn pri" id="addExit">${icon('plus')}${t('add_exit')}</button>`);
+    if (!ex.length) return h + `<div class="panel empty">${art('exits')}<h3>${t('no_exits_title')}</h3><div>${t('no_exits')}</div><button class="btn pri" id="addExit2">${icon('plus')}${t('add_exit')}</button></div>`;
     h += `<div class="exits">${ex.map(exitCard).join('')}</div>`;
     return h;
   },
@@ -146,22 +154,22 @@ const Exits = {
 function exitCard(e) {
   const off = e.health === 'off';
   const act = (e.carriers || []).find(c => c.name === e.active);
-  return `<article class="panel exitcard${off ? ' off' : ''}" style="--route:${routeVar(e.name)}">
-    <div class="top"><div><h3>${esc(exitLabel(e))}</h3><div class="host"><span class="ltr">${esc(e.host)}</span>${e.label ? ` · <span class="ltr">${esc(e.name)}</span>` : ''}</div></div>
-      <div class="state"><span class="dot ${healthDot(e.health)}"></span>${healthText(e)}${act?.up ? ` <span class="mute num">${fmtN(act.rtt_ms, 0)} ms</span>` : ''}</div></div>
+  const open = e.health === 'ok' || e.health === 'degraded';
+  return `<article class="panel exitcard">
+    ${portal(routeVar(e.name), open)}
+    <div><h3>${esc(exitLabel(e))}</h3><div class="host"><span class="ltr">${esc(e.host)}</span>${e.label ? `<span class="ltr">${esc(e.name)}</span>` : ''}</div>
+      <div class="state">${signal(open, off ? 'none' : healthDot(e.health))}${healthText(e)}${act?.up ? `<span class="mute num">${fmtN(act.rtt_ms, 0)} ms</span>` : ''}</div></div>
     <div class="figs"><div><span>${t('down')}</span><b>${R(e.rx_bps)}</b></div><div><span>${t('up')}</span><b>${R(e.tx_bps)}</b></div><div><span>${t('today')}</span><b>${B(e.today.rx + e.today.tx)}</b></div></div>
-    <div class="carriers">${(e.carriers || []).map(c => `<span class="chip${c.name === e.active ? ' active' : ''}" title="${esc(c.proto)}${c.wire ? '/' + esc(c.wire) : ''}"><span class="dot ${c.up ? 'ok' : off ? '' : 'bad'}"></span>${esc(c.name)}</span>`).join('')}</div>
-    <div class="carriers" style="margin-top:8px">
-      ${e.rate_mbit ? `<span class="tag num">≤ ${e.rate_mbit} Mbps</span>` : ''}
-      ${e.quota_gb ? `<span class="tag num">${B(e.month.rx + e.month.tx)} / ${e.quota_gb} GB</span>` : ''}
-      ${e.pinned ? `<span class="tag warn">${t('pinned')}: ${esc(e.pinned)}</span>` : ''}
-    </div>
+    <div class="lanes">${(e.carriers || []).map(c => `<span class="lane${c.name === e.active ? ' active' : c.up ? '' : ' down'}" title="${c.name === e.active ? t('in_use') : c.up ? t('open') : off ? t('off') : t('h_down')}">${signal(c.up, off ? 'none' : undefined)}<span class="ltr">${esc(c.name)}</span></span>`).join('')}</div>
+    ${e.rate_mbit || e.quota_gb || e.pinned ? `<div class="lanes limits" style="border:0;padding:0;margin-top:8px">
+      ${e.pinned ? `<span class="tag warn">${t('pinned')}: <span class="ltr">${esc(e.pinned)}</span></span>` : ''}
+      ${e.rate_mbit ? `<span class="tag">${t('rate_cap')}: <span class="num">${e.rate_mbit}</span></span>` : ''}
+      ${e.quota_gb ? `<span class="tag">${t('quota_month')}: <span class="num">${Bt(e.month.rx + e.month.tx)} / ${e.quota_gb} GB</span></span>` : ''}</div>` : ''}
     <div class="acts">
-      <a class="btn sm" href="#/speed" data-speed="${esc(e.name)}" ${off ? 'aria-disabled="true"' : ''}>${icon('gauge')}${t('test')}</a>
-      <button class="btn sm" data-restart="${esc(e.name)}" ${e.disabled ? 'disabled' : ''}>${icon('restart')}${t('restart')}</button>
+      <button class="btn sm ghost" data-open="${esc(e.name)}">${icon('edit')}${t('details')}</button>
+      <a class="btn sm ghost" href="#/speed" data-speed="${esc(e.name)}" ${off ? 'aria-disabled="true"' : ''}>${icon('gauge')}${t('test')}</a>
+      <button class="btn sm ghost" data-restart="${esc(e.name)}" ${e.disabled ? 'disabled' : ''}>${icon('restart')}${t('restart')}</button>
       <button class="btn sm ${e.disabled ? 'pri' : 'ghost'}" data-power="${esc(e.name)}" data-on="${e.disabled ? 1 : 0}">${icon('power')}${e.disabled ? t('turn_on') : t('turn_off')}</button>
-      <span class="sp"></span>
-      <button class="btn sm ghost" data-open="${esc(e.name)}">${t('details')}</button>
     </div>
   </article>`;
 }
@@ -200,7 +208,7 @@ function addExitModal() {
 function exitDrawer(name) {
   const e0 = exitByName(name);
   if (!e0) return;
-  const dr = drawer(`<span class="swatch" style="background:${routeVar(name)};width:12px;height:12px"></span> ${esc(exitLabel(e0))}`,
+  const dr = drawer(`<span class="swatch" style="background:${routeVar(name)};width:20px;height:6px"></span> ${esc(exitLabel(e0))}`,
     [['ov', t('overview')], ['doc', t('doctor')], ['lim', t('limits')], ['route', t('routing')], ['man', t('manage')]],
     tab => {
       const e = exitByName(name);
@@ -264,7 +272,7 @@ function docChart(j) {
   const lost = s.map((v, i) => v < 0 ? `<line x1="${x(i).toFixed(1)}" x2="${x(i).toFixed(1)}" y1="4" y2="${H - 4}" class="lost"/>` : '').join('');
   return `<svg class="docchart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${t('d_rtt_chart')}">
     <line x1="0" x2="${W}" y1="${y(hi / 1.15 / 2).toFixed(1)}" y2="${y(hi / 1.15 / 2).toFixed(1)}" class="grid"/>${lost}<path d="${path}" class="rtt"/></svg>
-    <div class="faint num" style="display:flex;justify-content:space-between;font-size:12px"><span>0</span><span>${fmtN(hi / 1.15, 0)} ms</span></div>`;
+    <div class="faint num" style="display:flex;justify-content:space-between;font-size:13.5px"><span>0</span><span>${fmtN(hi / 1.15, 0)} ms</span></div>`;
 }
 
 function doctorView(e) {
@@ -315,26 +323,26 @@ function bindDoctor(c, name) {
 
 function exitOverview(e) {
   const rows = (e.carriers || []).map(c => `<tr>
-    <td><b class="ltr">${esc(c.name)}</b><div class="faint ltr" style="font-size:12.5px">${esc(c.proto)}${c.wire ? '/' + esc(c.wire) : ''}${c.dev ? ' · ' + esc(c.dev) : ''}</div></td>
+    <td><b class="ltr">${esc(c.name)}</b><div class="faint ltr" style="font-size:13.5px">${esc(c.proto)}${c.wire ? '/' + esc(c.wire) : ''}${c.dev ? GAP + esc(c.dev) : ''}</div></td>
     <td>${c.up ? `<span class="tag ok">${c.name === e.active ? t('in_use') : t('open')}</span>` : `<span class="tag ${e.health === 'off' ? '' : 'bad'}">${e.health === 'off' ? t('off') : t('h_down')}</span>`}</td>
-    <td class="num">${c.up ? fmtN(c.rtt_ms, 0) + ' ms' : '—'}<div class="faint" style="font-size:12px">${c.up ? fmtN(c.loss_pct, 0) + '% ' + t('loss') : ''}</div></td>
-    <td class="num">${c.down_mbps ? `↓ ${fmtN(c.down_mbps)} · ↑ ${fmtN(c.up_mbps)}` : '—'}</td>
+    <td class="num">${c.up ? fmtN(c.rtt_ms, 0) + ' ms' : '—'}<div class="faint" style="font-size:13.5px">${c.up ? fmtN(c.loss_pct, 0) + '% ' + t('loss') : ''}</div></td>
+    <td class="num">${c.down_mbps ? `↓ ${fmtN(c.down_mbps)}${GAP}↑ ${fmtN(c.up_mbps)}` : '—'}</td>
     <td class="end">${c.up && c.name !== e.pinned ? `<button class="btn sm" data-pin="${esc(c.name)}">${t('use_this')}</button>` : ''}</td></tr>
-    ${c.note ? `<tr><td colspan="5" class="faint" style="font-size:12.5px;padding-top:0">${esc(c.note)}</td></tr>` : ''}`).join('');
+    ${c.note ? `<tr class="note"><td colspan="5" class="faint" style="font-size:13.5px;padding-top:0">${esc(c.note)}</td></tr>` : ''}`).join('');
   return `<div class="grid g3" style="gap:10px">
-      <div class="panel body"><span class="mute">${t('today')}</span><div class="big">${B(e.today.rx + e.today.tx)}</div><div class="faint num">↓ ${Bt(e.today.rx)} · ↑ ${Bt(e.today.tx)}</div></div>
+      <div class="panel body"><span class="mute">${t('today')}</span><div class="big">${B(e.today.rx + e.today.tx)}</div><div class="faint num">↓ ${Bt(e.today.rx)}${GAP}↑ ${Bt(e.today.tx)}</div></div>
       <div class="panel body"><span class="mute">${t('month')}</span><div class="big">${B(e.month.rx + e.month.tx)}</div><div class="faint">${t('last_month')} <span class="num">${Bt(e.last_month.rx + e.last_month.tx)}</span></div></div>
       <div class="panel body"><span class="mute">${t('total')}</span><div class="big">${B(e.total.rx + e.total.tx)}</div><div class="faint">${e.counted_since ? dateStr(e.counted_since) : ''}</div></div>
     </div>
     <section class="panel"><header><h2>${t('carriers')}</h2><span class="sp"></span>${e.pinned ? `<button class="btn sm" data-pin="">${t('back_auto')}</button>` : `<span class="tag">${t('automatic')}</span>`}</header>
-      <div class="body scroll" style="padding-top:6px"><table class="tbl"><tbody>${rows}</tbody></table></div></section>
+      <div class="body scroll" style="padding-top:6px"><table class="tbl stack"><tbody>${rows}</tbody></table></div></section>
     <section class="panel"><header><h2>${t('addresses')}</h2></header><div class="body"><dl class="kv">
       <dt>${t('exit_address')}</dt><dd class="ltr">${esc(e.host)}</dd>
       <dt>${t('tunnel_addr')}</dt><dd class="ltr">${esc(e.peer || '—')}</dd>
       <dt>${t('switches')}</dt><dd class="num">${e.switches || 0}</dd>
-      ${e.uptime ? `<dt>${t('active_carrier')}</dt><dd><span class="ltr">${esc(e.active)}</span> · <span class="num">${dur(e.uptime)}</span></dd>` : ''}
+      ${e.uptime ? `<dt>${t('active_carrier')}</dt><dd><span class="ltr">${esc(e.active)}</span>${GAP}<span class="num">${dur(e.uptime)}</span></dd>` : ''}
     </dl></div></section>
-    <section class="panel"><header><h2>${t('events')}</h2></header><div class="body"><ul class="timeline">${(e.events || []).slice(-12).reverse().map(v => `<li><span class="dot"></span><span class="ltr" style="text-align:start">${esc(v.text)}</span><time>${ago(Date.parse(v.at) / 1000)}</time></li>`).join('') || `<li>${t('no_events')}</li>`}</ul></div></section>`;
+    <section class="panel"><header><h2>${t('events')}</h2></header><div class="body"><ul class="timeline">${(e.events || []).slice(-12).reverse().map(v => `<li>${signal(true, 'none')}<span class="ltr" style="text-align:start">${esc(v.text)}</span><time>${ago(Date.parse(v.at) / 1000)}</time></li>`).join('') || `<li>${t('no_events')}</li>`}</ul></div></section>`;
 }
 
 /* ================================================================= ports */
@@ -342,9 +350,8 @@ const closedLabel = c => c ? t('closed_' + c) : t('open');
 const Ports = {
   html() {
     const fs = S.ov.forwards;
-    let h = head(t('ports'), t('ports_sub'), `<button class="btn pri" id="newFwd" ${S.ov.exits.length ? '' : 'disabled'}>${icon('plus')}${t('new_forward')}</button>`);
-    if (!fs.length) return h + `<div class="panel empty"><h3>${t('no_ports_title')}</h3><div>${t('no_ports')}</div>${S.ov.exits.length ? `<button class="btn pri" id="newFwd2">${icon('plus')}${t('new_forward')}</button>` : ''}</div>`;
-    const ip = S.ov.node?.ip || '';
+    let h = head(t('ports'), '', `<button class="btn pri" id="newFwd" ${S.ov.exits.length ? '' : 'disabled'}>${icon('plus')}${t('new_forward')}</button>`);
+    if (!fs.length) return h + `<div class="panel empty">${art('ports')}<h3>${t('no_ports_title')}</h3><div>${t('no_ports')}</div>${S.ov.exits.length ? `<button class="btn pri" id="newFwd2">${icon('plus')}${t('new_forward')}</button>` : ''}</div>`;
     h += `<section class="panel"><div class="scroll"><table class="tbl stack"><thead><tr><th>${t('port')}</th><th>${t('via')}</th><th>${t('usage')}</th><th>${t('status')}</th><th class="end"></th></tr></thead><tbody>
       ${fs.map(f => {
         const e = exitByName(f.via || f.exit);
@@ -355,19 +362,18 @@ const Ports = {
         const daysLeft = p?.expires ? Math.ceil((p.expires - Date.now() / 1000) / 86400) : null;
         const stTag = f.closed ? `<span class="tag ${f.closed === 'paused' ? 'warn' : 'bad'}">${closedLabel(f.closed)}</span>` : !f.peer && !(f.pool || []).some(x => x.state === 'active') ? `<span class="tag bad">${t('no_tunnel')}</span>` : `<span class="tag ok">${t('open')}</span>`;
         return `<tr>
-        <td class="portcell"><b class="ltr">${esc(f.ports)}</b>${f.to ? ` <span class="mute ltr">→ ${f.to}</span>` : ''}<div class="faint" style="font-size:12.5px"><span class="ltr">${esc(f.proto === 'both' ? 'TCP + UDP' : f.proto.toUpperCase())}</span>${f.label ? ' · ' + esc(f.label) : ''}${p?.customer ? ' · ' + esc(p.customer) : ''}</div></td>
-        <td>${f.mode ? poolCell(f) : `<div class="via"><span class="swatch" style="background:${routeVar(f.via || f.exit)}"></span>${esc(exitLabel(e) || f.exit)}${f.via && f.via !== f.exit ? ` <span class="tag warn">${t('backup_via')}</span>` : ''}</div><div class="faint ltr" style="font-size:12.5px">${esc(f.peer || '')}${f.peer ? ':' + esc(f.to || f.ports) : ''}</div>`}</td>
-        <td style="min-width:170px"><div class="num">↓ ${Rt(f.rx_bps)} · ↑ ${Rt(f.tx_bps)}</div>
-          ${quota ? `<div class="bar" style="margin:5px 0 3px"><i class="${pct > 90 ? 'bad' : pct > 70 ? 'warn' : ''}" style="width:${pct}%"></i></div><div class="faint num" style="font-size:12.5px">${Bt(used)} / ${p.quota_gb} GB</div>` : `<div class="faint" style="font-size:12.5px">${t('month')} <span class="num">${Bt(f.month.rx + f.month.tx)}</span></div>`}</td>
-        <td>${stTag}${daysLeft !== null ? `<div class="faint" style="font-size:12.5px;margin-top:3px">${daysLeft > 0 ? t('days_left', daysLeft) : t('ended')}</div>` : ''}</td>
+        <td class="portcell"><b class="ltr">${esc(f.ports)}</b>${f.to ? ` <span class="mute ltr">→ ${f.to}</span>` : ''}<div class="faint" style="font-size:13.5px"><span class="ltr">${esc(f.proto === 'both' ? 'TCP + UDP' : f.proto.toUpperCase())}</span>${f.label ? GAP + esc(f.label) : ''}${p?.customer ? GAP + esc(p.customer) : ''}</div></td>
+        <td>${f.mode ? poolCell(f) : `<div class="via"><span class="swatch" style="background:${routeVar(f.via || f.exit)}"></span>${esc(exitLabel(e) || f.exit)}${f.via && f.via !== f.exit ? ` <span class="tag warn">${t('backup_via')}</span>` : ''}</div><div class="faint ltr" style="font-size:13.5px">${esc(f.peer || '')}${f.peer ? ':' + esc(f.to || f.ports) : ''}</div>`}</td>
+        <td style="min-width:170px"><div class="num">↓ ${Rt(f.rx_bps)}${GAP}↑ ${Rt(f.tx_bps)}</div>
+          ${quota ? `<div class="bar" style="margin:5px 0 3px"><i class="${pct > 90 ? 'bad' : pct > 70 ? 'warn' : ''}" style="width:${pct}%"></i></div><div class="faint num" style="font-size:13.5px">${Bt(used)} / ${p.quota_gb} GB</div>` : `<div class="faint" style="font-size:13.5px">${t('month')} <span class="num">${Bt(f.month.rx + f.month.tx)}</span></div>`}</td>
+        <td>${stTag}${daysLeft !== null ? `<div class="faint" style="font-size:13.5px;margin-top:3px">${daysLeft > 0 ? t('days_left', daysLeft) : t('ended')}</div>` : ''}</td>
         <td class="end"><div style="display:inline-flex;gap:4px;flex-wrap:wrap">
           <button class="btn sm" data-plan="${f.id}">${icon('tag')}${t('plan')}</button>
           ${f.mode ? `<button class="btn sm ghost" data-pool="${f.id}" title="${t('pool')}">${icon('pool')}</button>` : ''}
           <button class="btn sm ghost" data-clients="${f.id}" title="${t('clients')}">${icon('users')}</button>
           <button class="btn sm ghost" data-edit="${f.id}" title="${t('edit')}">${icon('edit')}</button>
           <button class="btn sm ghost danger" data-del="${f.id}" title="${t('remove')}">${icon('trash')}</button></div></td></tr>`;
-      }).join('')}</tbody></table></div></section>
-      <p class="faint" style="font-size:13px;margin-top:10px">${ip ? `<span class="ltr">${esc(ip)}</span> · ` : ''}${t('ports_hint')}</p>`;
+      }).join('')}</tbody></table></div></section>`;
     return h;
   },
   bind(root) {
@@ -387,7 +393,7 @@ function fwdModal(f) {
   const ex = S.ov.exits;
   const cur = f || { proto: 'tcp', exit: ex[0]?.name, backups: [] };
   const seg = (name, val, opts) => `<div class="seg" role="group" data-seg="${name}">${opts.map(([v, l]) => `<button type="button" data-v="${v}" aria-pressed="${v === val}">${l}</button>`).join('')}</div>`;
-  modal(`<h2>${f ? t('edit') + ' · ' + esc(f.ports) : t('new_forward')}</h2>
+  modal(`<h2>${f ? t('edit') + GAP + esc(f.ports) : t('new_forward')}</h2>
     <form class="form" id="ff" style="margin-top:12px">
       <div class="row2"><div class="field"><label for="fp">${t('ports_label')}</label>
         <div style="display:flex;gap:6px"><input type="text" id="fp" dir="ltr" required value="${esc(cur.ports || '')}" placeholder="443"><button type="button" class="btn sm" id="frand" style="height:40px">${t('random')}</button></div>
@@ -466,12 +472,12 @@ function readPoolFields(m) {
 const POOL_TAG = { active: 'ok', ready: '', standby: '', drain: 'warn', full: 'warn', down: 'bad' };
 function poolCell(f) {
   const pool = f.pool || [];
-  return `<div class="via"><span class="tag">${t('pool')} · ${t('pm_' + f.mode)}</span></div>
+  return `<div class="via"><span class="tag">${t('pool')}${GAP}${t('pm_' + f.mode)}</span></div>
     <div class="poolbar" title="${esc(pool.map(x => `${x.exit}: ${Math.round(x.share * 100)}%`).join(', '))}">${pool.map(x => `<i style="flex:${Math.max(x.share, 0.0001)};background:${routeVar(x.exit)}"></i>`).join('')}</div>
-    <div class="faint" style="font-size:12.5px">${pool.map(x => `<span class="${x.state === 'down' ? 'bad-t' : ''}">${esc(exitLabel(exitByName(x.exit)) || x.exit)}</span>`).join(' · ')}</div>`;
+    <div class="faint" style="font-size:13.5px">${pool.map(x => `<span class="${x.state === 'down' ? 'bad-t' : ''}">${esc(exitLabel(exitByName(x.exit)) || x.exit)}</span>`).join(', ')}</div>`;
 }
 function poolDrawer(id) {
-  const d = drawer(`${t('pool')} · <span class="ltr">${esc(S.ov.forwards.find(x => x.id === id)?.ports || '')}</span>`, [['p', t('pool')]], () => {
+  const d = drawer(`${t('pool')}${GAP}<span class="ltr">${esc(S.ov.forwards.find(x => x.id === id)?.ports || '')}</span>`, [['p', t('pool')]], () => {
     const f = S.ov.forwards.find(x => x.id === id);
     if (!f) return '';
     const pool = f.pool || [];
@@ -481,12 +487,12 @@ function poolDrawer(id) {
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><b>${esc(exitLabel(exitByName(x.exit)) || x.exit)}</b>
           <span class="tag ${POOL_TAG[x.state] || ''}">${t('ms_' + x.state)}</span>${x.standby && x.state !== 'standby' ? `<span class="tag">${t('standby')}</span>` : ''}<span class="sp" style="flex:1"></span>
           <span class="num mute">${Math.round(x.share * 100)}%</span></div>
-        ${x.why ? `<div class="faint" style="font-size:12.5px">${esc(x.why)}</div>` : ''}
+        ${x.why ? `<div class="faint" style="font-size:13.5px">${esc(x.why)}</div>` : ''}
         <div class="bar" style="margin:8px 0"><i style="width:${x.share * 100}%;background:${routeVar(x.exit)}"></i></div>
-        <div class="faint" style="font-size:12.5px">${t('conns')}: <span class="num">${x.conns}${x.max_conns ? ' / ' + x.max_conns : ''}</span> · ${t('ping')}: <span class="num">${x.rtt_ms ? fmtN(x.rtt_ms, 0) + ' ms' : '—'}</span> · ${t('weight')} <span class="num">${x.weight || 1}</span>${f.mode === 'failover' ? ` · ${t('priority')} <span class="num">${x.priority || 0}</span>` : ''}</div>
+        <div class="faint" style="font-size:13.5px">${t('conns')}: <span class="num">${x.conns}${x.max_conns ? ' / ' + x.max_conns : ''}</span>${GAP}${t('ping')}: <span class="num">${x.rtt_ms ? fmtN(x.rtt_ms, 0) + ' ms' : '—'}</span>${GAP}${t('weight')} <span class="num">${x.weight || 1}</span>${f.mode === 'failover' ? `${GAP}${t('priority')} <span class="num">${x.priority || 0}</span>` : ''}</div>
         <div style="display:flex;gap:6px;margin-top:10px"><button class="btn sm" data-drain="${esc(x.exit)}">${x.drain ? t('resume') : t('drain')}</button>
           <button class="btn sm ghost" data-standby="${esc(x.exit)}">${x.standby ? t('make_normal') : t('make_standby')}</button></div></section>`).join('')}</div>
-      <p class="faint" style="font-size:12.5px;margin-top:12px">${t('drain_hint')}</p>`;
+      <p class="faint" style="font-size:13.5px;margin-top:12px">${t('drain_hint')}</p>`;
   }, {
     bind(c) {
       const f = () => S.ov.forwards.find(x => x.id === id);
@@ -503,8 +509,8 @@ function planModal(f) {
   const p = f.plan || {};
   // the date here, not in UTC: near midnight they differ
   const exp = p.expires ? new Date(p.expires * 1000 - new Date(p.expires * 1000).getTimezoneOffset() * 60e3).toISOString().slice(0, 10) : '';
-  modal(`<h2>${t('plan_t')} · <span class="ltr">${esc(f.ports)}</span></h2>
-    ${f.plan ? `<p>${t('period')}: <span class="num">${Bt(f.period.rx + f.period.tx)}</span>${p.quota_gb ? `<span class="num"> / ${p.quota_gb} GB</span>` : ''} · ${t('ends')}: ${p.expires ? dateStr(p.expires) : t('unlimited')}</p>` : '<p></p>'}
+  modal(`<h2>${t('plan_t')}${GAP}<span class="ltr">${esc(f.ports)}</span></h2>
+    ${f.plan ? `<p>${t('period')}: <span class="num">${Bt(f.period.rx + f.period.tx)}${p.quota_gb ? ` / ${p.quota_gb} GB` : ''}</span>${GAP}${t('ends')}: ${p.expires ? dateStr(p.expires) : t('unlimited')}</p>` : '<p></p>'}
     <form class="form" id="pf">
       <div class="field"><label for="pc">${t('customer')}</label><input type="text" id="pc" maxlength="100" value="${esc(p.customer || '')}"></div>
       <div class="row2"><div class="field"><label for="pq">${t('quota_gb')}</label><input type="number" id="pq" min="0" step="any" dir="ltr" value="${p.quota_gb || ''}"></div>
@@ -538,7 +544,7 @@ function clientsDrawer(f) {
   const load = async () => {
     try { [data, days] = await Promise.all([api('forwards/clients?id=' + f.id), api('forwards/history?id=' + f.id)]); if (S.drawer === d) d.update(); } catch (e) {}
   };
-  const d = drawer(`${t('clients')} · <span class="ltr">${esc(f.ports)}</span>`, [['c', t('clients')]], () => {
+  const d = drawer(`${t('clients')}${GAP}<span class="ltr">${esc(f.ports)}</span>`, [['c', t('clients')]], () => {
     const ff = S.ov.forwards.find(x => x.id === f.id) || f;
     const list = data?.clients || [];
     return `<div class="grid g3" style="gap:10px">
@@ -587,10 +593,10 @@ const Stats = {
     const sc = S.stats.scope, d = Stats.data || {};
     const opts = [['server', t('whole_server')], ...S.ov.exits.map(e => ['exit.' + e.name, exitLabel(e)]), ...S.ov.forwards.map(f => ['port.' + f.id, `${t('port')} ${f.ports}`])];
     const seg = ['1h', '6h', '24h', '7d', '30d', '90d', 'all'].map(r => `<button data-r="${r}" aria-pressed="${r === S.stats.range}">${r === 'all' ? t('total') : r}</button>`).join('');
-    let h = head(t('stats'), t('stats_sub'));
-    h += `<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:16px;align-items:center">
+    let h = head(t('stats'), '');
+    h += `<div class="pagebar">
       <div class="seg" role="group" aria-label="range">${seg}</div>
-      <select id="scope" style="width:auto;min-width:200px" aria-label="${t('scope')}">${opts.map(([v, l]) => `<option value="${esc(v)}" ${v === sc ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div>`;
+      <select id="scope" aria-label="${t('scope')}">${opts.map(([v, l]) => `<option value="${esc(v)}" ${v === sc ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div>`;
     if (!Stats.data) return h + `<div class="panel empty">…</div>`;
     const P = k => d[k]?.points || [], st = k => d[k]?.step || 60;
     const summary = (rx, tx) => {
@@ -598,8 +604,8 @@ const Stats = {
       const avg = a => a.length ? a.reduce((s, p) => s + p.avg, 0) / a.length : 0;
       const pk = a => a.length ? Math.max(...a.map(p => p.max)) : 0;
       const vol = (a, s) => a.reduce((x, p) => x + p.avg * s / 8, 0);
-      return `<div class="stats-sum"><div><span>${t('down')} · ${t('avg')}</span><b>${R(avg(ps))}</b></div><div><span>${t('down')} · ${t('peak')}</span><b>${R(pk(ps))}</b></div><div><span>${t('down')} · ${t('volume')}</span><b>${B(vol(ps, st(rx)))}</b></div>
-        <div><span>${t('up')} · ${t('avg')}</span><b>${R(avg(pt))}</b></div><div><span>${t('up')} · ${t('peak')}</span><b>${R(pk(pt))}</b></div><div><span>${t('up')} · ${t('volume')}</span><b>${B(vol(pt, st(tx)))}</b></div></div>`;
+      return `<div class="stats-sum"><div><span>${of('avg', 'down')}</span><b>${R(avg(ps))}</b></div><div><span>${of('peak', 'down')}</span><b>${R(pk(ps))}</b></div><div><span>${of('volume', 'down')}</span><b>${B(vol(ps, st(rx)))}</b></div>
+        <div><span>${of('avg', 'up')}</span><b>${R(avg(pt))}</b></div><div><span>${of('peak', 'up')}</span><b>${R(pk(pt))}</b></div><div><span>${of('volume', 'up')}</span><b>${B(vol(pt, st(tx)))}</b></div></div>`;
     };
     const card = (title, body, leg = '') => `<section class="panel"><header><h2>${title}</h2><span class="sp"></span>${leg}</header><div class="body">${body}</div></section>`;
     const lg = items => `<div class="legend">${items.map(([c, l]) => `<span><i class="swatch" style="background:${c}"></i>${esc(l)}</span>`).join('')}</div>`;
@@ -654,20 +660,20 @@ const Speed = {
     const j = Speed.job;
     const running = j && !['done', 'error', 'cancelled'].includes(j.phase);
     let h = head(t('speed'), t('speed_sub'));
-    if (!ex.length) return h + `<div class="panel empty"><h3>${t('no_exits_title')}</h3><div>${t('no_exits')}</div></div>`;
+    if (!ex.length) return h + `<div class="panel empty">${art('exits')}<h3>${t('no_exits_title')}</h3><div>${t('no_exits')}</div></div>`;
     const carriers = (e?.carriers || []).filter(c => c.up);
     h += `<section class="panel"><div class="body form" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr));align-items:end">
       <div class="field"><label for="se">${t('exit_l')}</label><select id="se">${ex.map(x => `<option value="${esc(x.name)}" ${x.name === Speed.exit ? 'selected' : ''}>${esc(exitLabel(x))}</option>`).join('')}</select></div>
       <div class="field"><label for="sc">${t('carrier')}</label><select id="sc"><option value="">${t('active_carrier')}${e?.active ? ' (' + esc(e.active) + ')' : ''}</option>${carriers.map(c => `<option value="${esc(c.name)}" ${c.name === Speed.carrier ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>
       <div class="field"><label for="ss">${t('duration')}</label><select id="ss">${[5, 10, 15, 20, 30].map(v => `<option ${v === Speed.secs ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
       <div class="field"><label for="sn">${t('streams')}</label><select id="sn">${[1, 2, 4, 8, 16, 32].map(v => `<option ${v === Speed.streams ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
-      <div style="display:flex;gap:8px">${running ? `<button class="btn danger" id="sstop">${t('stop')}</button>` : `<button class="btn pri" id="srun">${icon('gauge')}${t('run_test')}</button><button class="btn" id="scmp" title="${t('compare_sub')}">${t('compare')}</button>`}</div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;grid-column:1/-1">${running ? `<button class="btn danger" id="sstop">${t('stop')}</button>` : `<button class="btn pri" id="srun">${icon('gauge')}${t('run_test')}</button><button class="btn" id="scmp" title="${t('compare_sub')}">${t('compare')}</button>`}</div>
     </div></section>`;
-    if (!j) return h + `<div class="panel empty" style="margin-top:16px">${t('no_test')}</div>`;
+    if (!j) return h + `<div class="panel empty" style="margin-top:20px">${t('no_test')}</div>`;
     if (j.kind === 'compare') {
-      h += `<section class="panel" style="margin-top:16px"><header><h2>${t('compare')} · ${esc(exitLabel(exitByName(j.exit)))}</h2><span class="sp"></span><span class="mute">${t('compare_sub')}</span></header>
+      h += `<section class="panel" style="margin-top:20px"><header><h2>${t('compare')}${GAP}${esc(exitLabel(exitByName(j.exit)))}</h2><span class="sp"></span><span class="mute">${t('compare_sub')}</span></header>
         <div class="scroll"><table class="tbl"><thead><tr><th>${t('carrier')}</th><th>${t('rtt')}</th><th>${t('down')}</th><th>${t('up')}</th><th>${t('status')}</th></tr></thead><tbody>
-        ${(() => { const best = Math.max(0, ...j.rows.map(r => r.down_mbps)); return j.rows.map(r => `<tr><td><b class="ltr">${esc(r.carrier)}</b> <span class="faint ltr">${esc(r.proto)}${r.wire ? '/' + esc(r.wire) : ''}</span></td>
+        ${(() => { const best = Math.max(0, ...j.rows.map(r => r.down_mbps)); return j.rows.map(r => `<tr><td><b class="ltr">${esc(r.carrier)}</b> <span class="faint ltr">${r.proto === r.carrier ? '' : esc(r.proto)}${r.wire ? '/' + esc(r.wire) : ''}</span></td>
           <td class="num">${r.up ? fmtN(r.ping_ms, 0) + ' ms' : '—'}</td>
           <td style="min-width:160px"><div class="num">${r.down_mbps ? fmtN(r.down_mbps) + ' Mbps' : '—'}</div>${r.down_mbps ? `<div class="bar"><i style="width:${100 * r.down_mbps / best}%"></i></div>` : ''}</td>
           <td class="num">${r.up_mbps ? fmtN(r.up_mbps) + ' Mbps' : '—'}</td>
@@ -677,15 +683,15 @@ const Speed = {
     }
     const cur = j.phase === 'upload' ? (j.up_samples.at(-1)?.mbps || 0) : j.phase === 'download' ? (j.down_samples.at(-1)?.mbps || 0) : j.phase === 'done' ? j.down_mbps : 0;
     const ph = k => j.phase === k ? ' on' : '';
-    h += `<div class="split" style="margin-top:16px"><section class="panel"><div class="body">
+    h += `<div class="split" style="margin-top:20px"><section class="panel"><div class="body">
       <div class="gauge">${gauge(cur, j.phase)}</div>
       <div class="phases"><div class="${ph('ping')}"><span>${t('ph_ping')}</span><b class="num">${j.ping_ms ? fmtN(j.ping_ms, 0) : '—'}</b> <small class="mute">ms</small></div>
-        <div><span>${t('jitter')} · ${t('loss')}</span><b class="num">${j.ping_ms ? fmtN(j.jitter_ms, 1) + ' · ' + fmtN(j.loss_pct, 0) + '%' : '—'}</b></div>
+        <div><span>${t('jitter')} / ${t('loss')}</span><b class="num">${j.ping_ms ? fmtN(j.jitter_ms, 1) + ' ms, ' + fmtN(j.loss_pct, 0) + '%' : '—'}</b></div>
         <div class="${ph('download')}"><span>${t('ph_download')}</span><b class="num">${j.down_mbps ? fmtN(j.down_mbps) : '—'}</b> <small class="mute">Mbps</small></div>
         <div class="${ph('upload')}"><span>${t('ph_upload')}</span><b class="num">${j.up_mbps ? fmtN(j.up_mbps) : '—'}</b> <small class="mute">Mbps</small></div></div>
       ${j.error ? `<p class="msg err">${esc(j.error)}</p>` : ''}
     </div></section>
-    <section class="panel"><header><h2>${esc(exitLabel(exitByName(j.exit)))} · <span class="ltr">${esc(j.carrier)}</span></h2></header><div class="body">
+    <section class="panel"><header><h2>${esc(exitLabel(exitByName(j.exit)))}${GAP}<span class="ltr">${esc(j.carrier)}</span></h2></header><div class="body">
       ${liveChart(j)}
       <div class="legend" style="margin-top:8px"><span><i class="swatch" style="background:var(--r0)"></i>${t('down')}</span><span><i class="swatch" style="background:var(--r1)"></i>${t('up')}</span><span><i class="swatch" style="background:var(--line2)"></i>${t('warmup')}</span></div>
       <dl class="kv" style="margin-top:14px"><dt>${t('duration')}</dt><dd class="num">${j.secs}s</dd><dt>${t('streams')}</dt><dd class="num">${j.streams}</dd><dt>${t('test_bytes')}</dt><dd class="num">${Bt(j.bytes)}</dd></dl>
@@ -724,9 +730,9 @@ function gauge(v, phase) {
   const col = phase === 'upload' ? 'var(--r1)' : 'var(--r0)';
   const ticks = [0, .25, .5, .75, 1].map(k => { const [x, y] = pt(a0 + (a1 - a0) * k, 112); return `<text x="${x}" y="${y + 4}" text-anchor="middle" class="u" style="font-size:11px">${Math.round(top * k)}</text>`; }).join('');
   return `<svg viewBox="0 0 320 250" role="img" aria-label="${fmtN(v)} Mbps" style="direction:ltr">
-    <path d="${arc(a0, a1, 135)}" stroke="var(--line)" stroke-width="16" fill="none" stroke-linecap="round"/>
-    ${f > 0.002 ? `<path d="${arc(a0, a0 + (a1 - a0) * f, 135)}" stroke="${col}" stroke-width="16" fill="none" stroke-linecap="round"/>` : ''}
-    ${ticks}<text x="160" y="170" text-anchor="middle" class="v">${fmtN(v)}</text><text x="160" y="196" text-anchor="middle" class="u">Mbps · ${esc(t('ph_' + (phase === 'error' || phase === 'cancelled' ? 'done' : phase)))}</text></svg>`;
+    <path d="${arc(a0, a1, 135)}" stroke="var(--line2)" stroke-width="9" fill="none" stroke-linecap="round"/>
+    ${f > 0.002 ? `<path d="${arc(a0, a0 + (a1 - a0) * f, 135)}" stroke="${col}" stroke-width="9" fill="none" stroke-linecap="round"/>` : ''}
+    ${ticks}<text x="160" y="170" text-anchor="middle" class="v">${fmtN(v)}</text><text x="160" y="196" text-anchor="middle" class="u">Mbps</text><text x="160" y="232" text-anchor="middle" class="u">${esc(t('ph_' + (phase === 'error' || phase === 'cancelled' ? 'done' : phase)))}</text></svg>`;
 }
 function liveChart(j) {
   const H = 180, tot = j.secs;
@@ -755,9 +761,9 @@ function liveChart(j) {
 const Commands = {
   html() {
     const ex = S.ov.exits[0];
-    const c = (title, desc, cmd) => `<section class="panel body"><h3>${title}</h3>${desc ? `<p>${desc}</p>` : ''}<div class="code"><code>${esc(cmd)}</code><button class="iconbtn" data-copy="${esc(cmd)}" title="${t('copy')}">${icon('copy')}</button></div></section>`;
+    const c = (title, desc, cmd) => `<div><div><h3>${title}</h3>${desc ? `<p>${desc}</p>` : ''}</div><div class="code"><code>${esc(cmd)}</code><button class="iconbtn" data-copy="${esc(cmd)}" title="${t('copy')}">${icon('copy')}</button></div></div>`;
     const fa = LANG === 'fa';
-    return head(t('commands'), t('cmd_sub')) + `<div class="cmds">
+    return head(t('commands')) + `<div class="panel cmds">
       ${c(fa ? 'وضعیت تانل‌ها' : 'Tunnel status', fa ? 'تانل فعال هر خروجی، سرعت‌ها و جابه‌جایی‌ها.' : 'Active tunnel of each exit, speeds and switches.', 'sudo fastlane status')}
       ${c(fa ? 'ویزارد' : 'Wizard', fa ? 'ساخت سرور خروجی، ورودی یا تستر؛ و حذف.' : 'Create an exit, an entry or a tester; or uninstall.', 'sudo fastlane')}
       ${c(fa ? 'دعوت‌نامه‌ی تازه (روی سرور خارج)' : 'New invite (on the exit server)', fa ? 'برای یک سرور ایران دیگر.' : 'For another Iran server.', 'sudo fastlane invite iran2')}
@@ -785,16 +791,16 @@ const Servers = {
     const dot = !v.checked ? '' : !v.ok ? 'bad' : v.exits_up < v.exits ? 'warn' : 'ok';
     const state = !v.checked ? t('srv_checking') : !v.ok ? t('srv_unreach') : v.exits_up < v.exits ? t('srv_some_down') : t('h_ok');
     const mem = v.mem_total ? Math.round(100 * v.mem_used / v.mem_total) : 0;
-    return `<article class="panel exitcard srvcard${v.ok ? '' : ' off'}" style="--route:var(--${dot || 'line2'})">
-      <div class="top"><div><h3>${esc(v.name)}</h3><div class="host"><span class="ltr">${esc(v.host || new URL(v.url).hostname)}</span>${v.ip ? ` · <span class="ltr">${esc(v.ip)}</span>` : ''}</div></div>
-        <div class="state"><span class="dot ${dot}"></span>${state}</div></div>
+    return `<article class="panel exitcard srvcard">
+      <div><h3>${esc(v.name)}</h3><div class="host"><span class="ltr">${esc(v.host || new URL(v.url).hostname)}</span>${v.ip ? `<span class="ltr">${esc(v.ip)}</span>` : ''}</div>
+        <div class="state">${signal(v.ok || !v.checked, dot || 'none')}${state}</div></div>
       ${v.ok ? `<div class="figs"><div><span>${t('down')}</span><b>${R(v.rx_bps)}</b></div><div><span>${t('up')}</span><b>${R(v.tx_bps)}</b></div><div><span>${t('today')}</span><b>${B(v.today.rx + v.today.tx)}</b></div></div>
-        <dl class="kv"><dt>${t('srv_exits')}</dt><dd>${t('srv_of', v.exits_up, v.exits)}${(v.down || []).length ? ` <span class="bad-t ltr">${(v.down || []).map(esc).join(', ')}</span>` : ''}</dd>
-          <dt>${t('ports')}</dt><dd><span class="num">${v.ports}</span>${v.ports_closed ? ` <span class="faint">(${t('srv_closed_n', v.ports_closed)})</span>` : ''}</dd>
-          <dt>CPU · RAM</dt><dd class="num">${fmtN(v.cpu, 0)}% · ${mem}%</dd>
-          <dt>${t('version')}</dt><dd class="ltr">${esc(v.version)}${S.update?.latest && v.version !== S.update.latest ? ` <span class="tag warn">${t('srv_old')}</span>` : ''}</dd></dl>`
+        <dl class="kv"><div><dt>${t('srv_exits')}</dt><dd>${t('srv_of', v.exits_up, v.exits)}${(v.down || []).length ? ` <span class="bad-t ltr">${(v.down || []).map(esc).join(', ')}</span>` : ''}</dd></div>
+          <div><dt>${t('ports')}</dt><dd><span class="num">${v.ports}</span>${v.ports_closed ? ` <span class="faint">(${t('srv_closed_n', v.ports_closed)})</span>` : ''}</dd></div>
+          <div><dt>${t('cpu')}</dt><dd class="num">${fmtN(v.cpu, 0)}%</dd></div><div><dt>${t('memory')}</dt><dd class="num">${mem}%</dd></div>
+          <div><dt>${t('version')}</dt><dd class="ltr">${esc(v.version)}${S.update?.latest && v.version !== S.update.latest ? ` <span class="tag warn">${t('srv_old')}</span>` : ''}</dd></div></dl>`
         : `<p class="msg err" style="margin:0">${esc(v.error || '')}</p>`}
-      <div class="acts"><a class="btn sm" href="${esc(v.url)}" target="_blank" rel="noopener">${t('srv_open')}</a><span style="flex:1"></span>
+      <div class="acts"><a class="btn sm ghost" href="${esc(v.url)}" target="_blank" rel="noopener">${t('srv_open')}</a><span style="flex:1"></span>
         <button class="btn sm ghost danger" data-srm="${esc(v.name)}" aria-label="${t('remove')}">${icon('trash')}</button></div>
     </article>`;
   },
@@ -802,9 +808,8 @@ const Servers = {
     const l = Servers.list;
     const h = head(t('servers'), t('servers_sub'), `<button class="btn pri" id="addSrv">${icon('plus')}${t('add_server')}</button>`);
     if (!l) return h + `<div class="panel empty">${t('loading')}</div>`;
-    if (!l.length) return h + `<div class="panel empty"><h3>${t('srv_none_title')}</h3><div>${t('srv_none')}</div><button class="btn pri" id="addSrv2">${icon('plus')}${t('add_server')}</button></div>`;
-    const up = l.filter(v => v.ok).length;
-    return h + `<p class="mute" style="margin:-6px 0 16px">${t('srv_summary', up, l.length)}</p><div class="exits">${l.map(Servers.card).join('')}</div>`;
+    if (!l.length) return h + `<div class="panel empty">${art('servers')}<h3>${t('srv_none_title')}</h3><div>${t('srv_none')}</div><button class="btn pri" id="addSrv2">${icon('plus')}${t('add_server')}</button></div>`;
+    return h + `<div class="exits">${l.map(Servers.card).join('')}</div>`;
   },
   bind(root) {
     $$('#addSrv,#addSrv2', root).forEach(b => b.onclick = Servers.add);
@@ -838,12 +843,12 @@ const Logs = {
     if (Logs.follow) p.scrollTop = p.scrollHeight;
   },
   html() {
-    return head(t('logs'), t('logs_sub'), `<label style="display:flex;gap:8px;align-items:center"><button class="switch" role="switch" id="lfol" aria-checked="${Logs.follow}"></button>${t('follow')}</label><button class="btn" id="lref">${icon('restart')}${t('refresh')}</button>`) +
-      `<pre class="log" id="lg"></pre>`;
+    return head(t('logs'), '', `<button class="btn" id="lfol" role="switch" aria-checked="${Logs.follow}">${icon(Logs.follow ? 'pause' : 'play')}${t('follow')}</button><button class="btn" id="lref">${icon('restart')}${t('refresh')}</button>`) +
+      `<pre class="panel log" id="lg"></pre>`;
   },
   bind(root) {
     Logs.draw();
     $('#lref', root).onclick = Logs.load;
-    $('#lfol', root).onclick = e => { Logs.follow = !Logs.follow; e.currentTarget.setAttribute('aria-checked', Logs.follow); };
+    $('#lfol', root).onclick = e => { Logs.follow = !Logs.follow; e.currentTarget.setAttribute('aria-checked', Logs.follow); $('svg', e.currentTarget).outerHTML = icon(Logs.follow ? 'pause' : 'play'); };
   },
 };

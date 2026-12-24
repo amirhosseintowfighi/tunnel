@@ -145,6 +145,7 @@ func clientWire(c config.Carrier, host string) (dialer, error) {
 			if err != nil {
 				return nil, nil, err
 			}
+			ops.OnlyICMP(pc, c.ICMPID)
 			return &shim.Conn{PacketConn: pc, F: &facade.ICMP{ID: c.ICMPID}}, ra, nil
 		}, nil
 	}
@@ -524,6 +525,7 @@ func (x *exitServer) wire(ctx context.Context, sc config.ServerCarrier, part int
 	case "icmp":
 		pc, err = ops.ListenPacket("ip4:icmp", x.bind)
 		if err == nil {
+			ops.OnlyICMP(pc, sc.ICMPID)
 			pc = &shim.Conn{PacketConn: pc, F: &facade.ICMP{ID: sc.ICMPID}, Reply: true}
 		}
 	default:

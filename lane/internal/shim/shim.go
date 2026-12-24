@@ -6,7 +6,10 @@ package shim
 
 import (
 	"net"
+	"net/netip"
+	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"lane/internal/facade"
@@ -17,24 +20,63 @@ type Conn struct {
 	net.PacketConn
 	F     facade.Facade
 	Reply bool
+
+	once sync.Once
+	bc   BatchConn
+	mu   sync.Mutex // guards rx and next, used by ReadFrom
+	rx   Rx
+	next int
 }
 
-// bufs saves allocating (and clearing) 64 KB for every packet.
-var bufs = sync.Pool{New: func() any { b := make([]byte, 65536); return &b }}
+func (c *Conn) inner() BatchConn {
+	c.once.Do(func() { c.bc = Batched(c.PacketConn) })
+	return c.bc
+}
 
-func (c *Conn) ReadFrom(b []byte) (int, net.Addr, error) {
-	bp := bufs.Get().(*[]byte)
-	defer bufs.Put(bp)
-	buf := *bp
+// ReadBatch unwraps packets in place.
+func (c *Conn) ReadBatch(r *Rx) error {
 	for {
-		n, a, err := c.PacketConn.ReadFrom(buf)
-		if err != nil {
-			return 0, nil, err
+		if err := c.inner().ReadBatch(r); err != nil {
+			return err
 		}
-		if p, ok := c.F.Unwrap(buf[:n]); ok {
-			return copy(b, p), a, nil
+		n := 0
+		for i, b := range r.Pkts {
+			if p, ok := c.F.Unwrap(b); ok && len(p) > 0 {
+				r.Pkts[n], r.From[n] = p, r.From[i]
+				n++
+			}
+		}
+		if r.Pkts, r.From = r.Pkts[:n], r.From[:n]; n > 0 {
+			return nil
 		}
 	}
+}
+
+func (c *Conn) WriteBatch(pkts [][]byte, a net.Addr) error {
+	out := make([][]byte, len(pkts))
+	for i, p := range pkts {
+		w, err := c.F.Wrap(p, c.Reply)
+		if err != nil {
+			return err
+		}
+		out[i] = w
+	}
+	return c.inner().WriteBatch(out, a)
+}
+
+func (c *Conn) ReadFrom(b []byte) (int, net.Addr, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for c.next >= len(c.rx.Pkts) {
+		c.next = 0
+		if err := c.ReadBatch(&c.rx); err != nil {
+			c.rx.reset()
+			return 0, nil, err
+		}
+	}
+	p, f := c.rx.Pkts[c.next], c.rx.From[c.next]
+	c.next++
+	return copy(b, p), f.Addr, nil
 }
 
 func (c *Conn) WriteTo(b []byte, a net.Addr) (int, error) {
@@ -42,7 +84,7 @@ func (c *Conn) WriteTo(b []byte, a net.Addr) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	if _, err = c.PacketConn.WriteTo(w, a); err != nil {
+	if _, err = c.inner().WriteTo(w, a); err != nil {
 		return 0, err
 	}
 	return len(b), nil
@@ -50,31 +92,38 @@ func (c *Conn) WriteTo(b []byte, a net.Addr) (int, error) {
 
 // ---- Split ---------------------------------------------------------------
 
-type pkt struct {
-	b []byte
-	a net.Addr
+type portion struct {
+	pkts [][]byte
+	from []From
 }
 
 // Part is one branch of a split socket. Closing a part only detaches that
 // branch; the shared socket is closed by its owner.
 type Part struct {
-	s    *splitter
-	idx  int
-	in   chan pkt
-	done chan struct{}
-	once sync.Once
+	s      *splitter
+	idx    int
+	in     chan portion
+	queued atomic.Int64 // packets in in
+	done   chan struct{}
+	once   sync.Once
+
+	mu   sync.Mutex // guards cur and next, used by ReadFrom
+	cur  portion
+	next int
 }
 
 type splitter struct {
-	net.PacketConn
+	BatchConn
 	mu    sync.Mutex
 	parts []*Part
 	dead  bool // the shared socket failed or was closed
 }
 
 func (s *splitter) newPart(i int) *Part {
-	return &Part{s: s, idx: i, in: make(chan pkt, 4096), done: make(chan struct{})}
+	return &Part{s: s, idx: i, in: make(chan portion, partQueue), done: make(chan struct{})}
 }
+
+const partQueue = 8192 // packets waiting in one part
 
 // Reopen returns a fresh part for the same branch, for a carrier that starts
 // again on the shared socket. p stops receiving.
@@ -100,16 +149,15 @@ func (p *Part) Dead() bool {
 // SplitN routes each incoming packet to parts[classify(first byte)]; an
 // out-of-range index drops the packet. Writes go straight to the inner socket.
 func SplitN(pc net.PacketConn, n int, classify func(first byte) int) []*Part {
-	s := &splitter{PacketConn: pc}
+	s := &splitter{BatchConn: Batched(pc)}
 	for i := 0; i < n; i++ {
 		s.parts = append(s.parts, s.newPart(i))
 	}
 	out := append([]*Part(nil), s.parts...)
 	go func() {
-		buf := make([]byte, 65536)
+		var rx Rx
 		for {
-			k, a, err := pc.ReadFrom(buf)
-			if err != nil {
+			if err := s.ReadBatch(&rx); err != nil {
 				s.mu.Lock()
 				s.dead = true
 				for _, p := range s.parts {
@@ -118,19 +166,36 @@ func SplitN(pc net.PacketConn, n int, classify func(first byte) int) []*Part {
 				s.mu.Unlock()
 				return
 			}
-			if k == 0 {
-				continue
+			got := make([]portion, n)
+			size := make([]int, n)
+			which := make([]int, len(rx.Pkts))
+			for k, b := range rx.Pkts {
+				if which[k] = classify(b[0]); which[k] >= 0 && which[k] < n {
+					size[which[k]] += len(b)
+				}
 			}
-			i := classify(buf[0])
-			if i < 0 || i >= n {
-				continue
-			}
-			s.mu.Lock()
-			p := s.parts[i]
-			s.mu.Unlock()
-			select {
-			case p.in <- pkt{append([]byte(nil), buf[:k]...), a}:
-			default: // consumer absent or slow: drop
+			for i := range n {
+				if size[i] == 0 {
+					continue
+				}
+				mem := make([]byte, 0, size[i])
+				for k, b := range rx.Pkts {
+					if which[k] == i {
+						at := len(mem)
+						mem = append(mem, b...)
+						got[i].pkts = append(got[i].pkts, mem[at:len(mem):len(mem)])
+						got[i].from = append(got[i].from, rx.From[k])
+					}
+				}
+				s.mu.Lock()
+				p := s.parts[i]
+				s.mu.Unlock()
+				k := int64(len(got[i].pkts))
+				if p.queued.Add(k) > partQueue { // consumer absent or slow: drop
+					p.queued.Add(-k)
+					continue
+				}
+				p.in <- got[i]
 			}
 		}
 	}()
@@ -148,16 +213,47 @@ func Split(pc net.PacketConn, pred func(first byte) bool) (net.PacketConn, net.P
 	return p[0], p[1]
 }
 
-func (p *Part) ReadFrom(b []byte) (int, net.Addr, error) {
+func (p *Part) take() (portion, error) {
 	select {
 	case q, ok := <-p.in:
 		if !ok {
-			return 0, nil, net.ErrClosed
+			return q, net.ErrClosed
 		}
-		return copy(b, q.b), q.a, nil
+		p.queued.Add(-int64(len(q.pkts)))
+		return q, nil
 	case <-p.done:
-		return 0, nil, net.ErrClosed
+		return portion{}, net.ErrClosed
 	}
+}
+
+func (p *Part) ReadBatch(r *Rx) error {
+	q, err := p.take()
+	r.Pkts, r.From = q.pkts, q.from
+	return err
+}
+
+func (p *Part) WriteBatch(pkts [][]byte, a net.Addr) error {
+	select {
+	case <-p.done:
+		return net.ErrClosed
+	default:
+	}
+	return p.s.BatchConn.WriteBatch(pkts, a)
+}
+
+func (p *Part) ReadFrom(b []byte) (int, net.Addr, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.next >= len(p.cur.pkts) {
+		q, err := p.take()
+		if err != nil {
+			return 0, nil, err
+		}
+		p.cur, p.next = q, 0
+	}
+	i := p.next
+	p.next++
+	return copy(b, p.cur.pkts[i]), p.cur.from[i].Addr, nil
 }
 func (p *Part) WriteTo(b []byte, a net.Addr) (int, error) {
 	select {
@@ -165,102 +261,280 @@ func (p *Part) WriteTo(b []byte, a net.Addr) (int, error) {
 		return 0, net.ErrClosed
 	default:
 	}
-	return p.s.PacketConn.WriteTo(b, a)
+	return p.s.BatchConn.WriteTo(b, a)
 }
 func (p *Part) Close() error                       { p.once.Do(func() { close(p.done) }); return nil }
-func (p *Part) LocalAddr() net.Addr                { return p.s.PacketConn.LocalAddr() }
+func (p *Part) LocalAddr() net.Addr                { return p.s.BatchConn.LocalAddr() }
 func (p *Part) SetDeadline(t time.Time) error      { return nil }
 func (p *Part) SetReadDeadline(t time.Time) error  { return nil }
 func (p *Part) SetWriteDeadline(t time.Time) error { return nil }
 
-// ---- per-remote demultiplexer (dtlsnet.PacketListener) ---------------------
+// ---- per-remote demultiplexer ---------------------------------------------
 
-type Listener struct {
-	pc     net.PacketConn
-	mu     sync.Mutex
-	conns  map[string]*vconn
-	accept chan *vconn
-	done   chan struct{}
+// Sink takes the data packets of an established session off the reader, so
+// that they do not pass through the handshake library one by one.
+type Sink interface {
+	// Lane says which worker a packet belongs to; ok is false if the packet is
+	// not data.
+	Lane(p []byte) (lane int, ok bool)
+	// Give hands packets of one lane over. The sink holds rx until it is done.
+	Give(lane int, rx *Rx, pkts [][]byte)
 }
 
+// Listener gives every remote its own PacketConn.
+type Listener struct {
+	pc     BatchConn
+	mu     sync.Mutex
+	conns  map[netip.AddrPort]*Peer
+	accept chan *Peer
+	done   chan struct{}
+	only   *Peer // set on a client: everything comes from its server
+}
+
+const rxPool = 16 // half a megabyte each
+
 func NewListener(pc net.PacketConn) *Listener {
-	l := &Listener{pc: pc, conns: map[string]*vconn{}, accept: make(chan *vconn, 16), done: make(chan struct{})}
+	l := &Listener{pc: Batched(pc), conns: map[netip.AddrPort]*Peer{}, accept: make(chan *Peer, 16), done: make(chan struct{})}
 	go l.loop()
 	return l
 }
 
+// Dialed is the client side: one Peer that is the given server.
+func Dialed(pc net.PacketConn, a net.Addr) *Peer {
+	l := &Listener{pc: Batched(pc), conns: map[netip.AddrPort]*Peer{}, done: make(chan struct{})}
+	l.only = l.newPeer(From{KeyOf(a), a})
+	go l.loop()
+	return l.only
+}
+
+func (l *Listener) newPeer(f From) *Peer {
+	return &Peer{l: l, from: f, in: make(chan []byte, 4096), dead: make(chan struct{})}
+}
+
 func (l *Listener) loop() {
-	buf := make([]byte, 65536)
+	defer close(l.done)
+	pool := NewRxPool(rxPool)
+	const lanes = 16
+	var give [lanes][][]byte
 	for {
-		n, a, err := l.pc.ReadFrom(buf)
-		if err != nil {
-			close(l.done)
+		rx := pool.Get()
+		if err := l.pc.ReadBatch(rx); err != nil {
+			rx.Release()
 			return
 		}
-		k := a.String()
-		l.mu.Lock()
-		v := l.conns[k]
-		if v == nil {
-			v = &vconn{l: l, raddr: a, key: k, in: make(chan []byte, 4096), dead: make(chan struct{})}
-			l.conns[k] = v
-			select {
-			case l.accept <- v:
-			default:
-				delete(l.conns, k)
-				v = nil
+		var v *Peer
+		var s Sink
+		flush := func() {
+			for i, g := range give {
+				if len(g) > 0 {
+					rx.Hold(1)
+					s.Give(i, rx, g)
+					give[i] = nil
+				}
 			}
 		}
-		l.mu.Unlock()
-		if v != nil {
+		for i, b := range rx.Pkts {
+			if v == nil || v != l.only && v.from.Key != rx.From[i].Key {
+				if s != nil {
+					flush()
+				}
+				v, s = l.peer(rx.From[i], b), nil
+				if v == nil {
+					continue
+				}
+				if p := v.sink.Load(); p != nil {
+					s = *p
+				}
+			}
+			if s != nil {
+				if n, ok := s.Lane(b); ok {
+					if n < lanes {
+						give[n] = append(give[n], b)
+					}
+					continue
+				}
+				if t := l.restarted(v, b); t != nil {
+					select {
+					case t.in <- append([]byte(nil), b...):
+					default:
+					}
+					continue
+				}
+			}
 			select {
-			case v.in <- append([]byte(nil), buf[:n]...):
+			case v.in <- append([]byte(nil), b...):
 			default:
 			}
 		}
+		if s != nil {
+			flush()
+		}
+		rx.Release()
 	}
 }
 
-func (l *Listener) Accept() (net.PacketConn, net.Addr, error) {
+// isHello recognises an unencrypted DTLS ClientHello.
+func isHello(b []byte) bool {
+	return len(b) > 13 && b[0] == 22 && b[3] == 0 && b[4] == 0 && b[13] == 1
+}
+
+func (l *Listener) peer(f From, b []byte) *Peer {
+	if l.only != nil {
+		return l.only
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	v := l.conns[f.Key]
+	if v == nil {
+		if !isHello(b) { // left over from a session that is gone
+			return nil
+		}
+		v = l.newPeer(f)
+		select {
+		case l.accept <- v:
+			l.conns[f.Key] = v
+		default:
+			return nil
+		}
+	}
+	return v
+}
+
+// restarted returns the new session of a peer that started again from the same
+// address, or nil. The old session goes on until the new one is authenticated:
+// anyone can send a ClientHello with a forged source.
+func (l *Listener) restarted(v *Peer, b []byte) *Peer {
+	if l.only != nil {
+		return nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if v.next == nil && isHello(b) {
+		t := l.newPeer(v.from)
+		select {
+		case l.accept <- t:
+			v.next, t.prev = t, v
+		default:
+		}
+	}
+	return v.next
+}
+
+func (l *Listener) Accept() (*Peer, error) {
 	select {
 	case v := <-l.accept:
-		return v, v.raddr, nil
+		return v, nil
 	case <-l.done:
-		return nil, nil, net.ErrClosed
+		return nil, net.ErrClosed
 	}
 }
-func (l *Listener) Close() error   { return l.pc.Close() }
-func (l *Listener) Addr() net.Addr { return l.pc.LocalAddr() }
+func (l *Listener) Close() error { return l.pc.Close() }
 
-type vconn struct {
+// Peer is the socket as seen by the session with one remote.
+type Peer struct {
 	l      *Listener
-	raddr  net.Addr
-	key    string
+	from   From
 	in     chan []byte
 	closed sync.Once
 	dead   chan struct{}
+	sink   atomic.Pointer[Sink]
+
+	readEnd deadline
+
+	prev, next *Peer // guarded by l.mu, see restarted
 }
 
-func (v *vconn) ReadFrom(b []byte) (int, net.Addr, error) {
+// SetSink diverts data packets to s from now on.
+func (v *Peer) SetSink(s Sink) {
+	v.sink.Store(&s)
+	v.l.mu.Lock()
+	defer v.l.mu.Unlock()
+	if v.prev != nil { // authenticated: it takes the place of the old session
+		if v.l.conns[v.from.Key] == v.prev {
+			v.l.conns[v.from.Key] = v
+		}
+		v.prev.next, v.prev = nil, nil
+	}
+}
+
+func (v *Peer) RemoteAddr() net.Addr { return v.from.Addr }
+
+func (v *Peer) WriteBatch(pkts [][]byte) error { return v.l.pc.WriteBatch(pkts, v.from.Addr) }
+
+func (v *Peer) ReadFrom(b []byte) (int, net.Addr, error) {
 	select {
 	case p := <-v.in:
-		return copy(b, p), v.raddr, nil
+		return copy(b, p), v.from.Addr, nil
+	case <-v.readEnd.wait():
+		return 0, nil, os.ErrDeadlineExceeded
 	case <-v.dead:
 		return 0, nil, net.ErrClosed
 	case <-v.l.done:
 		return 0, nil, net.ErrClosed
 	}
 }
-func (v *vconn) WriteTo(b []byte, _ net.Addr) (int, error) { return v.l.pc.WriteTo(b, v.raddr) }
-func (v *vconn) Close() error {
+func (v *Peer) WriteTo(b []byte, _ net.Addr) (int, error) { return v.l.pc.WriteTo(b, v.from.Addr) }
+func (v *Peer) Close() error {
 	v.closed.Do(func() { close(v.dead) })
 	v.l.mu.Lock()
-	if v.l.conns[v.key] == v {
-		delete(v.l.conns, v.key)
+	if v.l.conns[v.from.Key] == v {
+		delete(v.l.conns, v.from.Key)
+		if v.next != nil {
+			v.l.conns[v.from.Key] = v.next
+			v.next.prev, v.next = nil, nil
+		}
+	}
+	if v.prev != nil {
+		v.prev.next, v.prev = nil, nil
 	}
 	v.l.mu.Unlock()
 	return nil
 }
-func (v *vconn) LocalAddr() net.Addr              { return v.l.pc.LocalAddr() }
-func (v *vconn) SetDeadline(time.Time) error      { return nil }
-func (v *vconn) SetReadDeadline(time.Time) error  { return nil }
-func (v *vconn) SetWriteDeadline(time.Time) error { return nil }
+func (v *Peer) LocalAddr() net.Addr { return v.l.pc.LocalAddr() }
+
+// The read deadline is how the handshake library cancels a read.
+func (v *Peer) SetReadDeadline(t time.Time) error { v.readEnd.set(t); return nil }
+func (v *Peer) SetDeadline(t time.Time) error     { return v.SetReadDeadline(t) }
+func (v *Peer) SetWriteDeadline(time.Time) error  { return nil } // a write does not wait
+
+// deadline has a channel that is closed once the time has come.
+type deadline struct {
+	mu    sync.Mutex
+	timer *time.Timer
+	ch    chan struct{}
+}
+
+func (d *deadline) wait() <-chan struct{} {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.ch == nil {
+		d.ch = make(chan struct{})
+	}
+	return d.ch
+}
+
+func (d *deadline) set(t time.Time) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.timer != nil && !d.timer.Stop() {
+		<-d.ch // it is just being closed
+	}
+	d.timer = nil
+	if d.ch == nil {
+		d.ch = make(chan struct{})
+	}
+	select {
+	case <-d.ch:
+		d.ch = make(chan struct{})
+	default:
+	}
+	if t.IsZero() {
+		return
+	}
+	if left := time.Until(t); left > 0 {
+		ch := d.ch
+		d.timer = time.AfterFunc(left, func() { close(ch) })
+		return
+	}
+	close(d.ch)
+}

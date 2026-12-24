@@ -2,10 +2,13 @@ package rakhsh
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/tls"
 	"net"
 	"path/filepath"
+	"runtime"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -122,6 +125,96 @@ func TestWrongPinRejected(t *testing.T) {
 	case <-sd.out:
 		t.Fatal("unauthorised client got through")
 	case <-time.After(4 * time.Second):
+	}
+}
+
+// mute loses everything it is told to send once it is off.
+type mute struct {
+	net.PacketConn
+	off *atomic.Bool
+}
+
+func (m mute) WriteTo(b []byte, a net.Addr) (int, error) {
+	if m.off.Load() {
+		return len(b), nil
+	}
+	return m.PacketConn.WriteTo(b, a)
+}
+
+// An entry that crashed says no goodbye. When it comes back from the same
+// address (as over ICMP and raw TCP), it must not have to wait until the exit
+// gives up the old session.
+func TestCrashedPeerComesBackAtOnce(t *testing.T) {
+	d := t.TempDir()
+	sp, _ := GenCert(filepath.Join(d, "s"))
+	cp, _ := GenCert(filepath.Join(d, "c"))
+	sc, _ := tls.LoadX509KeyPair(filepath.Join(d, "s.crt"), filepath.Join(d, "s.key"))
+	cc, _ := tls.LoadX509KeyPair(filepath.Join(d, "c.crt"), filepath.Join(d, "c.key"))
+	sw, _ := net.ListenPacket("udp", "127.0.0.1:0")
+	sd := nd()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	go RunServer(ctx, ServerOpts{Cert: sc, Allow: func(p string) bool { return p == cp }, Conn: sw, Dev: sd, Logf: quiet})
+	from := ""
+	for i := range 3 {
+		var off atomic.Bool
+		c, err := net.ListenPacket("udp", cmp.Or(from, "127.0.0.1:0"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		from = c.LocalAddr().String()
+		cd := nd()
+		cctx, crash := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			RunClient(cctx, ClientOpts{Cert: cc, ServerPin: sp, Dev: cd, Logf: quiet, Dial: func() (net.PacketConn, net.Addr, error) {
+				return mute{c, &off}, sw.LocalAddr(), nil
+			}})
+		}()
+		start, w := time.Now(), pkt(200, byte(i))
+		cd.in <- w
+		select {
+		case g := <-sd.out:
+			if !bytes.Equal(g, w) {
+				t.Fatal("mismatch")
+			}
+		case <-time.After(8 * time.Second):
+			t.Fatalf("start %d: nothing arrives", i+1)
+		}
+		t.Logf("start %d: up after %v", i+1, time.Since(start))
+		off.Store(true)
+		crash()
+		<-done
+	}
+}
+
+// A client whose packets all vanish must still stop at once, or its device is
+// not free for the next start.
+func TestStopWithoutAnswer(t *testing.T) {
+	d := t.TempDir()
+	GenCert(filepath.Join(d, "c"))
+	cc, _ := tls.LoadX509KeyPair(filepath.Join(d, "c.crt"), filepath.Join(d, "c.key"))
+	hole, _ := net.ListenPacket("udp", "127.0.0.1:0")
+	defer hole.Close()
+	for _, after := range []time.Duration{0, 300 * time.Millisecond, 1500 * time.Millisecond} {
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			RunClient(ctx, ClientOpts{Cert: cc, ServerPin: "x", Dev: nd(), Logf: quiet, Dial: func() (net.PacketConn, net.Addr, error) {
+				c, err := net.ListenPacket("udp", "127.0.0.1:0")
+				return c, hole.LocalAddr(), err
+			}})
+		}()
+		time.Sleep(after)
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			buf := make([]byte, 1<<16)
+			t.Fatalf("still running 3 s after the stop (stopped after %v)\n%s", after, buf[:runtime.Stack(buf, true)])
+		}
 	}
 }
 

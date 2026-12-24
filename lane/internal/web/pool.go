@@ -50,7 +50,7 @@ type Dialer func(context.Context) (net.Conn, *bufio.Reader, error)
 // KeepPool runs n connections side by side until ctx ends. member(i, dev) runs
 // connection i until it ends; it is called again after a pause.
 func KeepPool(ctx context.Context, n int, dev tun.Device, member func(i int, dev tun.Device)) {
-	dev = shared{dev, packetsOf(ctx, dev)}
+	dev = shared{dev, tun.Batches(ctx, dev)}
 	var wg sync.WaitGroup
 	for i := range n {
 		wg.Add(1)
@@ -122,7 +122,7 @@ type Pools struct {
 }
 
 func NewPools(ctx context.Context, dev tun.Device, opt PumpOpts) *Pools {
-	return &Pools{ctx: ctx, dev: shared{dev, packetsOf(ctx, dev)}, opt: opt}
+	return &Pools{ctx: ctx, dev: shared{dev, tun.Batches(ctx, dev)}, opt: opt}
 }
 
 // Join returns the context and the device of pool id, ending the pool before
@@ -176,31 +176,8 @@ func (p *Pools) Serve(c net.Conn, br *bufio.Reader) error {
 // queue.
 type shared struct {
 	tun.Device
-	ch <-chan []byte
+	ch <-chan *tun.Batch
 }
 
-func (s shared) Packets() <-chan []byte { return s.ch }
-
-// packetsOf returns the packet queue of dev, giving it a reader if it has none.
-func packetsOf(ctx context.Context, dev tun.Device) <-chan []byte {
-	if pk, ok := dev.(tun.Packeter); ok {
-		return pk.Packets()
-	}
-	ch := make(chan []byte, 64)
-	go func() {
-		defer close(ch)
-		buf := make([]byte, 65536)
-		for {
-			n, err := dev.Read(buf)
-			if err != nil {
-				return
-			}
-			select {
-			case ch <- append([]byte(nil), buf[:n]...):
-			case <-ctx.Done():
-				return
-			}
-		}
-	}()
-	return ch
-}
+func (s shared) Batches() <-chan *tun.Batch  { return s.ch }
+func (s shared) WriteBatch(p [][]byte) error { return tun.WriteBatch(s.Device, p) }

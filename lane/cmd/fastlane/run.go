@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"strings"
 	"syscall"
 	"time"
@@ -42,6 +43,13 @@ func cmdRun(args []string) {
 		if ch := ops.TuneNetwork(); len(ch) > 0 {
 			log.Printf("network tuning for long, lossy links: %s (disable with \"no_tune\": true)", strings.Join(ch, ", "))
 		}
+	}
+	// Little of the memory lives long: collect less often while there is room.
+	if os.Getenv("GOGC") == "" {
+		debug.SetGCPercent(400)
+	}
+	if os.Getenv("GOMEMLIMIT") == "" {
+		debug.SetMemoryLimit(ops.MemoryLimit())
 	}
 	raw.Cleanup() // rules of a run that was killed
 	switch f.Role {

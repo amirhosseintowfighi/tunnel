@@ -338,7 +338,8 @@ encrypted.
 
 **Network tuning (both servers):**
 * At startup FastLane raises the kernel's network limits for long, lossy links. It only ever raises values, never lowers them:
-  * socket buffers up to 16 MB, and 8 MB buffers on every tunnel socket;
+  * TCP buffers up to 64 MB per connection (less on servers with little memory), and 8 MB buffers on every tunnel socket;
+  * more memory for all TCP connections together (`tcp_mem`), up to a quarter of the RAM;
   * a larger packet backlog;
   * TCP MTU probing;
   * BBR congestion control with the `fq` qdisc, when the kernel has it.

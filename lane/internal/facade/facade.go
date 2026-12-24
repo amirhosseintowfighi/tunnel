@@ -7,18 +7,19 @@
 package facade
 
 import (
-	"crypto/rand"
+	"bytes"
 	"encoding/binary"
 	"errors"
+	mrand "math/rand/v2"
+	"strings"
 	"sync"
-
-	"golang.org/x/net/dns/dnsmessage"
+	"sync/atomic"
 )
 
 type Facade interface {
 	Name() string
 	// Wrap embeds payload in a protocol-valid datagram. reply is true for
-	// the server-to-client direction.
+	// the server-to-client direction. The result may be payload itself.
 	Wrap(payload []byte, reply bool) ([]byte, error)
 	// Unwrap extracts the payload, ok=false if pkt is not this facade.
 	Unwrap(pkt []byte) (payload []byte, ok bool)
@@ -29,7 +30,7 @@ type Facade interface {
 type Raw struct{}
 
 func (Raw) Name() string                          { return "udp" }
-func (Raw) Wrap(p []byte, _ bool) ([]byte, error) { return append([]byte(nil), p...), nil }
+func (Raw) Wrap(p []byte, _ bool) ([]byte, error) { return p, nil }
 func (Raw) Unwrap(p []byte) ([]byte, bool)        { return p, len(p) > 0 }
 
 // ---- DNS -----------------------------------------------------------------
@@ -49,17 +50,42 @@ var qnames = []string{
 type DNS struct {
 	mu     sync.Mutex
 	lastID uint16
-	lastQ  string
+	lastQ  []byte // as on the wire
 	have   bool
+	sent   atomic.Uint64
 }
 
 func (*DNS) Name() string { return "dns" }
 
-func rnd(n int) []byte { b := make([]byte, n); _, _ = rand.Read(b); return b }
+// nameRun is how many packets in a row ask for the same name. Names of
+// different length make packets of different length, which the kernel cannot
+// send in one go.
+const nameRun = 64
 
+var wireNames = func() (w [][]byte) {
+	for _, n := range qnames {
+		w = append(w, packName(n))
+	}
+	return
+}()
+
+func packName(n string) []byte {
+	var b []byte
+	for _, l := range strings.Split(strings.TrimSuffix(n, "."), ".") {
+		b = append(append(b, byte(len(l))), l...)
+	}
+	return append(b, 0)
+}
+
+// Wrap writes the message by hand: header, one question, for a reply one
+// answer, and the OPT record with the payload.
 func (d *DNS) Wrap(payload []byte, reply bool) ([]byte, error) {
-	id := binary.BigEndian.Uint16(rnd(2))
-	name := qnames[int(rnd(1)[0])%len(qnames)]
+	if len(payload) > 65000 {
+		return nil, ErrTooBig
+	}
+	r := mrand.Uint64() // ids and addresses are decoration, not secrets
+	id := uint16(r)
+	name := wireNames[d.sent.Add(1)/nameRun%uint64(len(wireNames))]
 	if reply {
 		d.mu.Lock()
 		if d.have {
@@ -67,91 +93,65 @@ func (d *DNS) Wrap(payload []byte, reply bool) ([]byte, error) {
 		}
 		d.mu.Unlock()
 	}
-	nm, err := dnsmessage.NewName(name)
-	if err != nil {
-		return nil, err
-	}
-	b := dnsmessage.NewBuilder(make([]byte, 0, 64+len(payload)), dnsmessage.Header{
-		ID: id, Response: reply, RecursionDesired: true, RecursionAvailable: reply,
-	})
-	b.EnableCompression()
-	if err = b.StartQuestions(); err != nil {
-		return nil, err
-	}
-	if err = b.Question(dnsmessage.Question{Name: nm, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET}); err != nil {
-		return nil, err
-	}
+	b := make([]byte, 0, 12+len(name)+4+16+11+4+len(payload))
+	b = binary.BigEndian.AppendUint16(b, id)
 	if reply {
-		if err = b.StartAnswers(); err != nil {
-			return nil, err
-		}
-		ip := rnd(4)
-		err = b.AResource(dnsmessage.ResourceHeader{Name: nm, Class: dnsmessage.ClassINET, TTL: 60},
-			dnsmessage.AResource{A: [4]byte{ip[0] | 1, ip[1], ip[2], ip[3]}})
-		if err != nil {
-			return nil, err
-		}
+		b = append(b, 0x81, 0x80, 0, 1, 0, 1, 0, 0, 0, 1) // QR RD RA; 1 question, 1 answer, 1 additional
+	} else {
+		b = append(b, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 1) // RD
 	}
-	if err = b.StartAdditionals(); err != nil {
-		return nil, err
+	b = append(append(b, name...), 0, 1, 0, 1)
+	if reply {
+		b = append(b, 0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, byte(r>>16)|1, byte(r>>24), byte(r>>32), byte(r>>40))
 	}
-	var h dnsmessage.ResourceHeader
-	h.Name = dnsmessage.MustNewName(".")
-	if err = h.SetEDNS0(1232, dnsmessage.RCodeSuccess, false); err != nil {
-		return nil, err
-	}
-	if err = b.OPTResource(h, dnsmessage.OPTResource{Options: []dnsmessage.Option{{Code: OptCode, Data: payload}}}); err != nil {
-		return nil, err
-	}
-	return b.Finish()
+	b = append(b, 0, 0, 41, 1232>>8, 1232&0xff, 0, 0, 0, 0)
+	b = binary.BigEndian.AppendUint16(b, uint16(4+len(payload)))
+	b = append(b, OptCode>>8, OptCode&0xff)
+	b = binary.BigEndian.AppendUint16(b, uint16(len(payload)))
+	return append(b, payload...), nil
 }
 
-func (d *DNS) Unwrap(pkt []byte) ([]byte, bool) {
-	var p dnsmessage.Parser
-	h, err := p.Start(pkt)
-	if err != nil {
+// Unwrap reads messages of the shape Wrap makes. Anything else is not ours.
+func (d *DNS) Unwrap(p []byte) ([]byte, bool) {
+	if len(p) < 12 || p[4] != 0 || p[5] != 1 || p[6] != 0 || p[7] > 1 || p[8] != 0 || p[9] != 0 || p[10] != 0 || p[11] != 1 {
 		return nil, false
 	}
-	q, err := p.Question()
-	if err != nil {
-		return nil, false
-	}
-	if err = p.SkipAllQuestions(); err != nil {
-		return nil, false
-	}
-	if err = p.SkipAllAnswers(); err != nil {
-		return nil, false
-	}
-	if err = p.SkipAllAuthorities(); err != nil {
-		return nil, false
-	}
-	for {
-		ah, err := p.AdditionalHeader()
-		if err != nil {
+	at := 12
+	for at < len(p) && p[at] != 0 {
+		if p[at] > 63 {
 			return nil, false
 		}
-		if ah.Type != dnsmessage.TypeOPT {
-			if p.SkipAdditional() != nil {
-				return nil, false
-			}
-			continue
-		}
-		opt, err := p.OPTResource()
-		if err != nil {
-			return nil, false
-		}
-		for _, o := range opt.Options {
-			if o.Code == OptCode {
-				if !h.Response {
-					d.mu.Lock()
-					d.lastID, d.lastQ, d.have = h.ID, q.Name.String(), true
-					d.mu.Unlock()
-				}
-				return o.Data, true
-			}
-		}
+		at += 1 + int(p[at])
+	}
+	at++ // the root label
+	if at-12 > 255 || at+4 > len(p) {
 		return nil, false
 	}
+	name := p[12:at]
+	at += 4
+	if p[7] == 1 { // the answer: compressed name, A record
+		if at+16 > len(p) || p[at] != 0xc0 || p[at+11] != 4 || p[at+10] != 0 {
+			return nil, false
+		}
+		at += 16
+	}
+	const opt = 11 + 4
+	if at+opt > len(p) || p[at] != 0 || p[at+1] != 0 || p[at+2] != 41 {
+		return nil, false
+	}
+	n := int(binary.BigEndian.Uint16(p[at+13:]))
+	if binary.BigEndian.Uint16(p[at+9:]) != uint16(4+n) || binary.BigEndian.Uint16(p[at+11:]) != OptCode || at+opt+n != len(p) {
+		return nil, false
+	}
+	if p[2]&0x80 == 0 { // a query: the reply repeats its id and name
+		id := binary.BigEndian.Uint16(p)
+		d.mu.Lock()
+		if d.lastID = id; !d.have || !bytes.Equal(d.lastQ, name) {
+			d.lastQ, d.have = bytes.Clone(name), true
+		}
+		d.mu.Unlock()
+	}
+	return p[at+opt:], true
 }
 
 var ErrTooBig = errors.New("payload too large for facade")
@@ -170,19 +170,7 @@ type ICMP struct {
 
 func (*ICMP) Name() string { return "icmp" }
 
-func icmpSum(b []byte) uint16 {
-	var s uint32
-	for i := 0; i+1 < len(b); i += 2 {
-		s += uint32(b[i])<<8 | uint32(b[i+1])
-	}
-	if len(b)%2 == 1 {
-		s += uint32(b[len(b)-1]) << 8
-	}
-	for s>>16 != 0 {
-		s = s&0xffff + s>>16
-	}
-	return ^uint16(s)
-}
+func icmpSum(b []byte) uint16 { return Checksum(b, 0) }
 
 func (c *ICMP) Wrap(p []byte, reply bool) ([]byte, error) {
 	c.mu.Lock()

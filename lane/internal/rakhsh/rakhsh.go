@@ -158,7 +158,8 @@ func RunClient(ctx context.Context, o ClientOpts) error {
 				return err
 			}
 			defer w.Close()
-			dc, err := dtls.Client(w, addr, cfg)
+			peer := shim.Dialed(w, addr)
+			dc, err := dtls.Client(peer, addr, cfg)
 			if err != nil {
 				return err
 			}
@@ -170,8 +171,12 @@ func RunClient(ctx context.Context, o ClientOpts) error {
 				return err
 			}
 			if isDatagram(dc) {
+				s, err := newSession(dc, peer, o.Dev, true)
+				if err != nil {
+					return err
+				}
 				o.Logf("session up (DTLS + FEC, datagrams)")
-				return datagrams(ctx, dc, o.Dev)
+				return s.run(ctx, dc)
 			}
 			ks, err := kcp.NewConn3(1, addr, nil, DataShards, ParityShards, pc{dc, addr})
 			if err != nil {
@@ -203,33 +208,32 @@ type ServerOpts struct {
 
 // RunServer accepts DTLS peers whose cert pin Allow approves; the latest peer wins.
 func RunServer(ctx context.Context, o ServerOpts) error {
-	l, err := dtls.NewListener(shim.NewListener(o.Conn), &dtls.Config{
+	cfg := &dtls.Config{
 		Certificates: []tls.Certificate{o.Cert}, ClientAuth: dtls.RequireAnyClientCert,
 		VerifyPeerCertificate: pinCheck(o.Allow), ExtendedMasterSecret: dtls.RequireExtendedMasterSecret,
 		SupportedProtocols: protocols(o.old), ReplayProtectionWindow: replayWindow,
-	})
-	if err != nil {
-		return err
 	}
+	l := shim.NewListener(o.Conn)
 	go func() { <-ctx.Done(); l.Close() }()
 	var cancelPrev context.CancelFunc
 	var mu sync.Mutex
 	for {
-		c, err := l.Accept()
+		peer, err := l.Accept()
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			// a failed handshake from a stranger is not fatal
-			if errors.Is(err, net.ErrClosed) {
-				return err
-			}
-			continue
+			return err
 		}
 		go func() {
-			ra := c.RemoteAddr()
+			ra := peer.RemoteAddr()
+			defer peer.Close()
+			c, err := dtls.Server(peer, ra, cfg)
+			if err != nil { // a failed handshake from a stranger is not fatal
+				return
+			}
 			hctx, hc := context.WithTimeout(ctx, 15*time.Second)
-			err := c.(*dtls.Conn).HandshakeContext(hctx)
+			err = c.HandshakeContext(hctx)
 			hc()
 			if err != nil {
 				c.Close()
@@ -245,13 +249,18 @@ func RunServer(ctx context.Context, o ServerOpts) error {
 				cancelPrev = cancel
 				return cctx
 			}
-			if isDatagram(c.(*dtls.Conn)) {
+			if isDatagram(c) {
 				defer c.Close()
+				s, err := newSession(c, peer, o.Dev, false)
+				if err != nil {
+					o.Logf("session failed: %v", err)
+					return
+				}
 				o.Logf("session up from %s", ra)
 				if o.OnUp != nil {
 					o.OnUp()
 				}
-				err := datagrams(newest(), c, o.Dev)
+				err = s.run(newest(), c)
 				o.Logf("session ended: %v", err)
 				return
 			}

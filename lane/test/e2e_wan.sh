@@ -27,8 +27,8 @@ P
 mkdir -p /etc/netns/lsrv; echo "10.0.1.2 www.microsoft.com" > /etc/netns/lsrv/hosts
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout $T/k.pem -out $T/c.pem -days 2 -subj /CN=www.microsoft.com -addext subjectAltName=DNS:www.microsoft.com 2>/dev/null
 ip netns exec lcli openssl s_server -accept 10.0.1.2:443 -cert $T/c.pem -key $T/k.pem -tls1_3 -alpn h2,http/1.1 -www -quiet >/dev/null 2>&1 &
-# like systemd-resolved on a stock Ubuntu
-ip netns exec lsrv python3 -c "
+# like systemd-resolved on a stock Ubuntu (PORT53=free: without it)
+[ "${PORT53:-}" = free ] || ip netns exec lsrv python3 -c "
 import socket,time
 s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.bind(('127.0.0.53',53)); time.sleep(600)" & RES=$!
 ip netns exec lsrv $BIN run -c $T/exit.json > $T/exit.log 2>&1 &

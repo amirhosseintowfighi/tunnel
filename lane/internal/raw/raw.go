@@ -29,12 +29,14 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/net/bpf"
+	"golang.org/x/net/ipv4"
 	"golang.org/x/sys/unix"
 
+	"lane/internal/facade"
 	"lane/internal/ops"
+	"lane/internal/shim"
 )
-
-func atomicInc(p *uint32) uint32 { return atomic.AddUint32(p, 1) }
 
 // Mode selects the on-wire shape.
 type Mode int
@@ -72,6 +74,10 @@ type Conn struct {
 	peer     peerAddr
 	seq, ack uint32
 	mu       sync.Mutex
+
+	in, out   *ipv4.PacketConn // the same sockets, for batches
+	inC, outC net.PacketConn
+	dst       *net.IPAddr
 }
 
 func proto(m Mode) int {
@@ -121,11 +127,29 @@ func Open(cfg Config) (*Conn, error) {
 		rf.Close()
 		return nil, err
 	}
-	return &Conn{cfg: cfg, send: sf, recv: rf, sendRC: rc, peer: peerAddr{cfg.PeerReal.String()}, seq: 1}, nil
+	c := &Conn{cfg: cfg, send: sf, recv: rf, sendRC: rc, peer: peerAddr{cfg.PeerReal.String()}, seq: 1,
+		dst: &net.IPAddr{IP: cfg.PeerReal.AsSlice()}}
+	if c.inC, err = net.FilePacketConn(rf); err == nil {
+		c.outC, err = net.FilePacketConn(sf)
+	}
+	if err != nil {
+		c.Close()
+		return nil, err
+	}
+	c.in, c.out = ipv4.NewPacketConn(c.inC), ipv4.NewPacketConn(c.outC)
+	if f, err := filter(cfg); err == nil {
+		c.in.SetBPF(f) // best effort: match checks again
+	}
+	return c, nil
 }
 
 // Close releases the sockets; a pending ReadFrom returns net.ErrClosed.
 func (c *Conn) Close() error {
+	for _, x := range []net.PacketConn{c.inC, c.outC} {
+		if x != nil {
+			x.Close()
+		}
+	}
 	c.send.Close()
 	return c.recv.Close()
 }
@@ -136,26 +160,71 @@ func (c *Conn) SetDeadline(t time.Time) error      { return c.SetReadDeadline(t)
 
 func (c *Conn) SetReadDeadline(t time.Time) error { return c.recv.SetReadDeadline(t) }
 
-// WriteTo crafts one packet carrying b. addr is ignored: the peer is fixed.
-func (c *Conn) WriteTo(b []byte, _ net.Addr) (int, error) {
+// filter makes the kernel drop what is not ours. A raw socket otherwise gets a
+// copy of all TCP (or UDP, ICMP) traffic of the server.
+func filter(cfg Config) ([]bpf.RawInstruction, error) {
+	src := cfg.PeerReal
+	if cfg.Mode != TCP {
+		src = cfg.PeerSpoof
+	}
+	off, val := uint32(0), uint32(cfg.PeerPort)<<16|uint32(cfg.LocalPort) // source and destination port
+	size := 4
+	if cfg.Mode == SpoofICMP {
+		off, val, size = 4, uint32(cfg.ICMPID), 2
+	}
+	a := src.As4()
+	return bpf.Assemble([]bpf.Instruction{
+		bpf.LoadAbsolute{Off: 12, Size: 4},
+		bpf.JumpIf{Cond: bpf.JumpEqual, Val: binary.BigEndian.Uint32(a[:]), SkipFalse: 4},
+		bpf.LoadMemShift{Off: 0},
+		bpf.LoadIndirect{Off: off, Size: size},
+		bpf.JumpIf{Cond: bpf.JumpEqual, Val: val, SkipFalse: 1},
+		bpf.RetConstant{Val: 0xffff},
+		bpf.RetConstant{Val: 0},
+	})
+}
+
+// headers is the room in front of the payload.
+const headers = 40
+
+// craft makes the packet that carries b, in the memory of buf if it is enough.
+func (c *Conn) craft(buf, b []byte) []byte {
 	src := c.cfg.LocalReal
-	if c.cfg.Mode == SpoofUDP || c.cfg.Mode == SpoofICMP {
+	if c.cfg.Mode != TCP {
 		src = c.cfg.LocalSpoof
 	}
-	var pkt []byte
+	l4, proto := 8, proto(c.cfg.Mode)
+	if c.cfg.Mode == TCP {
+		l4 = 20
+	}
+	total := 20 + l4 + len(b)
+	if cap(buf) < total {
+		buf = make([]byte, total)
+	}
+	p := buf[:total]
+	clear(p[:20+l4])
+	copy(p[20+l4:], b)
+	seg := p[20:]
 	switch c.cfg.Mode {
 	case TCP:
 		c.mu.Lock()
-		seq := c.seq
+		seq, ack := c.seq, c.ack
 		c.seq += uint32(len(b))
-		ack := c.ack
 		c.mu.Unlock()
-		pkt = buildIPv4(src, c.cfg.PeerReal, unix.IPPROTO_TCP, tcpSegment(src, c.cfg.PeerReal, c.cfg.LocalPort, c.cfg.PeerPort, seq, ack, b))
+		putTCP(seg, c.cfg.LocalPort, c.cfg.PeerPort, seq, ack)
 	case SpoofUDP:
-		pkt = buildIPv4(src, c.cfg.PeerReal, unix.IPPROTO_UDP, udpDatagram(src, c.cfg.PeerReal, c.cfg.LocalPort, c.cfg.PeerPort, b))
+		putUDP(seg, c.cfg.LocalPort, c.cfg.PeerPort)
 	case SpoofICMP:
-		pkt = buildIPv4(src, c.cfg.PeerReal, unix.IPPROTO_ICMP, icmpEcho(c.cfg.ICMPID, b))
+		putICMP(seg, c.cfg.ICMPID)
 	}
+	setL4Checksum(src, c.cfg.PeerReal, proto, seg)
+	putIPv4(p, src, c.cfg.PeerReal, proto)
+	return p
+}
+
+// WriteTo crafts one packet carrying b. addr is ignored: the peer is fixed.
+func (c *Conn) WriteTo(b []byte, _ net.Addr) (int, error) {
+	pkt := c.craft(nil, b)
 	da := &unix.SockaddrInet4{Addr: c.cfg.PeerReal.As4()}
 	var serr error
 	err := c.sendRC.Write(func(fd uintptr) bool {
@@ -169,6 +238,56 @@ func (c *Conn) WriteTo(b []byte, _ net.Addr) (int, error) {
 		return 0, serr
 	}
 	return len(b), nil
+}
+
+type txBatch struct {
+	mem  [128][]byte
+	msgs [128]ipv4.Message
+}
+
+var txBatches = sync.Pool{New: func() any { return &txBatch{} }}
+
+// WriteBatch is WriteTo for many packets at a time.
+func (c *Conn) WriteBatch(pkts [][]byte, _ net.Addr) error {
+	t := txBatches.Get().(*txBatch)
+	defer txBatches.Put(t)
+	for len(pkts) > 0 {
+		n := min(len(pkts), len(t.msgs))
+		for i, b := range pkts[:n] {
+			if cap(t.mem[i]) < headers+len(b) {
+				t.mem[i] = make([]byte, max(2048, headers+len(b)))
+			}
+			t.msgs[i] = ipv4.Message{Buffers: [][]byte{c.craft(t.mem[i], b)}, Addr: c.dst}
+		}
+		for sent := 0; sent < n; {
+			k, err := c.out.WriteBatch(t.msgs[sent:n], 0)
+			if err != nil {
+				return err
+			}
+			sent += k
+		}
+		pkts = pkts[n:]
+	}
+	return nil
+}
+
+// ReadBatch is ReadFrom for many packets at a time.
+func (c *Conn) ReadBatch(r *shim.Rx) error {
+	for {
+		if err := r.Recv(c.in); err != nil {
+			return err
+		}
+		n := 0
+		for _, p := range r.Pkts {
+			if b, ok := c.match(p); ok && len(b) > 0 {
+				r.Pkts[n], r.From[n] = b, shim.From{Addr: c.peer}
+				n++
+			}
+		}
+		if r.Pkts, r.From = r.Pkts[:n], r.From[:n]; n > 0 {
+			return nil
+		}
+	}
 }
 
 // ReadFrom returns the payload of the next matching packet.
@@ -263,72 +382,26 @@ func (c *Conn) match(ip []byte) ([]byte, bool) {
 
 // ---- header construction -------------------------------------------------
 
-func checksum(b []byte) uint16 {
-	var s uint32
-	for i := 0; i+1 < len(b); i += 2 {
-		s += uint32(b[i])<<8 | uint32(b[i+1])
-	}
-	if len(b)%2 == 1 {
-		s += uint32(b[len(b)-1]) << 8
-	}
-	for s>>16 != 0 {
-		s = (s & 0xffff) + (s >> 16)
-	}
-	return ^uint16(s)
+// The put functions write a header in front of the payload that is already in
+// place; the rest of the header must be zero.
+
+var ipID atomic.Uint32
+
+func putIPv4(p []byte, src, dst netip.Addr, proto int) {
+	p[0] = 0x45
+	binary.BigEndian.PutUint16(p[2:], uint16(len(p)))
+	binary.BigEndian.PutUint16(p[4:], uint16(ipID.Add(1)))
+	p[8] = 64 // TTL
+	p[9] = byte(proto)
+	s, d := src.As4(), dst.As4()
+	copy(p[12:16], s[:])
+	copy(p[16:20], d[:])
+	// The kernel (with IP_HDRINCL) recomputes the checksum on some systems; a
+	// correct header is safe either way.
+	binary.BigEndian.PutUint16(p[10:], facade.Checksum(p[:20], 0))
 }
 
-var ipID uint32
-
-func buildIPv4(src, dst netip.Addr, proto int, payload []byte) []byte {
-	total := 20 + len(payload)
-	h := make([]byte, total)
-	h[0] = 0x45
-	binary.BigEndian.PutUint16(h[2:], uint16(total))
-	id := uint16(atomicInc(&ipID))
-	binary.BigEndian.PutUint16(h[4:], id)
-	h[8] = 64 // TTL
-	h[9] = byte(proto)
-	copy(h[12:16], src.AsSlice())
-	copy(h[16:20], dst.AsSlice())
-	binary.BigEndian.PutUint16(h[10:], checksum(h[:20]))
-	copy(h[20:], payload)
-	// The kernel (with IP_HDRINCL) recomputes the IP checksum and byte order of
-	// length/id on some systems; leaving a correct header is safe either way.
-	return h
-}
-
-func pseudoSum(src, dst netip.Addr, proto int, l4 []byte) uint32 {
-	var ph [12]byte
-	copy(ph[0:4], src.AsSlice())
-	copy(ph[4:8], dst.AsSlice())
-	ph[9] = byte(proto)
-	binary.BigEndian.PutUint16(ph[10:], uint16(len(l4)))
-	var s uint32
-	for i := 0; i < 12; i += 2 {
-		s += uint32(ph[i])<<8 | uint32(ph[i+1])
-	}
-	return s
-}
-
-func fold(s uint32) uint16 {
-	for s>>16 != 0 {
-		s = (s & 0xffff) + (s >> 16)
-	}
-	return ^uint16(s)
-}
-
-func sumBytes(s uint32, b []byte) uint32 {
-	for i := 0; i+1 < len(b); i += 2 {
-		s += uint32(b[i])<<8 | uint32(b[i+1])
-	}
-	if len(b)%2 == 1 {
-		s += uint32(b[len(b)-1]) << 8
-	}
-	return s
-}
-
-func tcpSegment(src, dst netip.Addr, sport, dport uint16, seq, ack uint32, data []byte) []byte {
-	seg := make([]byte, 20+len(data))
+func putTCP(seg []byte, sport, dport uint16, seq, ack uint32) {
 	binary.BigEndian.PutUint16(seg[0:], sport)
 	binary.BigEndian.PutUint16(seg[2:], dport)
 	binary.BigEndian.PutUint32(seg[4:], seq)
@@ -336,30 +409,75 @@ func tcpSegment(src, dst netip.Addr, sport, dport uint16, seq, ack uint32, data 
 	seg[12] = 5 << 4                             // data offset 5 words
 	seg[13] = 0x18                               // PSH|ACK
 	binary.BigEndian.PutUint16(seg[14:], 0xffff) // window
+}
+
+func putUDP(d []byte, sport, dport uint16) {
+	binary.BigEndian.PutUint16(d[0:], sport)
+	binary.BigEndian.PutUint16(d[2:], dport)
+	binary.BigEndian.PutUint16(d[4:], uint16(len(d)))
+}
+
+func putICMP(m []byte, id uint16) {
+	m[0] = 8 // echo request
+	binary.BigEndian.PutUint16(m[4:], id)
+}
+
+// l4Sum is the checksum of a segment including, except for ICMP, the pseudo
+// header.
+func l4Sum(src, dst netip.Addr, proto int, l4 []byte) uint16 {
+	var ps uint32
+	if proto != unix.IPPROTO_ICMP {
+		for _, a := range [2]netip.Addr{src, dst} {
+			b := a.As4()
+			ps += uint32(binary.BigEndian.Uint16(b[0:])) + uint32(binary.BigEndian.Uint16(b[2:]))
+		}
+		ps += uint32(proto) + uint32(len(l4))
+	}
+	return facade.Checksum(l4, ps)
+}
+
+func setL4Checksum(src, dst netip.Addr, proto int, l4 []byte) {
+	cs := l4Sum(src, dst, proto, l4)
+	switch proto {
+	case unix.IPPROTO_TCP:
+		binary.BigEndian.PutUint16(l4[16:], cs)
+	case unix.IPPROTO_UDP:
+		if cs == 0 {
+			cs = 0xffff
+		}
+		binary.BigEndian.PutUint16(l4[6:], cs)
+	case unix.IPPROTO_ICMP:
+		binary.BigEndian.PutUint16(l4[2:], cs)
+	}
+}
+
+func buildIPv4(src, dst netip.Addr, proto int, payload []byte) []byte {
+	p := make([]byte, 20+len(payload))
+	copy(p[20:], payload)
+	putIPv4(p, src, dst, proto)
+	return p
+}
+
+func tcpSegment(src, dst netip.Addr, sport, dport uint16, seq, ack uint32, data []byte) []byte {
+	seg := make([]byte, 20+len(data))
 	copy(seg[20:], data)
-	binary.BigEndian.PutUint16(seg[16:], fold(sumBytes(pseudoSum(src, dst, unix.IPPROTO_TCP, seg), seg)))
+	putTCP(seg, sport, dport, seq, ack)
+	setL4Checksum(src, dst, unix.IPPROTO_TCP, seg)
 	return seg
 }
 
 func udpDatagram(src, dst netip.Addr, sport, dport uint16, data []byte) []byte {
 	d := make([]byte, 8+len(data))
-	binary.BigEndian.PutUint16(d[0:], sport)
-	binary.BigEndian.PutUint16(d[2:], dport)
-	binary.BigEndian.PutUint16(d[4:], uint16(len(d)))
 	copy(d[8:], data)
-	cs := fold(sumBytes(pseudoSum(src, dst, unix.IPPROTO_UDP, d), d))
-	if cs == 0 {
-		cs = 0xffff
-	}
-	binary.BigEndian.PutUint16(d[6:], cs)
+	putUDP(d, sport, dport)
+	setL4Checksum(src, dst, unix.IPPROTO_UDP, d)
 	return d
 }
 
 func icmpEcho(id uint16, data []byte) []byte {
 	m := make([]byte, 8+len(data))
-	m[0] = 8 // echo request
-	binary.BigEndian.PutUint16(m[4:], id)
 	copy(m[8:], data)
-	binary.BigEndian.PutUint16(m[2:], checksum(m))
+	putICMP(m, id)
+	setL4Checksum(netip.Addr{}, netip.Addr{}, unix.IPPROTO_ICMP, m)
 	return m
 }

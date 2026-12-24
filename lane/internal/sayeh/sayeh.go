@@ -29,6 +29,8 @@ import (
 	"golang.zx2c4.com/wireguard/conn"
 	"golang.zx2c4.com/wireguard/device"
 	"golang.zx2c4.com/wireguard/tun"
+
+	"lane/internal/shim"
 )
 
 type Params struct {
@@ -99,6 +101,10 @@ func (p Params) encode(b []byte) []byte {
 	default:
 		return b
 	}
+	if t == device.MessageTransportType { // in place: the buffer is ours to change
+		binary.LittleEndian.PutUint32(b, h)
+		return b
+	}
 	out := make([]byte, pad+len(b))
 	if pad > 0 {
 		rand.Read(out[:pad])
@@ -161,19 +167,7 @@ type Bind struct {
 	ToAddr func(netip.AddrPort) net.Addr
 
 	mu sync.Mutex
-	pc net.PacketConn
-}
-
-func toAP(a net.Addr) netip.AddrPort {
-	switch v := a.(type) {
-	case *net.UDPAddr:
-		return v.AddrPort()
-	case *net.IPAddr:
-		ip, _ := netip.AddrFromSlice(v.IP)
-		return netip.AddrPortFrom(ip.Unmap(), 1)
-	}
-	ap, _ := netip.ParseAddrPort(a.String())
-	return ap
+	pc shim.BatchConn
 }
 
 func (b *Bind) Open(uint16) ([]conn.ReceiveFunc, uint16, error) {
@@ -186,22 +180,38 @@ func (b *Bind) Open(uint16) ([]conn.ReceiveFunc, uint16, error) {
 	if err != nil {
 		return nil, 0, err
 	}
-	b.pc = pc
-	buf := make([]byte, 65536) // wireguard-go calls recv from one goroutine
+	b.pc = shim.Batched(pc)
+	var rx shim.Rx // wireguard-go calls recv from one goroutine
+	next := 0
+	var last *endpoint
+	bc := b.pc
 	recv := func(packets [][]byte, sizes []int, eps []conn.Endpoint) (int, error) {
-		for {
-			n, a, err := pc.ReadFrom(buf)
-			if err != nil {
-				return 0, net.ErrClosed
+		n := 0
+		for n == 0 {
+			if next >= len(rx.Pkts) {
+				next = 0
+				if err := bc.ReadBatch(&rx); err != nil {
+					return 0, net.ErrClosed
+				}
 			}
-			m := b.P.decode(buf[:n])
-			if m == nil {
-				continue
+			for next < len(rx.Pkts) && n < len(packets) {
+				m, f := b.P.decode(rx.Pkts[next]), rx.From[next]
+				next++
+				if m == nil {
+					continue
+				}
+				if last == nil || last.ap != f.Key {
+					ap := f.Key
+					if !ap.IsValid() { // a wire with one fixed peer
+						ap = netip.AddrPortFrom(netip.IPv4Unspecified(), 1)
+					}
+					last = &endpoint{ap: ap, addr: f.Addr}
+				}
+				sizes[n], eps[n] = copy(packets[n], m), last
+				n++
 			}
-			sizes[0] = copy(packets[0], m)
-			eps[0] = &endpoint{ap: toAP(a), addr: a}
-			return 1, nil
 		}
+		return n, nil
 	}
 	port := uint16(0)
 	if u, ok := pc.LocalAddr().(*net.UDPAddr); ok {
@@ -222,7 +232,7 @@ func (b *Bind) Close() error {
 }
 
 func (b *Bind) SetMark(uint32) error { return nil }
-func (b *Bind) BatchSize() int       { return 1 }
+func (b *Bind) BatchSize() int       { return conn.IdealBatchSize }
 
 func (b *Bind) ParseEndpoint(s string) (conn.Endpoint, error) {
 	ap, err := netip.ParseAddrPort(s)
@@ -243,9 +253,10 @@ func (b *Bind) Send(bufs [][]byte, ep conn.Endpoint) error {
 	if !ok {
 		return errors.New("foreign endpoint")
 	}
-	for _, m := range bufs {
+	out := make([][]byte, len(bufs))
+	for i, m := range bufs {
 		if len(m) >= 4 && binary.LittleEndian.Uint32(m) == device.MessageInitiationType {
-			for i := 0; i < b.P.Jc; i++ { // junk burst before each handshake
+			for range b.P.Jc { // junk burst before each handshake
 				n := b.P.Jmin
 				if b.P.Jmax > b.P.Jmin {
 					n += mrand.IntN(b.P.Jmax - b.P.Jmin + 1)
@@ -256,11 +267,9 @@ func (b *Bind) Send(bufs [][]byte, ep conn.Endpoint) error {
 				pc.WriteTo(j, e.addr)
 			}
 		}
-		if _, err := pc.WriteTo(b.P.encode(m), e.addr); err != nil {
-			return err
-		}
+		out[i] = b.P.encode(m)
 	}
-	return nil
+	return pc.WriteBatch(out, e.addr)
 }
 
 // ---- keys and device ----------------------------------------------------

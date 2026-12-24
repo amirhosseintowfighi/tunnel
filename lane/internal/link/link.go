@@ -6,11 +6,12 @@ package link
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/binary"
 	"errors"
 	"log"
+	mrand "math/rand/v2"
 	"net"
+	"runtime"
 	"sync"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 
 	"lane/internal/facade"
 	"lane/internal/secure"
+	"lane/internal/shim"
 	"lane/internal/tun"
 )
 
@@ -62,6 +64,8 @@ type Link struct {
 
 	// stats
 	TxPkts, RxPkts uint64
+
+	conn shim.BatchConn
 }
 
 func New(c Config) *Link {
@@ -77,7 +81,7 @@ func New(c Config) *Link {
 	if c.Logf == nil {
 		c.Logf = log.Printf
 	}
-	return &Link{c: c, pend: map[int]*secure.Initiator{}}
+	return &Link{c: c, conn: shim.Batched(c.Conn), pend: map[int]*secure.Initiator{}}
 }
 
 // Facade reports the facade currently in use ("" before handshake).
@@ -121,7 +125,7 @@ func (l *Link) send(f facade.Facade, to net.Addr, tag byte, body []byte, reply b
 	if err != nil {
 		return err
 	}
-	_, err = l.c.Conn.WriteTo(w, to)
+	_, err = l.conn.WriteTo(w, to)
 	return err
 }
 
@@ -169,56 +173,126 @@ func (l *Link) timers(ctx context.Context) {
 	}
 }
 
+// parallel calls f(from, to) on parts of [0,n), each on a processor of its own.
+func parallel(n int, f func(from, to int)) {
+	const least = 16 // packets worth handing to another processor
+	k := min(runtime.GOMAXPROCS(0), 8, n/least)
+	if k <= 1 {
+		f(0, n)
+		return
+	}
+	var wg sync.WaitGroup
+	for i := 1; i < k; i++ {
+		wg.Add(1)
+		go func() { defer wg.Done(); f(i*n/k, (i+1)*n/k) }()
+	}
+	f(0, n/k)
+	wg.Wait()
+}
+
 func (l *Link) sendData(sess *secure.Session, f facade.Facade, to net.Addr, kind byte, ip []byte) {
-	pad := 0
-	if l.c.MaxPad > 0 {
-		var r [2]byte
-		rand.Read(r[:])
-		pad = int(binary.BigEndian.Uint16(r[:])) % (l.c.MaxPad + 1)
-	}
-	pt := make([]byte, 1+len(ip)+pad)
-	pt[0] = kind
-	copy(pt[1:], ip)
-	if pad > 0 {
-		rand.Read(pt[1+len(ip):])
-	}
-	if err := l.send(f, to, tagData, sess.Seal(pt), l.c.Server); err == nil {
-		l.mu.Lock()
-		l.TxPkts++
-		l.mu.Unlock()
+	if w, err := l.seal(nil, sess, f, kind, ip, l.pad()); err == nil {
+		if _, err := l.conn.WriteTo(w, to); err == nil {
+			l.sent(1)
+		}
 	}
 }
 
-func (l *Link) devLoop(ctx context.Context) error {
-	handle := func(p []byte) {
-		l.mu.Lock()
-		sess, peer, fac := l.sess, l.peer, l.fac
-		l.mu.Unlock()
-		if sess == nil || len(p) > l.c.MaxFrame {
-			return
-		}
-		l.sendData(sess, fac, peer, kindIP, p)
+func (l *Link) sent(n int) {
+	l.mu.Lock()
+	l.TxPkts += uint64(n)
+	l.mu.Unlock()
+}
+
+// pad picks how much to add to a packet.
+func (l *Link) pad() int { return mrand.IntN(max(l.c.MaxPad, 0) + 1) }
+
+// seal makes the datagram of a packet, using the memory of buf if it is enough.
+// The random padding is encrypted, so it need not come from a secure source.
+func (l *Link) seal(buf []byte, sess *secure.Session, f facade.Facade, kind byte, ip []byte, pad int) ([]byte, error) {
+	size := 1 + secure.Overhead + 1 + len(ip) + pad
+	if cap(buf) < 2*size { // the plaintext lies behind the ciphertext
+		buf = make([]byte, 2*size)
 	}
-	if pk, ok := l.c.Dev.(tun.Packeter); ok {
-		for {
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case p, ok := <-pk.Packets():
-				if !ok {
-					return net.ErrClosed
+	pt := buf[size : 2*size-1-secure.Overhead]
+	pt[0] = kind
+	copy(pt[1:], ip)
+	clear(pt[1+len(ip):])
+	return f.Wrap(sess.SealTo(append(buf[:0], tagData), pt), l.c.Server)
+}
+
+func (l *Link) devLoop(ctx context.Context) error {
+	in := tun.Batches(ctx, l.c.Dev)
+	const run = 256
+	var batches []*tun.Batch
+	var pkts, out, bufs [][]byte
+	add := func(b *tun.Batch) {
+		if b.Take(time.Now()) {
+			batches = append(batches, b)
+			for _, p := range b.Pkts {
+				if len(p) <= l.c.MaxFrame {
+					pkts = append(pkts, p)
 				}
-				handle(p)
 			}
 		}
 	}
-	buf := make([]byte, 65536)
 	for {
-		n, err := l.c.Dev.Read(buf)
-		if err != nil {
-			return err
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case b, ok := <-in:
+			if !ok {
+				return net.ErrClosed
+			}
+			add(b)
 		}
-		handle(buf[:n])
+	more:
+		for len(pkts) < run {
+			select {
+			case b, ok := <-in:
+				if !ok {
+					break more
+				}
+				add(b)
+			default:
+				break more
+			}
+		}
+		l.mu.Lock()
+		sess, peer, fac := l.sess, l.peer, l.fac
+		l.mu.Unlock()
+		if sess != nil && len(pkts) > 0 {
+			for len(bufs) < len(pkts) {
+				bufs = append(bufs, make([]byte, 2*(l.c.MaxFrame+l.c.MaxPad+2+secure.Overhead)))
+			}
+			out = append(out[:0], make([][]byte, len(pkts))...)
+			// A run of packets gets the same padding: the kernel sends those of
+			// one size in one go.
+			const same = 32
+			var pads [run/same + 8]int
+			for i := range pads {
+				pads[i] = l.pad()
+			}
+			parallel(len(pkts), func(from, to int) {
+				for i := from; i < to; i++ {
+					out[i], _ = l.seal(bufs[i], sess, fac, kindIP, pkts[i], pads[i/same%len(pads)])
+				}
+			})
+			n := 0
+			for _, w := range out {
+				if len(w) > 0 {
+					out[n] = w
+					n++
+				}
+			}
+			if n > 0 && l.conn.WriteBatch(out[:n], peer) == nil {
+				l.sent(n)
+			}
+		}
+		for _, b := range batches {
+			b.Free()
+		}
+		batches, pkts = batches[:0], pkts[:0]
 	}
 }
 
@@ -252,23 +326,73 @@ func (l *Link) allowed(pub []byte) bool {
 }
 
 func (l *Link) rxLoop() error {
-	buf := make([]byte, 65536)
+	var rx shim.Rx
+	var plain, bufs, out [][]byte
 	for {
-		n, from, err := l.c.Conn.ReadFrom(buf)
-		if err != nil {
+		if err := l.conn.ReadBatch(&rx); err != nil {
 			return err
 		}
-		pkt := buf[:n]
-		for idx, f := range l.c.Facades {
-			pl, ok := f.Unwrap(pkt)
-			if !ok || len(pl) < 1 {
+		l.mu.Lock()
+		s, fac := l.sess, l.fac
+		l.mu.Unlock()
+		// Fast path: data of the session in use, in the facade it uses.
+		n := len(rx.Pkts)
+		plain = append(plain[:0], make([][]byte, n)...)
+		if s != nil && fac != nil {
+			for len(bufs) < n {
+				bufs = append(bufs, make([]byte, 2048))
+			}
+			parallel(n, func(from, to int) {
+				for i := from; i < to; i++ {
+					if pl, ok := fac.Unwrap(rx.Pkts[i]); ok && len(pl) > 1 && pl[0] == tagData {
+						plain[i], _ = s.OpenTo(bufs[i][:0], pl[1:])
+					}
+				}
+			})
+		}
+		out = out[:0]
+		good, last := uint64(0), 0
+		for i, pt := range plain {
+			if len(pt) > 0 {
+				good++
+				last = i
+				if ip := ipPacket(pt); ip != nil {
+					out = append(out, ip)
+				}
 				continue
 			}
-			if l.handle(idx, f, from, pl[0], pl[1:]) {
-				break
+			for idx, f := range l.c.Facades {
+				if pl, ok := f.Unwrap(rx.Pkts[i]); ok && len(pl) > 0 && l.handle(idx, f, rx.From[i].Addr, pl[0], pl[1:]) {
+					break
+				}
 			}
 		}
+		if good > 0 {
+			l.mu.Lock()
+			if l.sess == s {
+				l.last = time.Now()
+				l.RxPkts += good
+				if l.c.Server { // roaming: follow the authenticated source
+					l.peer = rx.From[last].Addr
+				}
+			}
+			l.mu.Unlock()
+		}
+		if len(out) > 0 {
+			tun.WriteBatch(l.c.Dev, out)
+		}
 	}
+}
+
+// ipPacket returns the IP packet in a decrypted frame, or nil.
+func ipPacket(pt []byte) []byte {
+	if pt[0] == kindIP {
+		ip := pt[1:]
+		if n := ipLen(ip); n > 0 && n <= len(ip) {
+			return ip[:n]
+		}
+	}
+	return nil
 }
 
 // handle returns true when the packet was consumed by this facade.
@@ -335,11 +459,8 @@ func (l *Link) handle(idx int, f facade.Facade, from net.Addr, tag byte, body []
 			l.peer, l.fac = from, f
 		}
 		l.mu.Unlock()
-		if pt[0] == kindIP {
-			ip := pt[1:]
-			if n := ipLen(ip); n > 0 && n <= len(ip) {
-				l.c.Dev.Write(ip[:n])
-			}
+		if ip := ipPacket(pt); ip != nil {
+			l.c.Dev.Write(ip)
 		}
 		return true
 	}

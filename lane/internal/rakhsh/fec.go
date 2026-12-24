@@ -4,7 +4,7 @@ import (
 	"encoding/binary"
 	"math"
 	"sync"
-	"time"
+	"sync/atomic"
 
 	"github.com/klauspost/reedsolomon"
 )
@@ -16,23 +16,30 @@ import (
 // correction: a few parity packets per group, as many as the loss the peer
 // reports calls for, so most losses never reach the connections inside.
 //
-//	data    1 | seq 4 | group 4 | index 1 | IP packet
-//	parity  2 | seq 4 | group 4 | index 1 | k 1 | m 1 | shard
-//	report  3 | loss in 1/1000, 2
+//	kind 1 | seq 6 | group 4 | index 1 | k 1 | m 1 | shard
 //
-// A shard is the 2-byte length and the packet, padded with zeros to the
-// longest one of its group.
+// The shard of a data packet is its 2-byte length and the IP packet; k and m
+// are zero. That of a parity packet covers the group's data shards, padded with
+// zeros to the longest. A report carries the loss in 1/1000 instead.
+//
+// Traffic is divided into lanes by flow. Each lane numbers its packets and
+// groups on its own, so different processors can work on them side by side
+// while the packets of a flow stay in order.
 const (
 	kindData   = 1
 	kindParity = 2
 	kindReport = 3
 
-	groupSize  = 20                   // data packets per group
-	maxParity  = 8                    // parity packets per group
-	groupDelay = 8 * time.Millisecond // an unfull group is closed after this
-	keepGroups = 256                  // groups the receiver remembers
-	hdrData    = 10
-	hdrParity  = 12
+	lanes      = 16 // most a peer may use; the last carries the reports
+	reportLane = lanes - 1
+
+	groupSize  = 20  // data packets per group
+	maxParity  = 8   // parity packets per group
+	keepGroups = 256 // groups the receiver remembers per lane
+	hdrLen     = 14
+	bufSize    = 2048
+	maxPacket  = bufSize - hdrLen - 2 - recOverhead // the longest IP packet
+	replayBits = 1 << 14
 )
 
 var (
@@ -65,208 +72,295 @@ func parityFor(k int, loss float64) int {
 	return min(maxParity, int(math.Ceil(float64(k)*loss*2))+1)
 }
 
-// fecSender numbers packets and adds parity. It is not safe for concurrent use.
+func putHeader(b []byte, kind byte, seq uint64, group uint32) {
+	binary.BigEndian.PutUint64(b, uint64(kind)<<56|seq&(1<<48-1)<<8)
+	binary.BigEndian.PutUint32(b[7:], group)
+	b[11], b[12], b[13] = 0, 0, 0
+}
+
+// fecSender numbers the packets of a lane and adds parity. It is not safe for
+// concurrent use.
 type fecSender struct {
-	write func([]byte) error
-	seq   uint32
+	// write gets every finished packet; the slice is reused after it returns.
+	write func([]byte)
+	loss  func() float64 // reported by the peer
+
+	seq   uint64
 	group uint32
-	pkts  [][]byte // shards of the open group, unpadded
-	size  int      // longest of them
-	loss  float64  // reported by the peer
+	k     int                           // packets in the open group
+	size  int                           // its longest shard
+	lens  [groupSize]int                // of the shards
+	buf   [groupSize + maxParity][]byte // header and shard of each packet
+	sh    [][]byte
 }
 
-func (s *fecSender) send(b []byte) error {
-	binary.BigEndian.PutUint32(b[1:], s.seq)
+func (s *fecSender) at(i int) []byte {
+	if s.buf[i] == nil {
+		s.buf[i] = make([]byte, bufSize)
+	}
+	return s.buf[i]
+}
+
+// packet sends one IP packet, and the parity if it completes a group.
+func (s *fecSender) packet(ip []byte) {
+	if len(ip) == 0 || len(ip) > maxPacket {
+		return
+	}
+	b := s.at(s.k)
+	putHeader(b, kindData, s.seq, s.group)
 	s.seq++
-	return s.write(b)
-}
-
-// packet sends one IP packet. full reports that the group should be closed now.
-func (s *fecSender) packet(ip []byte) (full bool, err error) {
-	b := make([]byte, hdrData+len(ip))
-	b[0] = kindData
-	binary.BigEndian.PutUint32(b[5:], s.group)
-	b[9] = byte(len(s.pkts))
-	copy(b[hdrData:], ip)
-	sh := make([]byte, 2+len(ip))
-	binary.BigEndian.PutUint16(sh, uint16(len(ip)))
-	copy(sh[2:], ip)
-	s.pkts, s.size = append(s.pkts, sh), max(s.size, len(sh))
-	return len(s.pkts) == groupSize, s.send(b)
+	b[11] = byte(s.k)
+	binary.BigEndian.PutUint16(b[hdrLen:], uint16(len(ip)))
+	n := 2 + copy(b[hdrLen+2:], ip)
+	s.lens[s.k], s.size = n, max(s.size, n)
+	s.k++
+	s.write(b[:hdrLen+n])
+	if s.k == groupSize {
+		s.flush()
+	}
 }
 
 // flush closes the open group and sends its parity.
-func (s *fecSender) flush() error {
-	k := len(s.pkts)
+func (s *fecSender) flush() {
+	k, size, group := s.k, s.size, s.group
 	if k == 0 {
-		return nil
+		return
 	}
-	pkts, size, group := s.pkts, s.size, s.group
-	s.pkts, s.size = nil, 0
+	s.k, s.size = 0, 0
 	s.group++
-	m := parityFor(k, s.loss)
+	m := parityFor(k, s.loss())
 	if m == 0 {
-		return nil
+		return
 	}
 	enc, err := codec(k, m)
 	if err != nil {
-		return err
+		return
 	}
-	shards, out := make([][]byte, k+m), make([][]byte, m)
-	for i, p := range pkts {
-		shards[i] = append(p, make([]byte, size-len(p))...)
+	s.sh = s.sh[:0]
+	for i := range k {
+		b := s.buf[i][hdrLen : hdrLen+size]
+		clear(b[s.lens[i]:])
+		s.sh = append(s.sh, b)
 	}
-	for i := range out {
-		b := make([]byte, hdrParity+size)
-		b[0] = kindParity
-		binary.BigEndian.PutUint32(b[5:], group)
-		b[9], b[10], b[11] = byte(i), byte(k), byte(m)
-		out[i], shards[k+i] = b, b[hdrParity:]
+	for i := range m {
+		b := s.at(groupSize + i)
+		putHeader(b, kindParity, s.seq, group)
+		s.seq++
+		b[11], b[12], b[13] = byte(i), byte(k), byte(m)
+		s.sh = append(s.sh, b[hdrLen:hdrLen+size])
 	}
-	if err := enc.Encode(shards); err != nil {
-		return err
+	if enc.Encode(s.sh) != nil {
+		return
 	}
-	for _, b := range out {
-		if err := s.send(b); err != nil {
-			return err
-		}
+	for i := range m {
+		s.write(s.buf[groupSize+i][:hdrLen+size])
 	}
-	return nil
 }
 
 type rxGroup struct {
 	id     uint32
 	used   bool
+	done   bool // complete, or nothing more to gain
 	k, m   int
+	nd, np int
+	have   uint32            // data packets seen, one bit each
 	data   [groupSize][]byte // shards, unpadded
 	parity [maxParity][]byte
-	nd, np int
-	done   bool
 }
 
-// fecReceiver delivers packets as they come and rebuilds missing ones.
+// fecReceiver delivers the packets of a lane as they come and rebuilds missing
+// ones. Only the counters may be used by others at the same time.
 type fecReceiver struct {
-	deliver func([]byte)
-	groups  [keepGroups]rxGroup
+	groups *[keepGroups]rxGroup
+	free   [][]byte // buffers of bufSize
+	limbo  [][]byte // buffers that deliver may still refer to
+	out    [][]byte // packets to deliver
+	sh     [][]byte
 
-	mu       sync.Mutex // guards the counters, read by the reporter
-	any      bool
-	top      uint32 // highest seq seen
-	from     uint32 // top when the current interval began
-	received uint32 // in the interval
+	any  bool
+	seen [replayBits / 64]uint64
+	top  uint64 // highest seq seen
+
+	want     atomic.Uint64 // packets sent to us, going by their numbers
+	received atomic.Uint64
 }
 
-func (r *fecReceiver) count(seq uint32) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if !r.any {
-		r.any, r.top, r.from = true, seq, seq-1
+func (r *fecReceiver) get() []byte {
+	if n := len(r.free); n > 0 {
+		b := r.free[n-1]
+		r.free = r.free[:n-1]
+		return b
 	}
-	if int32(seq-r.top) > 0 {
+	return make([]byte, bufSize)
+}
+
+// fresh reports whether seq is new, and remembers it.
+func (r *fecReceiver) fresh(seq uint64) bool {
+	switch {
+	case !r.any:
+		r.any, r.top = true, seq
+		r.want.Add(1)
+	case seq > r.top:
+		r.want.Add(seq - r.top)
+		for n := r.top + 1; n < seq && n <= r.top+replayBits; n++ {
+			r.seen[n%replayBits/64] &^= 1 << (n % 64)
+		}
 		r.top = seq
+	case r.top-seq >= replayBits || r.seen[seq%replayBits/64]&(1<<(seq%64)) != 0:
+		return false
 	}
-	r.received++
+	r.seen[seq%replayBits/64] |= 1 << (seq % 64)
+	r.received.Add(1)
+	return true
 }
 
-// takeLoss returns the share of packets lost since the last call, and whether
-// enough came to tell.
-func (r *fecReceiver) takeLoss() (float64, bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	want := r.top - r.from
-	if !r.any || want < 50 {
-		return 0, false
+func (r *fecReceiver) release(g *rxGroup) {
+	for i, b := range g.data {
+		if b != nil {
+			r.limbo = append(r.limbo, b)
+			g.data[i] = nil
+		}
 	}
-	l := 1 - float64(r.received)/float64(want)
-	r.from, r.received = r.top, 0
-	return max(l, 0), true
+	for i, b := range g.parity {
+		if b != nil {
+			r.limbo = append(r.limbo, b)
+			g.parity[i] = nil
+		}
+	}
 }
 
-// packet handles one received data or parity datagram.
+// packet handles one decrypted packet, which lies in a buffer from get and
+// belongs to the receiver from now on.
 func (r *fecReceiver) packet(b []byte) {
-	if len(b) < hdrData {
+	if len(b) <= hdrLen || !r.fresh(binary.BigEndian.Uint64(b)>>8&(1<<48-1)) {
+		r.limbo = append(r.limbo, b)
 		return
 	}
-	r.count(binary.BigEndian.Uint32(b[1:]))
-	id, idx := binary.BigEndian.Uint32(b[5:]), int(b[9])
+	if r.groups == nil {
+		r.groups = new([keepGroups]rxGroup)
+	}
+	id, idx, k, m := binary.BigEndian.Uint32(b[7:]), int(b[11]), int(b[12]), int(b[13])
 	g := &r.groups[id%keepGroups]
+	old := false
 	if !g.used || g.id != id {
 		if g.used && int32(id-g.id) < 0 { // older than what the slot holds now
-			if b[0] == kindData {
-				r.deliver(b[hdrData:])
-			}
-			return
+			old = true
+		} else {
+			r.release(g)
+			*g = rxGroup{id: id, used: true}
 		}
-		*g = rxGroup{id: id, used: true}
 	}
+	keep := false
 	switch b[0] {
 	case kindData:
-		if idx >= groupSize || g.data[idx] != nil {
-			return
+		sh := b[hdrLen:]
+		n := 0
+		if len(sh) > 2 {
+			n = int(binary.BigEndian.Uint16(sh))
 		}
-		ip := b[hdrData:]
-		sh := make([]byte, 2+len(ip))
-		binary.BigEndian.PutUint16(sh, uint16(len(ip)))
-		copy(sh[2:], ip)
-		g.data[idx] = sh
+		if n == 0 || n != len(sh)-2 || idx >= groupSize {
+			break
+		}
+		if old {
+			r.out = append(r.out, sh[2:])
+			break
+		}
+		if g.have&(1<<idx) != 0 { // rebuilt already
+			break
+		}
+		g.have |= 1 << idx
 		g.nd++
-		r.deliver(ip)
-	case kindParity:
-		if len(b) < hdrParity || idx >= maxParity || g.parity[idx] != nil || g.done {
-			return
+		r.out = append(r.out, sh[2:])
+		if !g.done {
+			g.data[idx], keep = b, true
 		}
-		k, m := int(b[10]), int(b[11])
-		if k < 1 || k > groupSize || m < 1 || m > maxParity || idx >= m || g.k != 0 && (g.k != k || g.m != m) {
-			return
+	case kindParity:
+		if old || g.done || idx >= maxParity || g.parity[idx] != nil ||
+			k < 1 || k > groupSize || m < 1 || m > maxParity || idx >= m || g.k != 0 && (g.k != k || g.m != m) {
+			break
 		}
 		g.k, g.m = k, m
-		g.parity[idx] = append([]byte(nil), b[hdrParity:]...)
+		g.parity[idx], keep = b, true
 		g.np++
 	}
-	if g.k == 0 || g.done {
+	if !keep {
+		r.limbo = append(r.limbo, b)
+	}
+	if old || g.done {
 		return
 	}
-	if g.nd >= g.k {
-		g.done, g.parity = true, [maxParity][]byte{}
-		return
-	}
-	if g.nd+g.np >= g.k {
+	switch {
+	case g.nd == groupSize || g.k != 0 && g.nd >= g.k:
+	case g.k != 0 && g.nd+g.np >= g.k:
 		r.rebuild(g)
+	default:
+		return
 	}
+	g.done = true
+	r.release(g)
 }
 
 func (r *fecReceiver) rebuild(g *rxGroup) {
-	g.done = true
 	enc, err := codec(g.k, g.m)
 	if err != nil {
 		return
 	}
 	size := 0
-	for _, p := range g.parity {
-		size = max(size, len(p))
-	}
-	shards := make([][]byte, g.k+g.m)
-	for i := range g.k {
-		if d := g.data[i]; d != nil {
-			if len(d) > size {
+	for _, p := range g.parity[:g.m] {
+		if p != nil {
+			if size != 0 && size != len(p)-hdrLen {
 				return
 			}
-			shards[i] = append(d[:len(d):len(d)], make([]byte, size-len(d))...)
+			size = len(p) - hdrLen
 		}
 	}
-	copy(shards[g.k:], g.parity[:g.m])
-	if enc.ReconstructData(shards) != nil {
-		return
-	}
+	r.sh = r.sh[:0]
 	for i := range g.k {
-		if g.data[i] != nil {
+		d := g.data[i]
+		if d == nil {
+			b := r.get()
+			r.limbo = append(r.limbo, b)
+			r.sh = append(r.sh, b[:0])
 			continue
 		}
-		sh := shards[i]
+		n := len(d) - hdrLen
+		if n > size {
+			return
+		}
+		b := d[hdrLen : hdrLen+size]
+		clear(b[n:])
+		r.sh = append(r.sh, b)
+	}
+	for _, p := range g.parity[:g.m] {
+		if p != nil {
+			p = p[hdrLen:]
+		}
+		r.sh = append(r.sh, p)
+	}
+	if enc.ReconstructData(r.sh) != nil {
+		return
+	}
+	for i, sh := range r.sh[:g.k] {
+		if g.data[i] != nil || len(sh) < 3 {
+			continue
+		}
+		g.have |= 1 << i
 		if n := int(binary.BigEndian.Uint16(sh)); n > 0 && n <= len(sh)-2 {
-			g.data[i] = sh[:2+n]
-			r.deliver(sh[2 : 2+n])
+			r.out = append(r.out, sh[2:2+n])
 		}
 	}
-	g.parity = [maxParity][]byte{}
+}
+
+// deliver hands over what is ready and then reuses the buffers.
+func (r *fecReceiver) deliver(f func([][]byte)) {
+	if len(r.out) > 0 {
+		f(r.out)
+		r.out = r.out[:0]
+	}
+	for _, b := range r.limbo {
+		if len(r.free) < 4096 {
+			r.free = append(r.free, b[:bufSize])
+		}
+	}
+	r.limbo = r.limbo[:0]
 }

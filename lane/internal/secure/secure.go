@@ -88,7 +88,7 @@ func Respond(static noise.DHKey, msg1 []byte, allowed func(pub []byte) bool) (*S
 	return newSession(cs2, cs1, hs.PeerStatic()), msg2, nil
 }
 
-const winBits = 2048
+const winBits = 1 << 14
 
 // Session holds directional keys with an explicit 64-bit nonce per frame.
 type Session struct {
@@ -106,20 +106,29 @@ func newSession(sendCS, recvCS *noise.CipherState, peer []byte) *Session {
 	return &Session{Peer: append([]byte(nil), peer...), send: sendCS.Cipher(), recv: recvCS.Cipher()}
 }
 
-// Seal returns nonce(8) || ciphertext.
+// Overhead is what Seal adds to a packet.
+const Overhead = 8 + 16
+
+// Seal returns the counter and the ciphertext of plain.
 func (s *Session) Seal(plain []byte) []byte {
+	return s.SealTo(make([]byte, 0, Overhead+len(plain)), plain)
+}
+
+// SealTo appends them to dst. It is safe for concurrent use.
+func (s *Session) SealTo(dst, plain []byte) []byte {
 	s.mu.Lock()
 	n := s.txN
 	s.txN++
 	s.mu.Unlock()
-	out := make([]byte, 8, 8+len(plain)+16)
-	binary.BigEndian.PutUint64(out, n)
-	return s.send.Encrypt(out, n, nil, plain)
+	return s.send.Encrypt(binary.BigEndian.AppendUint64(dst, n), n, nil, plain)
 }
 
 var ErrReplay = errors.New("replayed or too old")
 
-func (s *Session) Open(pkt []byte) ([]byte, error) {
+func (s *Session) Open(pkt []byte) ([]byte, error) { return s.OpenTo(nil, pkt) }
+
+// OpenTo appends the plaintext to dst. It is safe for concurrent use.
+func (s *Session) OpenTo(dst, pkt []byte) ([]byte, error) {
 	if len(pkt) < 8+16 {
 		return nil, errors.New("short frame")
 	}
@@ -127,11 +136,13 @@ func (s *Session) Open(pkt []byte) ([]byte, error) {
 	if !s.fresh(n) {
 		return nil, ErrReplay
 	}
-	pt, err := s.recv.Decrypt(nil, n, nil, pkt[8:])
+	pt, err := s.recv.Decrypt(dst, n, nil, pkt[8:])
 	if err != nil {
 		return nil, err
 	}
-	s.mark(n)
+	if !s.mark(n) {
+		return nil, ErrReplay
+	}
 	return pt, nil
 }
 
@@ -147,17 +158,26 @@ func (s *Session) fresh(n uint64) bool {
 	return s.rxSeen[(n%winBits)/64]&(1<<(n%64)) == 0
 }
 
-func (s *Session) mark(n uint64) {
+func (s *Session) mark(n uint64) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.rxAny {
+	switch {
+	case !s.rxAny:
 		s.rxAny, s.rxMax = true, n
-	}
-	for s.rxMax < n { // advance window, clearing slots that fall out
-		s.rxMax++
-		s.rxSeen[(s.rxMax%winBits)/64] &^= 1 << (s.rxMax % 64)
+	case n > s.rxMax: // advance the window, clearing slots that fall out
+		if n-s.rxMax >= winBits {
+			clear(s.rxSeen[:])
+		} else {
+			for m := s.rxMax + 1; m <= n; m++ {
+				s.rxSeen[(m%winBits)/64] &^= 1 << (m % 64)
+			}
+		}
+		s.rxMax = n
+	case s.rxMax-n >= winBits || s.rxSeen[(n%winBits)/64]&(1<<(n%64)) != 0:
+		return false // another copy was opened meanwhile
 	}
 	s.rxSeen[(n%winBits)/64] |= 1 << (n % 64)
+	return true
 }
 
 // PublicFromPrivate derives the X25519 public key.

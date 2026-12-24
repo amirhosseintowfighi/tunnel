@@ -81,11 +81,27 @@ func echoFilter(tunnels netip.Prefix) ([]bpf.RawInstruction, error) {
 	return bpf.Assemble([]bpf.Instruction{
 		bpf.LoadAbsolute{Off: 12, Size: 4},
 		bpf.ALUOpConstant{Op: bpf.ALUOpAnd, Val: mask},
-		bpf.JumpIf{Cond: bpf.JumpEqual, Val: uint32(t[0])<<24 | uint32(t[1])<<16 | uint32(t[2])<<8 | uint32(t[3]), SkipFalse: 3},
+		bpf.JumpIf{Cond: bpf.JumpEqual, Val: uint32(t[0])<<24 | uint32(t[1])<<16 | uint32(t[2])<<8 | uint32(t[3]), SkipFalse: 4},
 		bpf.LoadMemShift{Off: 0},
 		bpf.LoadIndirect{Off: 0, Size: 1},
 		bpf.JumpIf{Cond: bpf.JumpEqual, Val: 8, SkipFalse: 1},
 		bpf.RetConstant{Val: 0xffff},
 		bpf.RetConstant{Val: 0},
 	})
+}
+
+// OnlyICMP lets the kernel hand pc only echo messages with the given
+// identifier. A raw socket otherwise gets a copy of every ICMP packet, also of
+// the other ICMP carriers.
+func OnlyICMP(pc net.PacketConn, id uint16) {
+	f, err := bpf.Assemble([]bpf.Instruction{
+		bpf.LoadMemShift{Off: 0},
+		bpf.LoadIndirect{Off: 4, Size: 2},
+		bpf.JumpIf{Cond: bpf.JumpEqual, Val: uint32(id), SkipFalse: 1},
+		bpf.RetConstant{Val: 0xffff},
+		bpf.RetConstant{Val: 0},
+	})
+	if err == nil {
+		ipv4.NewPacketConn(pc).SetBPF(f)
+	}
 }

@@ -123,9 +123,9 @@ func serveConn(ctx context.Context, c net.Conn, cfg *ssh.ServerConfig, pl *web.P
 		return
 	}
 	go ssh.DiscardRequests(reqs)
-	open := false
+	open := 0
 	for nc := range chans { // ends when the connection does
-		if nc.ChannelType() != channelType || open {
+		if nc.ChannelType() != channelType || open >= channels {
 			nc.Reject(ssh.UnknownChannelType, "no")
 			continue
 		}
@@ -134,10 +134,12 @@ func serveConn(ctx context.Context, c net.Conn, cfg *ssh.ServerConfig, pl *web.P
 		if err != nil {
 			continue
 		}
-		open = true
+		open++
 		c.SetDeadline(time.Time{})
 		go ssh.DiscardRequests(r)
-		logf("ssh channel from %s", sc.RemoteAddr())
+		if open == 1 {
+			logf("ssh session from %s", sc.RemoteAddr())
+		}
 		pctx, dev := pl.Join(id)
 		go pump(pctx, ch, c, dev)
 	}
@@ -161,6 +163,10 @@ func pump(ctx context.Context, ch ssh.Channel, c net.Conn, dev tun.Device) error
 }
 
 var pumpOpts = web.PumpOpts{Keepalive: 5 * time.Second, Idle: 20 * time.Second}
+
+// channels is how many SSH channels one connection carries. The SSH library lets
+// no more than 2 MB be on the way in a channel, which is 0.2 Gbit/s at 85 ms.
+const channels = 4
 
 // handshakeTimeout bounds everything up to the open tunnel channel.
 var handshakeTimeout = 15 * time.Second
@@ -215,12 +221,21 @@ func dialOne(ctx context.Context, addr string, cfg *ssh.ClientConfig, id []byte,
 			nc.Reject(ssh.Prohibited, "no")
 		}
 	}()
-	ch, r, err := sc.OpenChannel(channelType, id)
-	if err != nil {
-		return err
+	errc := make(chan error, channels)
+	for i := range channels {
+		ch, r, err := sc.OpenChannel(channelType, id)
+		if err != nil && i > 0 { // a server older than v1.1.1 allows one
+			break
+		}
+		if err != nil {
+			return err
+		}
+		go ssh.DiscardRequests(r)
+		if i == 0 {
+			raw.SetDeadline(time.Time{})
+		}
+		go func() { errc <- pump(ctx, ch, raw, dev) }()
 	}
-	go ssh.DiscardRequests(r)
-	raw.SetDeadline(time.Time{})
-	err = pump(ctx, ch, raw, dev)
+	err = <-errc // one ends, all end: they share the connection
 	return fmt.Errorf("connection ended: %w", err)
 }

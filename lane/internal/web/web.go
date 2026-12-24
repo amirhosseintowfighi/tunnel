@@ -86,8 +86,14 @@ type PumpOpts struct {
 	onHello         func() // the peer supports pools (see pool.go)
 }
 
-// maxBatch is how much Pump puts into one write (and one TLS record).
-const maxBatch = 15 << 10
+// Pump puts between minBatch and maxBatch into one write: as much as the
+// connection takes in batchTime. More would only wait in front of a slow line,
+// where a ping or a newer packet cannot overtake it.
+const (
+	minBatch  = 16 << 10
+	maxBatch  = 64 << 10
+	batchTime = 5 * time.Millisecond
+)
 
 func frame(f, p []byte) []byte {
 	return append(binary.BigEndian.AppendUint16(f, uint16(len(p))), p...)
@@ -101,7 +107,7 @@ func Pump(ctx context.Context, c net.Conn, br *bufio.Reader, dev tun.Device, o .
 		opt = o[0]
 	}
 	errc := make(chan error, 3)
-	in := packetsOf(ctx, dev)
+	in := tun.Batches(ctx, dev)
 	var ka <-chan time.Time
 	if opt.Keepalive > 0 {
 		t := time.NewTicker(opt.Keepalive)
@@ -111,7 +117,16 @@ func Pump(ctx context.Context, c net.Conn, br *bufio.Reader, dev tun.Device, o .
 	stop := make(chan struct{})
 	defer close(stop)
 	go func() {
-		f := make([]byte, 0, maxBatch+4096)
+		f := make([]byte, 0, 2*maxBatch)
+		limit := minBatch
+		add := func(b *tun.Batch) {
+			if b.Take(time.Now()) {
+				for _, p := range b.Pkts {
+					f = frame(f, p)
+				}
+				b.Free()
+			}
+		}
 		for {
 			f = f[:0]
 			select {
@@ -119,61 +134,75 @@ func Pump(ctx context.Context, c net.Conn, br *bufio.Reader, dev tun.Device, o .
 				return
 			case <-ka:
 				f = append(f, 0, 0)
-			case p, ok := <-in:
+			case b, ok := <-in:
 				if !ok {
 					errc <- io.EOF
 					return
 				}
-				f = frame(f, p)
+				add(b)
 			more: // send what else is waiting in the same write
-				for len(f) < maxBatch-2048 {
+				for len(f) < limit {
 					select {
-					case p, ok := <-in:
+					case b, ok := <-in:
 						if !ok {
 							break more
 						}
-						f = frame(f, p)
+						add(b)
 					default:
 						break more
 					}
 				}
 			}
+			if len(f) == 0 {
+				continue
+			}
+			start := time.Now()
 			if _, err := c.Write(f); err != nil {
 				errc <- err
 				return
 			}
+			took := max(time.Since(start), time.Microsecond)
+			limit = max(minBatch, min(maxBatch, int(float64(len(f))*float64(batchTime)/float64(took))))
 		}
 	}()
 	go func() {
-		var h [2]byte
-		buf := make([]byte, 65536)
+		buf := make([]byte, 4*maxBatch) // a frame is at most 64 KB
+		have := 0
+		var pkts [][]byte
 		for {
 			if opt.Idle > 0 {
-				if d, ok := c.(interface{ SetReadDeadline(time.Time) error }); ok {
-					d.SetReadDeadline(time.Now().Add(opt.Idle))
+				c.SetReadDeadline(time.Now().Add(opt.Idle))
+			}
+			n, err := br.Read(buf[have:])
+			have += n
+			pkts = pkts[:0]
+			at := 0
+			for have-at >= 2 {
+				l := int(binary.BigEndian.Uint16(buf[at:]))
+				if have-at < 2+l {
+					break
 				}
-			}
-			if _, err := io.ReadFull(br, h[:]); err != nil {
-				errc <- err
-				return
-			}
-			n := int(binary.BigEndian.Uint16(h[:]))
-			if n == 0 {
-				continue
-			}
-			if _, err := io.ReadFull(br, buf[:n]); err != nil {
-				errc <- err
-				return
-			}
-			if n == helloLen {
-				if _, ok := helloID(buf[:n]); ok {
+				p := buf[at+2 : at+2+l]
+				at += 2 + l
+				if l == 0 {
+					continue
+				}
+				if _, ok := helloID(p); ok {
 					if opt.onHello != nil {
 						opt.onHello()
 					}
 					continue
 				}
+				pkts = append(pkts, p)
 			}
-			dev.Write(buf[:n])
+			if len(pkts) > 0 {
+				tun.WriteBatch(dev, pkts)
+			}
+			have = copy(buf, buf[at:have])
+			if err != nil {
+				errc <- err
+				return
+			}
 		}
 	}()
 	select {

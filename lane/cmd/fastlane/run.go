@@ -205,6 +205,15 @@ func runEntry(ctx context.Context, path string, f *config.File) {
 	m.Wait()
 }
 
+// oneLine fits a note, which may hold the output of a helper, into a table.
+func oneLine(s string, n int) string {
+	r := []rune(strings.Join(strings.Fields(s), " "))
+	if len(r) > n {
+		return string(r[:n-1]) + "…"
+	}
+	return string(r)
+}
+
 func cmdStatus() {
 	st, err := sup.ReadStatus(statusDir)
 	if err != nil || len(st) == 0 {
@@ -235,7 +244,7 @@ func cmdStatus() {
 				up = fmt.Sprintf("%.1f", c.UpMbps)
 			}
 			rows = append(rows, []string{c.Name, state, fmt.Sprintf("%.0fms", c.RTTms), fmt.Sprintf("%.0f%%", c.LossPct),
-				fmt.Sprintf("%.1f", c.DownMbps), up, c.CheckedAt.Format("15:04:05"), c.Note})
+				fmt.Sprintf("%.1f", c.DownMbps), up, c.CheckedAt.Format("15:04:05"), oneLine(c.Note, 110)})
 		}
 		ui.Table(rows)
 	}

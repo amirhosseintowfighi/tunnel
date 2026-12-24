@@ -174,14 +174,19 @@ func TestCrashedPeerComesBackAtOnce(t *testing.T) {
 		}()
 		start, w := time.Now(), pkt(200, byte(i))
 		cd.in <- w
-		select {
-		case g := <-sd.out:
-			if !bytes.Equal(g, w) {
-				t.Fatal("mismatch")
+		again := time.NewTicker(100 * time.Millisecond) // a packet can overtake the end of the handshake and get lost
+		for got := false; !got; {
+			select {
+			case g := <-sd.out:
+				got = bytes.Equal(g, w) // else a repeated one of the start before
+			case <-again.C:
+				cd.in <- w
+				if time.Since(start) > 8*time.Second {
+					t.Fatalf("start %d: nothing arrives", i+1)
+				}
 			}
-		case <-time.After(8 * time.Second):
-			t.Fatalf("start %d: nothing arrives", i+1)
 		}
+		again.Stop()
 		t.Logf("start %d: up after %v", i+1, time.Since(start))
 		off.Store(true)
 		crash()

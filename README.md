@@ -298,7 +298,7 @@ unrelated to you — find one with `fastlane sni-scan`.
 * The plain UDP/TCP tunnels are often faster where they aren't blocked.
 * What really works depends on the ISP and changes over time. Test with `fastlane probe`.
 
-`vxlan` and `gre` carry no encryption. Use them only on clean paths, or when the traffic inside is already
+`vxlan`, `gre`, `6to4` and `4in6` carry no encryption. Use them only on clean paths, or when the traffic inside is already
 encrypted.
 
 ---
@@ -626,7 +626,7 @@ sudo sysctl -w net.ipv4.icmp_echo_ignore_all=0     # exit only: answer ping agai
 * **Invites contain private keys.** Send them over a private channel. Anyone with an invite can use that exit
   as that client. To revoke one, remove the client from the exit config and restart.
 * Invites are data only: a crafted invite cannot run commands on the entry.
-* All tunnels except `vxlan` and `gre` are encrypted and authenticate the other side: certificate pinning,
+* All tunnels except `vxlan`, `gre`, `6to4` and `4in6` are encrypted and authenticate the other side: certificate pinning,
   Noise IK and WireGuard keys.
 * The config file is written with mode 600.
 * The DNS and ICMP tunnels hide the traffic's form, not its existence. A censor that checks whether a server

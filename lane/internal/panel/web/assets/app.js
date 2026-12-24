@@ -111,7 +111,7 @@ const I18N = {
     restart_service: 'ری‌استارت سرویس', restart_q: 'سرویس FastLane ری‌استارت شود؟ تانل‌ها چند ثانیه قطع می‌شوند.', restarting: 'در حال ری‌استارت…',
     version: 'نسخه', check_update: 'بررسی نسخه‌ی تازه', up_to_date: 'آخرین نسخه نصب است', update_avail: 'نسخه‌ی {0} آمده است', update_how: 'برای به‌روزرسانی روی سرور اجرا کنید:',
     logs_sub: 'آخرین ۵۰۰ خط گزارش سرویس.', refresh: 'تازه کردن', follow: 'دنبال کردن',
-    err_net: 'سرور جواب نداد', gb: 'GB', mbps: 'Mbps', ms: 'ms', days: 'روز', hours: 'ساعت', minutes: 'دقیقه', seconds: 'ثانیه',
+    err_net: 'سرور جواب نداد', err_page: 'این صفحه نمایش داده نشد. متن خطا را گزارش کنید:', gb: 'GB', mbps: 'Mbps', ms: 'ms', days: 'روز', hours: 'ساعت', minutes: 'دقیقه', seconds: 'ثانیه',
     ago_s: 'همین الان', ago_m: '{0} دقیقه پیش', ago_h: '{0} ساعت پیش', ago_d: '{0} روز پیش',
   },
   en: {
@@ -217,7 +217,7 @@ const I18N = {
     restart_service: 'Restart service', restart_q: 'Restart FastLane? Tunnels drop for a few seconds.', restarting: 'Restarting…',
     version: 'Version', check_update: 'Check for updates', up_to_date: 'You have the latest version', update_avail: 'Version {0} is out', update_how: 'To update, run on the server:',
     logs_sub: 'The last 500 lines of the service log.', refresh: 'Refresh', follow: 'Follow',
-    err_net: 'The server did not answer', gb: 'GB', mbps: 'Mbps', ms: 'ms', days: 'days', hours: 'h', minutes: 'min', seconds: 's',
+    err_net: 'The server did not answer', err_page: 'This page could not be shown. Please report the error:', gb: 'GB', mbps: 'Mbps', ms: 'ms', days: 'days', hours: 'h', minutes: 'min', seconds: 's',
     ago_s: 'just now', ago_m: '{0} min ago', ago_h: '{0} h ago', ago_d: '{0} days ago',
   },
 };
@@ -452,7 +452,7 @@ function markNav() {
   $$('[data-p]').forEach(a => { if (a.dataset.p === S.page) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   const ov = S.ov;
   if (!ov) return;
-  const c = { exits: ov.exits.length, ports: ov.forwards.length };
+  const c = { exits: ov.exits?.length, ports: ov.forwards?.length };
   $$('[data-count]').forEach(el => { el.textContent = c[el.dataset.count] ?? ''; });
   $('#ver') && ($('#ver').textContent = ov.version || '');
 }
@@ -472,8 +472,13 @@ function paint(force) {
   const keepScroll = window.scrollY;
   if (force || !busy() || !main.contains(document.activeElement)) {
     if (!(S.page === 'settings' && !force) && !(S.page === 'logs' && !force) && !(S.page === 'terminal' && !force)) {
-      main.innerHTML = fn.html();
-      fn.bind?.(main);
+      try {
+        main.innerHTML = fn.html();
+        fn.bind?.(main);
+      } catch (e) { // say so instead of leaving an empty page
+        console.error(e);
+        main.innerHTML = `<div class="panel empty"><h3>${t('err_page')}</h3><div class="ltr mute">${esc(e.message)}</div></div>`;
+      }
       window.scrollTo(0, keepScroll);
     }
   }

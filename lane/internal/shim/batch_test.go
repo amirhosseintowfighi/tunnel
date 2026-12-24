@@ -142,24 +142,25 @@ func TestRestartFromTheSameAddress(t *testing.T) {
 func TestReadDeadline(t *testing.T) {
 	v := Dialed(udp(t), udp(t).LocalAddr())
 	defer v.Close()
-	late := func(want time.Duration) {
+	// begin runs with the clock already going, so that a read can not seem early
+	late := func(want time.Duration, begin func()) {
 		t.Helper()
 		start := time.Now()
+		begin()
 		if _, _, err := v.ReadFrom(nil); !errors.Is(err, os.ErrDeadlineExceeded) || time.Since(start) < want || time.Since(start) > want+time.Second {
 			t.Fatal(err, time.Since(start))
 		}
 	}
-	v.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
-	late(50 * time.Millisecond)
-	late(0) // stays expired
-	v.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
-	late(50 * time.Millisecond)
+	in := func(d time.Duration) func() { return func() { v.SetReadDeadline(time.Now().Add(d)) } }
+	late(50*time.Millisecond, in(50*time.Millisecond))
+	late(0, func() {}) // stays expired
+	late(50*time.Millisecond, in(50*time.Millisecond))
 	v.SetReadDeadline(time.Time{})
-	time.AfterFunc(50*time.Millisecond, func() { v.SetReadDeadline(time.Unix(1, 0)) }) // cancels a read in progress
-	late(50 * time.Millisecond)
+	late(50*time.Millisecond, func() { // cancels a read in progress
+		time.AfterFunc(50*time.Millisecond, func() { v.SetReadDeadline(time.Unix(1, 0)) })
+	})
 	for i := range 2000 { // set while the timer fires
 		v.SetReadDeadline(time.Now().Add(time.Duration(i%20) * time.Microsecond))
 	}
-	v.SetReadDeadline(time.Now().Add(20 * time.Millisecond))
-	late(20 * time.Millisecond)
+	late(20*time.Millisecond, in(20*time.Millisecond))
 }

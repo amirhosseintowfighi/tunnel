@@ -111,6 +111,8 @@ jobs:
           # newer kernels have these modules in their main package
           sudo apt-get install -y "linux-modules-extra-$(uname -r)" || true
           sudo systemctl disable --now iperf3 2>/dev/null || true
+          # GitHub's images come with another program of this name (the Ruby tool for mobile apps)
+          sudo rm -f /usr/local/bin/fastlane
           for m in vxlan ip_gre sit ip6_gre; do sudo modprobe $m || echo "::warning::no kernel module $m"; done
       - name: Install, update, roll back, terminal, uninstall
         run: sudo lane/test/install.sh dist/fastlane-*.tar.gz
@@ -121,7 +123,7 @@ jobs:
           sudo sh install.sh ../dist/fastlane-*.tar.gz
           sudo fastlane addon fetch
           go build -o out/wanlink ./test/wanlink
-          sudo env "PATH=$PATH" WANLINK=$PWD/out/wanlink BIN=/usr/local/bin/fastlane test/run.sh -o out/e2e
+          sudo env "PATH=$PATH" "WANLINK=$PWD/out/wanlink" BIN=/usr/local/bin/fastlane test/run.sh -o out/e2e
       - name: Results
         if: always()
         run: |

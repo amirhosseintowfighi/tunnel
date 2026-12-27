@@ -435,8 +435,8 @@ func (m *Manager) exitCfg(name string) (config.Exit, bool) {
 
 // AddExit validates an invite-derived exit, stores it and starts it.
 func (m *Manager) AddExit(e config.Exit) error {
-	if e.Name == "" || strings.ContainsAny(e.Name, "/ \t") {
-		return errors.New("invalid exit name")
+	if !config.NameRe.MatchString(e.Name) {
+		return errors.New("invalid exit name: use letters, digits, dot, dash or underscore (40 at most)")
 	}
 	m.mu.Lock()
 	for _, x := range m.f.Client.Exits {

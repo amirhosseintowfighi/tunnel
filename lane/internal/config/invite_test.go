@@ -3,14 +3,15 @@ package config
 import (
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 )
 
 func sampleExit() Exit {
 	e := Exit{Name: "x", Host: "203.0.113.7", Index: 1, ID: Identity{Name: "iran", CertPEM: strings.Repeat("MIIBYjCCAQigAwIBAgII", 30)}}
-	for _, n := range []string{"fastlane", "fastlane-dns", "sayeh", "noise-dns", "noise-icmp", "web-tls", "lightway", "khaymali"} {
-		e.Carriers = append(e.Carriers, Carrier{Name: n, Proto: n, Subnet: "10.77.1.0/30", ServerPin: strings.Repeat("ab", 32), CACert: strings.Repeat("MIIBezCCASKgAwIBAgII", 20)})
+	for i, t := range Catalog[:8] {
+		e.Carriers = append(e.Carriers, Carrier{Name: t.Name, Short: t.Short, Proto: t.Proto, Wire: t.Wire, Port: t.Port, Subnet: fmt.Sprintf("10.77.1.%d/30", 4*i), ServerPin: strings.Repeat("ab", 32), CACert: strings.Repeat("MIIBezCCASKgAwIBAgII", 20)})
 	}
 	return e
 }

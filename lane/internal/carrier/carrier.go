@@ -154,6 +154,9 @@ func clientWire(c config.Carrier, host string) (dialer, error) {
 
 // StartClient brings up one carrier towards an exit and returns immediately.
 func StartClient(parent context.Context, e config.Exit, c config.Carrier, logf Logf) (*Handle, error) {
+	if err := c.Check(); err != nil {
+		return nil, err
+	}
 	srvIP, cliIP, err := Addrs(c.Subnet)
 	if err != nil {
 		return nil, err

@@ -13,7 +13,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
@@ -448,8 +447,8 @@ func wizardEntry(path string, existing *config.File) {
 		}
 	}
 	for {
-		e.Name = ui.Ask("Local name for this exit (e.g. de, nl, us)", strings.NewReplacer(".", "-", ":", "-").Replace(e.Host))
-		if !exitNameRe.MatchString(e.Name) {
+		e.Name = ui.Ask("Local name for this exit (e.g. de, nl, us)", config.SafeName(e.Host))
+		if !config.NameRe.MatchString(e.Name) {
 			ui.Fail("use letters, digits, dot, dash or underscore (40 at most)")
 			continue
 		}
@@ -571,8 +570,6 @@ func cloudflareCheck(d *config.CloudflareDNS) string {
 	}
 	return ""
 }
-
-var exitNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$`)
 
 func carrierNames(e config.Exit) string {
 	var n []string

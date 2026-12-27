@@ -14,7 +14,8 @@ import (
 )
 
 // Carrier describes one transport between an entry and an exit. Everything in
-// it is data: an invite can never make the entry run an arbitrary command.
+// it is data: an invite can never make the entry run an arbitrary command (see
+// Check).
 type Carrier struct {
 	Name   string `json:"name"`           // unique per exit, e.g. fastlane-dns
 	Proto  string `json:"proto"`          // fastlane | noise | sayeh | web | khaymali | golden-gre | lightway | vxlan | gre
@@ -41,12 +42,11 @@ type Carrier struct {
 	// SpoofExit; each expects the other as the source of what it receives.
 	// Operators set these to addresses the path's whitelist firewall passes
 	// (find them with `fastlane spoof-scan`).
-	SSHPool    int               `json:"ssh_pool,omitempty"`         // ssh carrier: number of pooled connections
-	Xray       *XrayParams       `json:"xray,omitempty"`             // xray carrier: Reality public parameters
-	Token      string            `json:"token,omitempty" secret:"1"` // frp/backhaul carrier: shared auth token
-	SpoofEntry string            `json:"spoof_entry,omitempty"`
-	SpoofExit  string            `json:"spoof_exit,omitempty"`
-	Extra      map[string]string `json:"extra,omitempty"`
+	SSHPool    int         `json:"ssh_pool,omitempty"`         // ssh carrier: number of pooled connections
+	Xray       *XrayParams `json:"xray,omitempty"`             // xray carrier: Reality public parameters
+	Token      string      `json:"token,omitempty" secret:"1"` // frp/backhaul carrier: shared auth token
+	SpoofEntry string      `json:"spoof_entry,omitempty"`
+	SpoofExit  string      `json:"spoof_exit,omitempty"`
 }
 
 // XrayParams is the public half of a Reality identity, carried in the invite.
@@ -360,6 +360,15 @@ func DecodeInvite(s string) (Exit, error) {
 	}
 	if e.Host == "" || len(e.Carriers) == 0 {
 		return Exit{}, errors.New("invite has no host/carriers")
+	}
+	// Only what an exit puts in: routes, limits and approvals are this server's
+	// own decisions.
+	e = Exit{Name: e.Name, Host: e.Host, Index: e.Index, Carriers: e.Carriers, ID: e.ID}
+	if err := e.CheckInvite(); err != nil {
+		return Exit{}, fmt.Errorf("this invite is not acceptable: %w", err)
+	}
+	if !NameRe.MatchString(e.Name) {
+		e.Name = SafeName(e.Name)
 	}
 	return e, nil
 }

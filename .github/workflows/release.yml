@@ -1,91 +1,201 @@
 name: release
 
-# Push a tag like v1.0.0 and this builds FastLane (with the bundled Golden-GRE,
-# khaymali and Lightway) for linux amd64/arm64 and publishes a GitHub release with the
-# tarballs, SHA256SUMS and install.sh.
-# Branch pushes run the same build without publishing, so the
-# workflow is known to pass before a tag is made.
+# Every push builds FastLane (with the bundled Golden-GRE, khaymali and Lightway)
+# for linux amd64/arm64, runs the checks and the end-to-end tests on the built
+# archives, and installs, updates and rolls back a real service with them.
+# A tag like v1.0.0 then also publishes a GitHub release: the archives,
+# SHA256SUMS with its signature, install.sh, SBOMs and build provenance.
 on:
   push:
     tags: ['v*']
     branches: ['**']
 
 permissions:
-  contents: write
+  contents: read
+
+env:
+  VERSION: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('ci-{0}', github.sha) }}
 
 jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: lane/go.mod
+          cache-dependency-path: lane/go.sum
+      - name: Format, vet, modules, notices, scripts
+        working-directory: lane
+        run: |
+          test -z "$(gofmt -l cmd internal test | tee /dev/stderr)"
+          go vet ./...
+          go mod verify
+          go mod tidy -diff
+          scripts/notices.sh --check
+          shellcheck -S warning install.sh scripts/*.sh test/run.sh test/iso.sh test/install.sh
+          for f in internal/panel/web/assets/{app,pages,settings,boot}.js; do node --check "$f"; done
+      - name: Tests with the race detector
+        working-directory: lane
+        run: go test -race ./...
+      - name: Known vulnerabilities
+        working-directory: lane
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
   build:
     strategy:
       fail-fast: false
       matrix:
         include:
           - arch: amd64
-            runner: ubuntu-latest
+            runner: ubuntu-24.04
           - arch: arm64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           submodules: recursive
-
-      - uses: actions/setup-go@v5
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: lane/go.mod
           cache-dependency-path: lane/go.sum
-
       - name: Tools
         run: |
           sudo apt-get update
           sudo apt-get install -y musl-tools gcc cmake autoconf automake libtool clang
-          command -v rustup || curl --proto '=https' -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-
+          rustup --version   # part of GitHub's images
       - name: Test
         working-directory: lane
-        run: go vet ./... && go test ./...
-
+        run: go test ./...
       - name: Build
         working-directory: lane
-        run: scripts/build-release.sh "${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('ci-{0}', github.sha) }}"
-
-      - uses: actions/upload-artifact@v4
+        run: scripts/build-release.sh "$VERSION"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: fastlane-${{ matrix.arch }}
           path: lane/out/fastlane-*.tar.gz
+          if-no-files-found: error
+
+  test:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: lane/go.mod
+          cache-dependency-path: lane/go.sum
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: fastlane-${{ matrix.arch }}
+          path: dist
+      - name: Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nftables iproute2 iperf3 python3-cryptography "linux-modules-extra-$(uname -r)"
+          sudo systemctl disable --now iperf3 2>/dev/null || true
+          for m in vxlan ip_gre sit ip6_gre; do sudo modprobe $m || echo "::warning::no kernel module $m"; done
+      - name: Install, update, roll back, terminal, uninstall
+        run: sudo lane/test/install.sh dist/fastlane-*.tar.gz
+      - name: End-to-end tests
+        working-directory: lane
+        run: |
+          (cd ../dist && sha256sum fastlane-*.tar.gz > SHA256SUMS)
+          sudo sh install.sh ../dist/fastlane-*.tar.gz
+          sudo fastlane addon fetch
+          go build -o out/wanlink ./test/wanlink
+          sudo env "PATH=$PATH" WANLINK=$PWD/out/wanlink BIN=/usr/local/bin/fastlane test/run.sh -o out/e2e
+      - name: Results
+        if: always()
+        run: |
+          { echo "| test | result | seconds | reason |"; echo "|---|---|---|---|"
+            awk -F'\t' '{print "| "$1" | "$2" | "$3" | "$4" |"}' lane/out/e2e/summary.tsv; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: e2e-${{ matrix.arch }}
+          path: lane/out/e2e
 
   release:
-    needs: build
+    needs: [checks, build, test]
     if: startsWith(github.ref, 'refs/tags/')
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # the release
+      id-token: write # provenance
+      attestations: write
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: dist
+          pattern: fastlane-*
           merge-multiple: true
-
-      - name: Checksums
+      - name: Checksums and signature
+        env:
+          RELEASE_KEY: ${{ secrets.RELEASE_KEY }}
         run: |
-          cp lane/install.sh dist/install.sh
-          (cd dist && sha256sum fastlane-*.tar.gz > SHA256SUMS)
-
-      - uses: softprops/action-gh-release@v2
+          sed "s/^DEFAULT=$/DEFAULT=$VERSION/" lane/install.sh > dist/install.sh
+          grep -qx "DEFAULT=$VERSION" dist/install.sh
+          (cd dist && sha256sum fastlane-*.tar.gz install.sh > SHA256SUMS)
+          lane/scripts/sign-release.sh "$PWD/dist"
+      - name: Unpack for the SBOM
+        run: for a in amd64 arm64; do mkdir -p sbom/$a && tar -xzf dist/fastlane-*-$a.tar.gz -C sbom/$a; done
+      - uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0.24.4
+        with:
+          path: sbom/amd64
+          format: spdx-json
+          output-file: dist/sbom-linux-amd64.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+      - uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0.24.4
+        with:
+          path: sbom/arm64
+          format: spdx-json
+          output-file: dist/sbom-linux-arm64.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+      - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
+        with:
+          subject-path: |
+            dist/fastlane-*.tar.gz
+            dist/install.sh
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           files: |
             dist/fastlane-*.tar.gz
-            dist/SHA256SUMS
+            dist/SHA256SUMS*
             dist/install.sh
+            dist/sbom-*.spdx.json
+          fail_on_unmatched_files: true
           generate_release_notes: true
           body: |
             Install (Linux amd64/arm64, root):
 
             ```
-            curl -fsSL https://github.com/${{ github.repository }}/releases/latest/download/install.sh | sudo sh
+            curl -fsSL https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/install.sh | sudo sh
             sudo fastlane
             ```
 
+            Update: `sudo fastlane update`. Before updating from v1.2.0 or older, read `docs/migration.md`.
+            Provenance: `gh attestation verify fastlane-*.tar.gz --repo ${{ github.repository }}`.
+
             Includes Golden-GRE (Apache-2.0), khaymali (MIT) and Lightway (AGPL-3.0, source: `lane/third_party/lightway` at the pinned commit); their licenses are in `LICENSES/`.
-            Verified only in a local netns + nftables filter simulator, not on real Iranian networks.
+            Tested end to end on GitHub's servers in network namespaces with a model of the filter, not on real Iranian networks.
             Use `fastlane probe --invite ...` from inside Iran to measure real behavior.

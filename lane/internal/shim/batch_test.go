@@ -139,6 +139,30 @@ func TestRestartFromTheSameAddress(t *testing.T) {
 	}
 }
 
+// The peer may finish the handshake, and send data, before this side is ready.
+func TestDataBeforeTheSessionIsReady(t *testing.T) {
+	srv, cli := udp(t), udp(t)
+	l := NewListener(srv)
+	cli.WriteTo(hello(1), srv.LocalAddr())
+	p, err := l.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 100)
+	p.ReadFrom(buf)
+	for range maxEarly + 5 {
+		cli.WriteTo([]byte{23, 0}, srv.LocalAddr())
+		if n, _, _ := p.ReadFrom(buf); n != 2 { // an older peer's data is for the library
+			t.Fatal("the library did not get it", n)
+		}
+	}
+	s := fakeSink{make(chan int, 100)}
+	p.SetSink(s)
+	if len(s.got) != maxEarly {
+		t.Fatalf("%d early packets reached the session, want %d", len(s.got), maxEarly)
+	}
+}
+
 func TestReadDeadline(t *testing.T) {
 	v := Dialed(udp(t), udp(t).LocalAddr())
 	defer v.Close()

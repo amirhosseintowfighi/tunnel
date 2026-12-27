@@ -354,17 +354,11 @@ func (l *Listener) loop() {
 					continue
 				}
 				if t := l.restarted(v, b); t != nil {
-					select {
-					case t.in <- append([]byte(nil), b...):
-					default:
-					}
+					t.deliver(b)
 					continue
 				}
 			}
-			select {
-			case v.in <- append([]byte(nil), b...):
-			default:
-			}
+			v.deliver(b)
 		}
 		if s != nil {
 			flush()
@@ -439,14 +433,56 @@ type Peer struct {
 	dead   chan struct{}
 	sink   atomic.Pointer[Sink]
 
+	earlyMu sync.Mutex
+	early   [][]byte // data that came before SetSink
+
 	readEnd deadline
 
 	prev, next *Peer // guarded by l.mu, see restarted
 }
 
-// SetSink diverts data packets to s from now on.
+const maxEarly = 32 // data packets kept for a session that is about to start
+
+// deliver passes on one packet that did not go to the sink: to the handshake
+// library, and data also to the sink once there is one. The other side can be
+// ready, and send, a moment before this one.
+func (v *Peer) deliver(b []byte) {
+	b = append([]byte(nil), b...)
+	v.earlyMu.Lock()
+	s := v.sink.Load()
+	if s == nil && len(b) > 0 && b[0] == 23 && len(v.early) < maxEarly {
+		v.early = append(v.early, b)
+	}
+	v.earlyMu.Unlock()
+	if s != nil && giveOne(*s, b) {
+		return
+	}
+	select {
+	case v.in <- b:
+	default:
+	}
+}
+
+func giveOne(s Sink, b []byte) bool {
+	n, ok := s.Lane(b)
+	if ok {
+		rx := &Rx{}
+		rx.Hold(1)
+		s.Give(n, rx, [][]byte{b})
+	}
+	return ok
+}
+
+// SetSink diverts data packets to s from now on, and those kept until now.
 func (v *Peer) SetSink(s Sink) {
+	v.earlyMu.Lock()
 	v.sink.Store(&s)
+	early := v.early
+	v.early = nil
+	v.earlyMu.Unlock()
+	for _, b := range early {
+		giveOne(s, b)
+	}
 	v.l.mu.Lock()
 	defer v.l.mu.Unlock()
 	if v.prev != nil { // authenticated: it takes the place of the old session

@@ -28,6 +28,7 @@ Security release. Read [docs/migration.md](docs/migration.md) before updating fr
 ### Fixed
 - 27 known vulnerabilities reachable from v1.2.0 (Go standard library and modules).
 - The API token of another panel was sent before that panel's certificate was known.
+- The first packets of a `fastlane` session could be lost if they came just before the other side was ready.
 - Archives are unpacked with limits; links, repeated names and paths that leave the target are refused.
 - The systemd unit takes rights away from the service. Run `sudo fastlane service` once to get it.
 - Two-step sign-in could be replaced from an open session without the password.

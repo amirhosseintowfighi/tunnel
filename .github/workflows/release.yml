@@ -36,11 +36,14 @@ jobs:
           go mod verify
           go mod tidy -diff
           scripts/notices.sh --check
-          shellcheck -S warning install.sh scripts/*.sh test/run.sh test/iso.sh test/install.sh
+          shellcheck -S warning install.sh scripts/*.sh test/run.sh test/iso.sh test/install.sh test/fuzz.sh
           for f in internal/panel/web/assets/{app,pages,settings,boot}.js; do node --check "$f"; done
       - name: Tests with the race detector
         working-directory: lane
         run: go test -race ./...
+      - name: Fuzz the readers of untrusted input
+        working-directory: lane
+        run: test/fuzz.sh 15s
       - name: Known vulnerabilities
         working-directory: lane
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...

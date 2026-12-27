@@ -251,8 +251,8 @@ func Validate(f config.Forward, reserved []int) error {
 				return errors.New("each exit can be in a pool once")
 			}
 			seen[m.Exit] = true
-			if m.Weight < 0 || m.Weight > 100 || m.MaxConns < 0 || m.Priority < 0 || m.Priority > 99 {
-				return errors.New("weight 0-100, priority 0-99, connection limit not negative")
+			if m.Weight < 0 || m.Weight > 100 || m.MaxConns < 0 || m.MaxConns > 1e7 || m.Priority < 0 || m.Priority > 99 {
+				return errors.New("weight 0-100, priority 0-99, connection limit 0-10000000")
 			}
 			if m.Port < 0 || m.Port > 65535 || (m.Port > 0 && !single) {
 				return errors.New("a member's own port works only with a single port")
@@ -270,6 +270,10 @@ func Validate(f config.Forward, reserved []int) error {
 	if p := f.Plan; p != nil {
 		if p.QuotaGB < 0 || p.RateMbit < 0 || p.MaxConns < 0 || p.MaxIPs < 0 || p.ResetDays < 0 {
 			return errors.New("plan limits cannot be negative")
+		}
+		// numbers nft cannot take would stop the rules of every port
+		if p.QuotaGB > 1e9 || p.RateMbit > 1e6 || p.MaxConns > 1e7 || p.MaxIPs > 1e6 || p.ResetDays > 3650 {
+			return errors.New("plan limits: at most 1000000 Mbit/s, 10000000 connections, 1000000 addresses, 3650 days")
 		}
 		if len(p.Customer) > 100 {
 			return errors.New("customer note is too long (100 characters at most)")

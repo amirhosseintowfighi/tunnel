@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -128,6 +129,24 @@ func wizardExit(path string, existing *config.File) {
 	}
 	sel := ui.MultiChoose("Carriers", items, def)
 
+	var risky []config.Carrier
+	for _, i := range sel {
+		if c := (config.Carrier{Name: config.Catalog[i].Name, Proto: config.Catalog[i].Proto, Wire: config.Catalog[i].Wire, Sealed: true, Secret: "made below"}); c.Risk() != "" {
+			risky = append(risky, c)
+		}
+	}
+	accepted := askRisky(risky)
+	sel = slices.DeleteFunc(sel, func(i int) bool {
+		out := slices.ContainsFunc(risky, func(c config.Carrier) bool { return c.Name == config.Catalog[i].Name }) && !slices.Contains(accepted, config.Catalog[i].Name)
+		if out {
+			ui.Info("%s left out", config.Catalog[i].Name)
+		}
+		return out
+	})
+	if len(sel) == 0 {
+		die("no carrier is left")
+	}
+
 	s := &config.Server{Host: host, Index: idx, Bind: "0.0.0.0", NAT: true}
 	needEntryIP := false
 	needV6 := false
@@ -171,6 +190,9 @@ func wizardExit(path string, existing *config.File) {
 			c.ICMPID = uint16(0x5200 + slot)
 		}
 		s.Carriers = append(s.Carriers, c)
+		if slices.Contains(accepted, c.Name) {
+			s.Approved = s.Approved.Set(c.Carrier, true, "setup")
+		}
 	}
 	ui.OK("%d carriers configured", len(s.Carriers))
 
@@ -197,7 +219,8 @@ func wizardExit(path string, existing *config.File) {
 	s.Clients = append(s.Clients, id)
 
 	ui.Step(5, total, "Saving")
-	f := &config.File{Schema: config.SchemaSecrets, Role: "exit", Server: s}
+	f := config.New("exit")
+	f.Server = s
 	backupConfig(path)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		die("%v", err)
@@ -422,7 +445,8 @@ func wizardEntry(path string, existing *config.File) {
 	const total = 7
 	f := existing
 	if f == nil || f.Role != "entry" {
-		f = &config.File{Schema: config.SchemaSecrets, Role: "entry", Client: &config.Client{Strategy: "fastest", CheckEvery: "10s", SpeedEvery: "1m", SpeedBytes: 2 << 20, SpeedBudget: sup.DefaultBudgetGB, Hysteresis: 1.2}}
+		f = config.New("entry")
+		f.Client = &config.Client{Strategy: "fastest", CheckEvery: "10s", SpeedEvery: "1m", SpeedBytes: 2 << 20, SpeedBudget: sup.DefaultBudgetGB, Hysteresis: 1.2}
 	}
 	c := f.Client
 
@@ -462,6 +486,15 @@ func wizardEntry(path string, existing *config.File) {
 		ui.Fail("there is already an exit called %q", e.Name)
 	}
 	ui.OK("exit %s (%s), %d carriers: %s", e.Name, e.Host, len(e.Carriers), carrierNames(e))
+	accepted := askRisky(e.Carriers)
+	for _, c := range e.Carriers {
+		switch {
+		case slices.Contains(accepted, c.Name):
+			e.Approved = e.Approved.Set(c, true, "setup")
+		case c.Risk() != "":
+			ui.Info("%s stays off; to use it later: fastlane carriers approve %s", c.Name, c.Name)
+		}
+	}
 
 	ui.Step(2, total, "Which traffic should use this exit?")
 	ui.Info("Policy routing sends matching traffic through whichever carrier is currently active.")

@@ -19,7 +19,9 @@ for n in lcli lsrv; do ip netns exec $n sysctl -qw net.ipv4.tcp_congestion_contr
 names=$(grep -o '{Name: "[^"]*"' internal/config/catalog.go | cut -d'"' -f2)
 WANT=${WANT:-fastlane fastlane-dns fastlane-raw sayeh noise-dns web-tls ssh xray frp backhaul}
 SEL=$(for w in $WANT; do echo "$names" | grep -nx "$w" | cut -d: -f1; done | paste -sd,)
-{ printf '1\n10.0.2.2\n1\n%s\n' "$SEL"; yes '' | head -40; } | ip netns exec lsrv $BIN setup -c $T/exit.json > $T/wiz 2>&1
+# one "y" for each warning about risky carriers
+Y=; case " $WANT " in *" vxlan "*) Y='y\n';; esac; case " $WANT " in *" fastlane-raw "*) Y="${Y}y\n";; esac; case " $WANT " in *" fastlane-spoof "*) Y="${Y}y\n";; esac
+{ printf '1\n10.0.2.2\n1\n%s\n' "$SEL"; printf "$Y"; yes '' | head -40; } | ip netns exec lsrv $BIN setup -c $T/exit.json > $T/wiz 2>&1
 INV=$(grep -o 'FL[12]:[A-Za-z0-9_-]*' $T/wiz | head -1); [ -n "$INV" ] || { sed 's/\x1b\[[0-9;]*m//g' $T/wiz | tail -30; exit 1; }
 # the entry's address and the site Reality borrows its handshake from
 python3 - $T/exit.json <<'P'
@@ -38,7 +40,7 @@ sleep 3
 echo "### loss ${LOSS:-0}% each way, delay ${DELAY:-42ms} each way, ${RATE:-300} Mbit/s"
 if [ -n "${BASE:-}" ]; then ip netns exec lsrv iperf3 -s -1 -D; ip netns exec lcli iperf3 -c 10.0.2.2 -R -P ${BASE} -t 4 | grep -E "receiver"; fi
 for i in $(seq ${REPEAT:-1}); do
-  FASTLANE_DEBUG=${DEBUG:-} ip netns exec lcli $BIN probe --invite "$INV" --out $T/report$i.json 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | grep -E "${PAT:-✔|✘}"
+  printf "$Y" | FASTLANE_DEBUG=${DEBUG:-} ip netns exec lcli $BIN probe -allow-risky --invite "$INV" --out $T/report$i.json 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | grep -E "${PAT:-✔|✘}"
 done > $T/out
 [ ${REPEAT:-1} = 1 ] && { cat $T/out; python3 test/check_report.py $T/report1.json ${LEAST:-5} "$WANT"; exit; }
 python3 - $T/report*.json <<'P'

@@ -19,9 +19,9 @@ for i in all m0 m1; do ip netns exec rmid sysctl -qw net.ipv4.conf.$i.rp_filter=
 strip(){ sed 's/\x1b\[[0-9;]*m//g'; }
 
 echo "### 1. exit wizard: fastlane-raw (9) + fastlane-spoof (10)"
-# step1 index-host  index ; step2 carriers, raw-tcp port(enter=random), spoof port(enter=443),
+# step1 index-host  index ; step2 carriers, two warnings (raw, spoof) accepted, raw-tcp port(enter=random), spoof port(enter=443),
 # spoof entry addr, spoof exit addr ; step3 NAT y, iface ; step4 client name, entry public IP ; step6 no
-printf '1\n10.0.2.2\n1\n9,10\n\n\n203.0.113.7\n198.51.100.9\ny\ns0\nentry\n10.0.1.2\nn\n' \
+printf '1\n10.0.2.2\n1\n9,10\ny\ny\n\n\n203.0.113.7\n198.51.100.9\ny\ns0\nentry\n10.0.1.2\nn\n' \
   | ip netns exec rsrv $BIN setup -c $T/exit.json > $T/wiz-exit.out 2>&1
 INV=$(grep -o 'FL[12]:[A-Za-z0-9_-]*' $T/wiz-exit.out | head -1)
 [ -n "$INV" ] || { echo "no invite:"; strip < $T/wiz-exit.out | tail -25; exit 1; }
@@ -36,7 +36,7 @@ ip netns exec rsrv $BIN run -c $T/exit.json > $T/exit.log 2>&1 &
 sleep 2
 
 echo "### 2. entry wizard (no panel, strategy fastest)"
-printf '2\n%s\nde\n1\n10.8.0.0/24\n1\ny\n1m\n10\nn\n' "$INV" \
+printf '2\n%s\nde\ny\ny\n1\n10.8.0.0/24\n1\ny\n1m\n10\nn\n' "$INV" \
   | ip netns exec rcli $BIN setup -c $T/entry.json > $T/wiz-entry.out 2>&1
 python3 - $T/entry.json <<'PY'
 import json,sys

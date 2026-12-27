@@ -37,6 +37,9 @@ type CState struct {
 	UpMbps    float64   `json:"up_mbps"`
 	Score     float64   `json:"score"`
 	Note      string    `json:"note,omitempty"`
+	Risk      string    `json:"risk,omitempty"`        // see config.Carrier.Risk
+	Blocked   bool      `json:"blocked,omitempty"`     // risky and not approved: it does not run
+	Earlier   bool      `json:"unconfirmed,omitempty"` // risky, runs because it did before approvals existed
 	Restarts  int       `json:"restarts"`
 	CheckedAt time.Time `json:"checked_at"`
 	SpeedAt   time.Time `json:"speed_at"`
@@ -136,6 +139,7 @@ type Sup struct {
 	set     Settings
 	st      State
 	slots   []*slot
+	blocked []CState // carriers that are not approved
 	active  *slot
 	table   int
 	kick    chan struct{} // re-evaluate the choice (pin, carrier restarted)
@@ -172,9 +176,22 @@ func New(cfg config.Client, e config.Exit, statusDir string, logf carrier.Logf) 
 		s.mu.Unlock()
 	}
 	for _, c := range e.Carriers {
-		s.slots = append(s.slots, &slot{c: c, st: CState{Name: c.Name, Proto: c.Proto, Wire: c.Wire}})
+		if st := NewState(e, c); st.Blocked {
+			s.blocked = append(s.blocked, st)
+		} else {
+			s.slots = append(s.slots, &slot{c: c, st: st})
+		}
 	}
 	return s
+}
+
+// NewState describes a carrier of e that has not been started.
+func NewState(e config.Exit, c config.Carrier) CState {
+	st := CState{Name: c.Name, Proto: c.Proto, Wire: c.Wire, Risk: c.Risk(), Blocked: !e.Approved.Allow(c), Earlier: e.Approved.Unconfirmed(c)}
+	if st.Blocked {
+		st.Note = carrier.ErrNotApproved.Error()
+	}
+	return st
 }
 
 func dur(s string, d time.Duration) time.Duration {
@@ -207,6 +224,7 @@ func (s *Sup) Snapshot() State {
 	for _, sl := range s.slots {
 		st.Carriers = append(st.Carriers, sl.st)
 	}
+	st.Carriers = append(st.Carriers, s.blocked...)
 	st.Events = append([]Event(nil), s.st.Events...)
 	st.Speed = s.plan
 	st.Speed.On, st.Speed.Budget, st.Speed.Used = s.set.SpeedOn, s.set.Budget, s.usedLocked()
@@ -219,6 +237,11 @@ func (s *Sup) Pin(name string) error {
 	s.mu.Lock()
 	if name != "" && s.slotByName(name) == nil {
 		s.mu.Unlock()
+		for _, b := range s.blocked {
+			if b.Name == name {
+				return fmt.Errorf("%s does not run: %s", name, b.Note)
+			}
+		}
 		return fmt.Errorf("no carrier %q", name)
 	}
 	s.st.Pinned = name
@@ -230,6 +253,15 @@ func (s *Sup) Pin(name string) error {
 	}
 	s.Kick()
 	return nil
+}
+
+// Confirmed notes that a carrier that ran without a decision is approved now.
+func (s *Sup) Confirmed(name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if sl := s.slotByName(name); sl != nil {
+		sl.st.Earlier = false
+	}
 }
 
 // Kick makes the supervisor re-evaluate which carrier to use.
@@ -273,7 +305,11 @@ func (s *Sup) slotByName(n string) *slot {
 
 // Bring starts a carrier and waits (max 20s) until traffic passes through it.
 func Bring(ctx context.Context, e config.Exit, c config.Carrier, logf carrier.Logf) (*carrier.Handle, CState) {
-	st := CState{Name: c.Name, Proto: c.Proto, Wire: c.Wire, CheckedAt: time.Now()}
+	st := NewState(e, c)
+	st.CheckedAt = time.Now()
+	if st.Blocked {
+		return nil, st
+	}
 	var mu sync.Mutex
 	last := "" // what the carrier said last: the reason when it does not work
 	why := func(s string) string {
@@ -376,7 +412,7 @@ func (s *Sup) startSlot(ctx context.Context, sl *slot) {
 	h, st := Bring(ctx, s.exit, sl.c, s.logf)
 	s.mu.Lock()
 	sl.h, sl.busy = h, false
-	st.Restarts = sl.st.Restarts
+	st.Restarts, st.Earlier = sl.st.Restarts, sl.st.Earlier
 	st.DownMbps, st.UpMbps, st.SpeedAt = sl.st.DownMbps, sl.st.UpMbps, sl.st.SpeedAt
 	st.Score = score(st)
 	sl.st = st

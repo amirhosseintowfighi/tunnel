@@ -12,7 +12,7 @@ import (
 
 // full sets every string in a configuration to something recognisable.
 func full() *File {
-	f := &File{Schema: SchemaSecrets, Role: "entry"}
+	f := New("entry")
 	n := 0
 	var fill func(v reflect.Value, secret bool)
 	fill = func(v reflect.Value, secret bool) {
@@ -39,6 +39,10 @@ func full() *File {
 	}
 	fill(reflect.ValueOf(f).Elem().FieldByName("Client"), false)
 	fill(reflect.ValueOf(f).Elem().FieldByName("Server"), false)
+	for i := range f.Client.Exits {
+		f.Client.Exits[i].Approved = nil // one filled in for no carrier says nothing
+	}
+	f.Server.Approved = nil
 	return f
 }
 

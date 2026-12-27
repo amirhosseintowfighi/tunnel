@@ -100,6 +100,7 @@ func load(path string) (*File, error) {
 	if err != nil {
 		return nil, err
 	}
+	f.Migrate()
 	return &f, nil
 }
 

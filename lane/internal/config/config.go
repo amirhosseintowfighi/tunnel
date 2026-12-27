@@ -100,10 +100,12 @@ type Exit struct {
 	Sources []string `json:"sources,omitempty"` // route traffic from these CIDRs through this exit
 	Dests   []string `json:"dests,omitempty"`   // route traffic to these CIDRs through this exit
 
-	Label    string  `json:"label,omitempty"`     // display name (any language); Name stays the id
-	Disabled bool    `json:"disabled,omitempty"`  // turned off from the panel: carriers stopped, settings kept
-	RateMbit float64 `json:"rate_mbit,omitempty"` // speed cap per direction on this exit's tunnels (0 = none)
-	QuotaGB  float64 `json:"quota_gb,omitempty"`  // monthly traffic cap; the exit turns off until the 1st (0 = none)
+	Label string `json:"label,omitempty"` // display name (any language); Name stays the id
+	// Approved holds the risky carriers this server's administrator accepted.
+	Approved Approvals `json:"approved,omitempty"`
+	Disabled bool      `json:"disabled,omitempty"`  // turned off from the panel: carriers stopped, settings kept
+	RateMbit float64   `json:"rate_mbit,omitempty"` // speed cap per direction on this exit's tunnels (0 = none)
+	QuotaGB  float64   `json:"quota_gb,omitempty"`  // monthly traffic cap; the exit turns off until the 1st (0 = none)
 }
 
 // Forward sends one or more ports of the entry server through an exit's
@@ -292,14 +294,17 @@ type Server struct {
 	Clients  []Identity      `json:"clients"`
 	NAT      bool            `json:"nat"`
 	OutIface string          `json:"out_iface,omitempty"`
+	Approved Approvals       `json:"approved,omitempty"` // the risky carriers accepted on this server
 }
 
 type File struct {
-	Schema int     `json:"schema_version,omitempty"` // SchemaSecrets: secrets live in their own file
-	Role   string  `json:"role"`                     // exit | entry
-	NoTune bool    `json:"no_tune,omitempty"`        // do not apply kernel network tuning (BBR, buffers) at start
-	Client *Client `json:"client,omitempty"`
-	Server *Server `json:"server,omitempty"`
+	Schema int    `json:"schema_version,omitempty"` // SchemaSecrets: secrets live in their own file
+	Role   string `json:"role"`                     // exit | entry
+	// Approvals is 1 once risky carriers need an approval (see Migrate).
+	Approvals int     `json:"approvals,omitempty"`
+	NoTune    bool    `json:"no_tune,omitempty"` // do not apply kernel network tuning (BBR, buffers) at start
+	Client    *Client `json:"client,omitempty"`
+	Server    *Server `json:"server,omitempty"`
 }
 
 // Invites are "FL2:" + base64url(deflate(JSON)). The older "FL1:" form

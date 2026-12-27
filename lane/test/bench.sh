@@ -20,11 +20,10 @@ for n in lcli lsrv; do ip netns exec $n sysctl -qw net.ipv4.tcp_congestion_contr
 names=$(grep -o '{Name: "[^"]*"' internal/config/catalog.go | cut -d'"' -f2)
 WANT=${WANT:-fastlane fastlane-dns fastlane-icmp fastlane-raw sayeh sayeh-dns noise-dns noise-icmp web-tls ssh xray frp backhaul lightway khaymali vxlan}
 SEL=$(for w in $WANT; do echo "$names" | grep -nx "$w" | cut -d: -f1; done | paste -sd,)
-[ "$WANT" = fastlane-spoof ] && SEL="$SEL
-443
-203.0.113.7
-198.51.100.9" # needs addresses, so it is measured on its own
-{ printf '1\n10.0.2.2\n1\n%s\n' "$SEL"; yes '' | head -40; } | ip netns exec lsrv $BIN setup -c $T/exit.json > $T/wiz 2>&1
+# one "y" for each warning about risky carriers
+Y=; case " $WANT " in *" vxlan "*) Y='y\n';; esac; case " $WANT " in *" fastlane-raw "*) Y="${Y}y\n";; esac; case " $WANT " in *" fastlane-spoof "*) Y="${Y}y\n";; esac
+MORE=; [ "$WANT" = fastlane-spoof ] && MORE='443\n203.0.113.7\n198.51.100.9\n' # needs addresses, so it is measured on its own
+{ printf '1\n10.0.2.2\n1\n%s\n' "$SEL"; printf "$Y$MORE"; yes '' | head -40; } | ip netns exec lsrv $BIN setup -c $T/exit.json > $T/wiz 2>&1
 INV=$(grep -o 'FL[12]:[A-Za-z0-9_-]*' $T/wiz | head -1); [ -n "$INV" ] || { tail -30 $T/wiz; exit 1; }
 python3 - $T/exit.json <<'P'
 import json,sys
@@ -35,7 +34,7 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyou
 ip netns exec lcli openssl s_server -accept 10.0.1.2:443 -cert $T/c.pem -key $T/k.pem -tls1_3 -alpn h2,http/1.1 -www -quiet >/dev/null 2>&1 &
 FASTLANE_CPUPROFILE=${PROF:+$PROF.exit} ip netns exec lsrv $BIN run -c $T/exit.json > $T/exit.log 2>&1 &
 sleep 2
-printf '2\n%s\nde\n1\n10.8.0.0/24\n1\ny\n1m\n10\nn\n' "$INV" | ip netns exec lcli $BIN setup -c $T/entry.json > $T/wen 2>&1
+printf "2\n%s\nde\n${Y}1\n10.8.0.0/24\n1\ny\n1m\n10\nn\n" "$INV" | ip netns exec lcli $BIN setup -c $T/entry.json > $T/wen 2>&1
 python3 - $T/entry.json <<'P'
 import json,sys
 p=sys.argv[1]; d=json.load(open(p)); d['client']['speed_every']='24h'; d['client'].pop('panel',None); json.dump(d,open(p,'w'))

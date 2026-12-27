@@ -574,6 +574,34 @@ func (m *Manager) SetLabel(name, label string) error {
 	return err
 }
 
+// Approve accepts the warning of a risky carrier, or turns the carrier off.
+func (m *Manager) Approve(name, carrier string, on bool, by string) error {
+	was, now := false, false
+	_, err := m.editExit(name, func(e *config.Exit) error {
+		for _, c := range e.Carriers {
+			if c.Name == carrier && c.Risk() != "" {
+				was = e.Approved.Allow(c)
+				e.Approved = e.Approved.Set(c, on, by)
+				now = e.Approved.Allow(c)
+				return nil
+			}
+		}
+		return fmt.Errorf("no carrier %q that needs an approval", carrier)
+	})
+	if err != nil {
+		return err
+	}
+	m.logf("[panel] carrier %s of exit %s %s (%s)", carrier, name, map[bool]string{true: "approved", false: "turned off"}[on], by)
+	if was != now {
+		m.applyExit(name)
+		return nil
+	}
+	if s, err := m.Sup(name); err == nil {
+		s.Confirmed(carrier)
+	}
+	return nil
+}
+
 // SetLimits sets an exit's speed cap and monthly quota.
 func (m *Manager) SetLimits(name string, rate, quota float64) error {
 	if rate < 0 || quota < 0 || rate > 100000 || quota > 1e7 {
@@ -1080,7 +1108,7 @@ func (m *Manager) Exits() []ExitView {
 		} else {
 			v.State = sup.State{Exit: e.Name, Host: e.Host, Sources: e.Sources, Dests: e.Dests}
 			for _, c := range e.Carriers {
-				v.State.Carriers = append(v.State.Carriers, sup.CState{Name: c.Name, Proto: c.Proto, Wire: c.Wire})
+				v.State.Carriers = append(v.State.Carriers, sup.NewState(e, c))
 			}
 		}
 		key := "exit." + e.Name
@@ -1093,9 +1121,13 @@ func (m *Manager) Exits() []ExitView {
 			v.RxBps, v.TxBps = l.RxBps, l.TxBps
 		}
 		m.lmu.Unlock()
-		up := 0
+		up, all := 0, 0
 		activeUp := false
 		for _, c := range v.Carriers {
+			if c.Blocked {
+				continue
+			}
+			all++
 			if c.Up {
 				up++
 				if c.Name == v.Active {
@@ -1110,7 +1142,7 @@ func (m *Manager) Exits() []ExitView {
 			v.Closed, v.Health = "quota", "off"
 		case !activeUp:
 			v.Health = "down"
-		case up < len(v.Carriers):
+		case up < all:
 			v.Health = "degraded"
 		default:
 			v.Health = "ok"

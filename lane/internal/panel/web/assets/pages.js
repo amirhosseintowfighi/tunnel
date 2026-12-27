@@ -160,7 +160,7 @@ function exitCard(e) {
     <div><h3>${esc(exitLabel(e))}</h3><div class="host"><span class="ltr">${esc(e.host)}</span>${e.label ? `<span class="ltr">${esc(e.name)}</span>` : ''}</div>
       <div class="state">${signal(open, off ? 'none' : healthDot(e.health))}${healthText(e)}${act?.up ? `<span class="mute num">${fmtN(act.rtt_ms, 0)} ms</span>` : ''}</div></div>
     <div class="figs"><div><span>${t('down')}</span><b>${R(e.rx_bps)}</b></div><div><span>${t('up')}</span><b>${R(e.tx_bps)}</b></div><div><span>${t('today')}</span><b>${B(e.today.rx + e.today.tx)}</b></div></div>
-    <div class="lanes">${(e.carriers || []).map(c => `<span class="lane${c.name === e.active ? ' active' : c.up ? '' : ' down'}" title="${c.name === e.active ? t('in_use') : c.up ? t('open') : off ? t('off') : t('h_down')}">${signal(c.up, off ? 'none' : undefined)}<span class="ltr">${esc(c.name)}</span></span>`).join('')}</div>
+    <div class="lanes">${(e.carriers || []).map(c => `<span class="lane${c.name === e.active ? ' active' : c.up ? '' : ' down'}" title="${c.blocked ? t('risk_off') : c.name === e.active ? t('in_use') : c.up ? t('open') : off ? t('off') : t('h_down')}">${signal(c.up, off ? 'none' : undefined)}<span class="ltr">${esc(c.name)}</span></span>`).join('')}</div>
     ${e.rate_mbit || e.quota_gb || e.pinned ? `<div class="lanes limits" style="border:0;padding:0;margin-top:8px">
       ${e.pinned ? `<span class="tag warn">${t('pinned')}: <span class="ltr">${esc(e.pinned)}</span></span>` : ''}
       ${e.rate_mbit ? `<span class="tag">${t('rate_cap')}: <span class="num">${e.rate_mbit}</span></span>` : ''}
@@ -205,6 +205,32 @@ function addExitModal() {
   });
 }
 
+// riskModal shows what is dangerous about a tunnel; it runs only after a tick.
+async function riskModal(name, carrier) {
+  const c = (exitByName(name)?.carriers || []).find(x => x.name === carrier);
+  if (!c?.risk) return;
+  const back = () => { closeOverlay(); exitDrawer(name); };
+  const send = async on => {
+    try { await post(`exits/${encodeURIComponent(name)}/approve`, { carrier, on, accept: on }); toast(t('saved')); await refresh(); } catch (er) { toast(er.message, true); }
+    back();
+  };
+  if (!c.blocked && !c.unconfirmed) {
+    if (await confirmBox(`${t('risk_stop')}: ${carrier}`, t('risk_stop'), true)) return send(false);
+    return back();
+  }
+  let txt;
+  try { txt = (await api('risks'))[c.risk]; } catch (er) { return toast(er.message, true); }
+  modal(`<h2>${t('risk_title', esc(carrier))}</h2><p>${esc(txt[LANG] || txt.en)}</p>
+    <p class="mute">${t('risk_exit')} <code class="ltr">fastlane carriers approve ${esc(carrier)}</code></p>
+    <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="rka"> <span>${t('risk_accept')}</span></label>
+    <div class="foot"><button class="btn" id="rkc">${t('cancel')}</button>${c.unconfirmed ? `<button class="btn danger" id="rks">${t('risk_stop')}</button>` : ''}<button class="btn pri" id="rky" disabled>${c.unconfirmed ? t('confirm') : t('risk_on')}</button></div>`, m => {
+    $('#rka', m).onchange = e => { $('#rky', m).disabled = !e.target.checked; };
+    $('#rkc', m).onclick = back;
+    if ($('#rks', m)) $('#rks', m).onclick = () => send(false);
+    $('#rky', m).onclick = () => send(true);
+  });
+}
+
 function exitDrawer(name) {
   const e0 = exitByName(name);
   if (!e0) return;
@@ -241,6 +267,7 @@ function exitDrawer(name) {
         bindExitActions(c);
         if (tab === 'doc') bindDoctor(c, name);
         if (tab === 'ov') $$('[data-pin]', c).forEach(b => b.onclick = () => act(() => post(`exits/${enc}/pin`, { carrier: b.dataset.pin })));
+        if (tab === 'ov') $$('[data-risk]', c).forEach(b => b.onclick = () => riskModal(name, b.dataset.risk));
         if (tab === 'lim') $('#ls', c).onclick = () => act(() => post(`exits/${enc}/limits`, { rate_mbit: +$('#lr', c).value || 0, quota_gb: +$('#lq', c).value || 0 }), t('saved'));
         if (tab === 'route') $('#rsv', c).onclick = () => act(() => post(`exits/${enc}/routing`, { sources: $('#rs', c).value, dests: $('#rd', c).value }), t('saved'));
         if (tab === 'man') {
@@ -324,11 +351,12 @@ function bindDoctor(c, name) {
 function exitOverview(e) {
   const rows = (e.carriers || []).map(c => `<tr>
     <td><b class="ltr">${esc(c.name)}</b><div class="faint ltr" style="font-size:13.5px">${esc(c.proto)}${c.wire ? '/' + esc(c.wire) : ''}${c.dev ? GAP + esc(c.dev) : ''}</div></td>
-    <td>${c.up ? `<span class="tag ok">${c.name === e.active ? t('in_use') : t('open')}</span>` : `<span class="tag ${e.health === 'off' ? '' : 'bad'}">${e.health === 'off' ? t('off') : t('h_down')}</span>`}</td>
+    <td>${c.blocked ? `<span class="tag warn">${t('risk_off')}</span>` : c.up ? `<span class="tag ok">${c.name === e.active ? t('in_use') : t('open')}</span>` : `<span class="tag ${e.health === 'off' ? '' : 'bad'}">${e.health === 'off' ? t('off') : t('h_down')}</span>`}</td>
     <td class="num">${c.up ? fmtN(c.rtt_ms, 0) + ' ms' : '—'}<div class="faint" style="font-size:13.5px">${c.up ? fmtN(c.loss_pct, 0) + '% ' + t('loss') : ''}</div></td>
     <td class="num">${c.down_mbps ? `↓ ${fmtN(c.down_mbps)}${GAP}↑ ${fmtN(c.up_mbps)}` : '—'}</td>
-    <td class="end">${c.up && c.name !== e.pinned ? `<button class="btn sm" data-pin="${esc(c.name)}">${t('use_this')}</button>` : ''}</td></tr>
-    ${c.note ? `<tr class="note"><td colspan="5" class="faint" style="font-size:13.5px;padding-top:0">${esc(c.note)}</td></tr>` : ''}`).join('');
+    <td class="end">${c.up && c.name !== e.pinned ? `<button class="btn sm" data-pin="${esc(c.name)}">${t('use_this')}</button>` : ''}${c.risk ? ` <button class="btn sm${c.blocked || c.unconfirmed ? '' : ' ghost'}" data-risk="${esc(c.name)}">${c.blocked || c.unconfirmed ? t('risk_review') : t('risk_stop')}</button>` : ''}</td></tr>
+    ${c.unconfirmed ? `<tr class="note"><td colspan="5" style="padding-top:0"><span class="tag warn">${t('risk_confirm')}</span></td></tr>` : ''}
+    ${c.note && !c.blocked ? `<tr class="note"><td colspan="5" class="faint" style="font-size:13.5px;padding-top:0">${esc(c.note)}</td></tr>` : ''}`).join('');
   return `<div class="grid g3" style="gap:10px">
       <div class="panel body"><span class="mute">${t('today')}</span><div class="big">${B(e.today.rx + e.today.tx)}</div><div class="faint num">↓ ${Bt(e.today.rx)}${GAP}↑ ${Bt(e.today.tx)}</div></div>
       <div class="panel body"><span class="mute">${t('month')}</span><div class="big">${B(e.month.rx + e.month.tx)}</div><div class="faint">${t('last_month')} <span class="num">${Bt(e.last_month.rx + e.last_month.tx)}</span></div></div>

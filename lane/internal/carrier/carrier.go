@@ -108,6 +108,9 @@ func (h *Handle) Stop() {
 	}
 }
 
+// ErrNotApproved is why a risky carrier does not run (see config.Carrier.Risk).
+var ErrNotApproved = errors.New("it needs your approval first: fastlane carriers")
+
 // ---- client wires ------------------------------------------------------------
 
 type dialer func() (net.PacketConn, net.Addr, error)
@@ -156,6 +159,9 @@ func clientWire(c config.Carrier, host string) (dialer, error) {
 func StartClient(parent context.Context, e config.Exit, c config.Carrier, logf Logf) (*Handle, error) {
 	if err := c.Check(); err != nil {
 		return nil, err
+	}
+	if !e.Approved.Allow(c) {
+		return nil, ErrNotApproved
 	}
 	srvIP, cliIP, err := Addrs(c.Subnet)
 	if err != nil {
@@ -380,6 +386,10 @@ func RunServer(ctx context.Context, s config.Server, logf Logf) error {
 	}
 	var wg sync.WaitGroup
 	for _, sc := range s.Carriers {
+		if !s.Approved.Allow(sc.Carrier) {
+			logf("[exit/%s] not started: %v", sc.Name, ErrNotApproved)
+			continue
+		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()

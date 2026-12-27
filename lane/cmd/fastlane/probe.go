@@ -38,6 +38,7 @@ func cmdProbe(args []string) {
 	isp := fs.String("isp", "", "your ISP / city, for the report")
 	out := fs.String("out", "fastlane-report.json", "report file")
 	only := fs.String("exit", "", "only this exit (entry config)")
+	risky := fs.Bool("allow-risky", false, "also try the carriers that need an approval (asks first)")
 	fs.Parse(args)
 	if !ops.IsRoot() {
 		die("probe needs root (creates TUN devices)")
@@ -58,6 +59,25 @@ func cmdProbe(args []string) {
 			if *only == "" || *only == e.Name {
 				exits = append(exits, e)
 			}
+		}
+	}
+	for i := range exits {
+		e := &exits[i]
+		var wait []config.Carrier
+		for _, c := range e.Carriers {
+			if !e.Approved.Allow(c) {
+				wait = append(wait, c)
+			}
+		}
+		if *risky {
+			ok := askRisky(wait)
+			for _, c := range wait {
+				if slices.Contains(ok, c.Name) {
+					e.Approved = e.Approved.Set(c, true, "probe") // for this run only
+				}
+			}
+		} else if len(wait) > 0 {
+			ui.Info("%d carriers of %s need an approval and are left out (see -allow-risky and `fastlane carriers`)", len(wait), e.Name)
 		}
 	}
 	// The running service owns the tunnels: a second set to the same exit would

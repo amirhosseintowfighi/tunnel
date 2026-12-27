@@ -57,6 +57,7 @@ func cmdRun(args []string) {
 	raw.Cleanup() // rules of a run that was killed
 	switch f.Role {
 	case "exit":
+		warnRisky(f, log.Printf)
 		go secureLater(ctx, *after, f, func() error { return config.Secure(*cp) })
 		runExit(ctx, *cp)
 	case "entry":
@@ -206,6 +207,7 @@ func runEntry(ctx context.Context, path string, f *config.File, secureAfter time
 		log.Print(msg)
 		ring.Add(msg)
 	}
+	warnRisky(f, logf)
 	m := panel.NewManager(path, statusDir, f, logf)
 	go secureLater(ctx, secureAfter, f, m.Secure)
 	m.Start(ctx)
@@ -253,6 +255,9 @@ func cmdStatus() {
 			state := ui.Red + "down" + ui.Reset
 			if c.Up {
 				state = ui.Green + "up" + ui.Reset
+			}
+			if c.Blocked {
+				state = ui.Yel + "off" + ui.Reset
 			}
 			if c.Name == s.Active {
 				state += " *"

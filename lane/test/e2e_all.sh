@@ -64,13 +64,14 @@ SEL=${ONLY:-}; [ -n "$SEL" ] || SEL=$(for w in $WANT; do echo "$names" | grep -n
 # answers: type, host, index, carriers, ports(fastlane,sayeh,web), sni, ports(lightway,khaymali,vxlan), NAT, iface, client, entry ip, service
 ANS='\n\n\n\n\n\n\ny\ns0\nentry\n10.0.1.2\nn\n'
 [ "${KERNEL:-0}" = 1 ] && { ANS='y\ns0\nentry\n10.0.1.2\n'; [[ $WANT == *4in6* ]] && ANS="fd02::2\n${ANS}fd01::2\n"; ANS="${ANS}n\n"; }  # no ports to ask for
-printf "1\n10.0.2.2\n1\n$SEL\n$ANS" | ip netns exec lsrv $BIN setup -c $T/exit.json > $T/wiz-exit.out 2>&1
+risky=$(grep -qE ' (vxlan|gre|4in6|6to4) ' <<< " $WANT " && [ -z "${ONLY:-}" ] && echo 'y\n')
+printf "1\n10.0.2.2\n1\n$SEL\n$risky$ANS" | ip netns exec lsrv $BIN setup -c $T/exit.json > $T/wiz-exit.out 2>&1
 INV=$(grep -o 'FL[12]:[A-Za-z0-9_-]*' $T/wiz-exit.out | head -1)
 [ -n "$INV" ] || { sed 's/\x1b\[[0-9;]*m//g' $T/wiz-exit.out | tail -30; exit 1; }
 ip netns exec lsrv $BIN run -c $T/exit.json > $T/exit.log 2>&1 &
 sleep 3
 echo "### probe (filter=${FILTER:-0})"
-FASTLANE_DEBUG=${DEBUG:-} ip netns exec lcli $BIN probe --invite "$INV" --out $T/report.json 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | grep -E "${PAT:-✔|✘}"
+printf "$risky" | FASTLANE_DEBUG=${DEBUG:-} ip netns exec lcli $BIN probe -allow-risky --invite "$INV" --out $T/report.json 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | grep -E "${PAT:-✔|✘}"
 grep -E 'not started|exited' $T/exit.log | sed 's/\x1b\[[0-9;]*m//g' | head
 if [ -n "${ONLY:-}" ]; then exit; fi
 # without a filter every carrier must carry traffic; with loss, less is asked of them

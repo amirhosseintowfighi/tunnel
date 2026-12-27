@@ -172,6 +172,9 @@ func tokenAllowed(scope, method, path string) bool {
 	if method == http.MethodGet {
 		return true
 	}
+	if strings.HasPrefix(path, "/api/exits/") && strings.HasSuffix(path, "/approve") {
+		return false // the decision of a person
+	}
 	switch scope {
 	case "full":
 		return true
@@ -367,6 +370,13 @@ func (s *Server) routes(api *http.ServeMux) {
 		}
 	})
 	// kept for older scripts
+	api.HandleFunc("GET /api/risks", func(w http.ResponseWriter, r *http.Request) {
+		out := map[string]map[string]string{}
+		for _, k := range []string{config.RiskPlain, config.RiskRaw, config.RiskSpoof} {
+			out[k] = map[string]string{"fa": config.RiskText(k, "fa"), "en": config.RiskText(k, "en")}
+		}
+		jsonOut(w, 200, out)
+	})
 	api.HandleFunc("GET /api/state", func(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, 200, map[string]any{"exits": m.States(), "settings": s.settingsView(), "now": time.Now()})
 	})
@@ -471,6 +481,20 @@ func (s *Server) routes(api *http.ServeMux) {
 			return err
 		}
 		return m.SetLabel(n, req.Label)
+	})
+	exitAct("approve", func(n string, w http.ResponseWriter, r *http.Request) error {
+		var req struct {
+			Carrier string
+			On      bool
+			Accept  bool // the warning was shown and accepted
+		}
+		if err := body(r, &req); err != nil {
+			return err
+		}
+		if req.On && !req.Accept {
+			return errors.New("the warning has to be accepted")
+		}
+		return m.Approve(n, req.Carrier, req.On, "panel:"+caller(r).Name)
 	})
 	exitAct("limits", func(n string, w http.ResponseWriter, r *http.Request) error {
 		var req struct {
@@ -1067,6 +1091,7 @@ func (s *Server) routes(api *http.ServeMux) {
 			return
 		}
 		f := req.Config
+		f.Migrate()
 		f.Schema = m.File().Schema // as this server keeps it
 		if err := f.Complete(); err != nil {
 			errOut(w, 400, err)

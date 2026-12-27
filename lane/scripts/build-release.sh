@@ -4,7 +4,7 @@
 # The tarball holds the fastlane binary plus the bundled Golden-GRE, khaymali and
 # Lightway (static builds from third_party/, see their LICENSE files).
 # Needs: go, gcc (static glibc), rustup, musl-tools, cmake, autoconf, automake,
-# libtool, clang, initialised submodules.
+# libtool, clang, python3, initialised submodules.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 V=${1:?usage: build-release.sh VERSION}
@@ -57,13 +57,27 @@ for b in lightway-client lightway-server; do
 done
 cp $LW/LICENSE "$S/LICENSES/lightway.LICENSE"
 
+echo "==> licences"
+scripts/notices.sh --check
+cp ../LICENSE ../THIRD_PARTY_NOTICES "$S/LICENSES/"
+for r in $KM $LW; do
+  TC=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' $r/rust-toolchain.toml)
+  (cd $r && cargo +"$TC" metadata --format-version 1 --locked --filter-platform "$RT") |
+    scripts/crate-licenses.py "$S/LICENSES/rust/$(basename $r)"
+done
+cp "$(find $LW/target/$RT/release/build -path '*wolfssl-src/COPYING' | head -1)" "$S/LICENSES/wolfssl.COPYING"
+
 cat > "$S/LICENSES/README" <<EOF
+fastlane          FastLane    $V  https://github.com/amirhosseintowfighi/tunnel  (LICENSE)
 lib/golden-gre-*  Golden-GRE  $(git -C $GG rev-parse HEAD)  https://github.com/LivingG0D/Golden-GRE  (Apache-2.0)
 lib/khaymali      khaymali    $(git -C $KM rev-parse HEAD)  https://github.com/DevSorena/khaymali    (MIT)
 lib/lightway-*    Lightway    $(git -C $LW rev-parse HEAD)  https://github.com/expressvpn/lightway   (AGPL-3.0)
 
 Lightway is AGPL-3.0. Its complete source for this exact build is the commit
 above, also included in the FastLane repository as lane/third_party/lightway.
+Its Cargo.lock fixes the source of every crate, wolfSSL (GPL-3.0) included.
+THIRD_PARTY_NOTICES covers what is compiled into fastlane, rust/ the crates in
+khaymali and Lightway.
 EOF
 tar -C "$S" -czf "out/fastlane-$V-linux-$A.tar.gz" fastlane lib LICENSES
 echo "==> out/fastlane-$V-linux-$A.tar.gz"

@@ -107,7 +107,9 @@ jobs:
       - name: Tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y nftables iproute2 iperf3 python3-cryptography "linux-modules-extra-$(uname -r)"
+          sudo apt-get install -y nftables iproute2 iperf3 python3-cryptography
+          # newer kernels have these modules in their main package
+          sudo apt-get install -y "linux-modules-extra-$(uname -r)" || true
           sudo systemctl disable --now iperf3 2>/dev/null || true
           for m in vxlan ip_gre sit ip6_gre; do sudo modprobe $m || echo "::warning::no kernel module $m"; done
       - name: Install, update, roll back, terminal, uninstall
@@ -123,6 +125,7 @@ jobs:
       - name: Results
         if: always()
         run: |
+          [ -f lane/out/e2e/summary.tsv ] || exit 0
           { echo "| test | result | seconds | reason |"; echo "|---|---|---|---|"
             awk -F'\t' '{print "| "$1" | "$2" | "$3" | "$4" |"}' lane/out/e2e/summary.tsv; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

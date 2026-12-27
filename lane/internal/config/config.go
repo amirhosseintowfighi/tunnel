@@ -76,7 +76,7 @@ type Identity struct {
 	KeyPEM    string `json:"key_pem" secret:"1"`
 	NoisePriv string `json:"noise_priv" secret:"1"`
 	NoisePub  string `json:"noise_pub"`
-	RakhshPin string `json:"rakhsh_pin"`
+	CertPin   string `json:"rakhsh_pin"`                      // the JSON name is in every invite and config made so far
 	SayehPriv string `json:"sayeh_priv,omitempty" secret:"1"` // base64 WireGuard key
 	SayehPub  string `json:"sayeh_pub,omitempty"`
 	SSHKey    string `json:"ssh_key,omitempty" secret:"1"` // ssh carrier: this client's private key (PEM)

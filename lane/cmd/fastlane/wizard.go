@@ -20,8 +20,8 @@ import (
 	"lane/internal/carrier"
 	"lane/internal/cloudflare"
 	"lane/internal/config"
+	"lane/internal/dgram"
 	"lane/internal/ops"
-	"lane/internal/rakhsh"
 	"lane/internal/sayeh"
 	"lane/internal/secure"
 	"lane/internal/sshcarrier"
@@ -66,7 +66,7 @@ func wizard(args []string) {
 func randHex(n int) string { b := make([]byte, n); rand.Read(b); return hex.EncodeToString(b) }
 
 func newIdentity(name string) (config.Identity, error) {
-	c, k, pin, err := rakhsh.CertPEM("cdn-" + name)
+	c, k, pin, err := dgram.CertPEM("cdn-" + name)
 	if err != nil {
 		return config.Identity{}, err
 	}
@@ -79,7 +79,7 @@ func newIdentity(name string) (config.Identity, error) {
 	if err != nil {
 		return config.Identity{}, err
 	}
-	return config.Identity{Name: name, CertPEM: string(c), KeyPEM: string(k), RakhshPin: pin,
+	return config.Identity{Name: name, CertPEM: string(c), KeyPEM: string(k), CertPin: pin,
 		NoisePriv: hex.EncodeToString(nk.Private), NoisePub: hex.EncodeToString(nk.Public), SayehPriv: sp, SayehPub: spub,
 		SSHKey: sshKey, SSHPub: sshPub}, nil
 }
@@ -260,7 +260,7 @@ func backupConfig(path string) {
 func fillCarrierSecrets(c *config.ServerCarrier, host string, idx int) error {
 	switch c.Proto {
 	case "fastlane", "rakhsh":
-		crt, key, pin, err := rakhsh.CertPEM("cdn-" + host)
+		crt, key, pin, err := dgram.CertPEM("cdn-" + host)
 		if err != nil {
 			return err
 		}
@@ -278,7 +278,7 @@ func fillCarrierSecrets(c *config.ServerCarrier, host string, idx int) error {
 		c.Sayeh = &config.SayehParams{Jc: p.Jc, Jmin: p.Jmin, Jmax: p.Jmax, S1: p.S1, S2: p.S2, H1: p.H1, H2: p.H2, H3: p.H3, H4: p.H4}
 	case "web":
 		sni := ui.Ask("SNI / site name shown to scanners", "www.example.com")
-		crt, key, pin, err := rakhsh.CertPEM(sni)
+		crt, key, pin, err := dgram.CertPEM(sni)
 		if err != nil {
 			return err
 		}
@@ -622,7 +622,7 @@ func newPanel(listen string) (*config.Panel, string, error) {
 	if host == "" || host == "0.0.0.0" {
 		host = detectIP()
 	}
-	crt, key, _, err := rakhsh.CertPEM(host)
+	crt, key, _, err := dgram.CertPEM(host)
 	if err != nil {
 		return nil, "", err
 	}

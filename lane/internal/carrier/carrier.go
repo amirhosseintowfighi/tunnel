@@ -17,10 +17,10 @@ import (
 	"github.com/flynn/noise"
 
 	"lane/internal/config"
+	"lane/internal/dgram"
 	"lane/internal/facade"
 	"lane/internal/link"
 	"lane/internal/ops"
-	"lane/internal/rakhsh"
 	"lane/internal/sayeh"
 	"lane/internal/secure"
 	"lane/internal/shim"
@@ -266,7 +266,7 @@ func StartClient(parent context.Context, e config.Exit, c config.Carrier, logf L
 				lg("%v", err)
 				return
 			}
-			rakhsh.RunClient(ctx, rakhsh.ClientOpts{Cert: cert, ServerPin: c.ServerPin, Dial: dial, Dev: dev, Logf: lg})
+			dgram.RunClient(ctx, dgram.ClientOpts{Cert: cert, ServerPin: c.ServerPin, Dial: dial, Dev: dev, Logf: lg})
 		case "noise":
 			dial, err := clientWire(c, e.Host)
 			if err != nil {
@@ -429,7 +429,7 @@ func (x *exitServer) keep(ctx context.Context, sc config.ServerCarrier, lg Logf)
 
 func (x *exitServer) allowPin(pin string) bool {
 	for _, c := range x.s.Clients {
-		if c.RakhshPin == pin {
+		if c.CertPin == pin {
 			return true
 		}
 	}
@@ -657,7 +657,7 @@ func (x *exitServer) run(ctx context.Context, sc config.ServerCarrier, lg Logf) 
 		if err != nil {
 			return err
 		}
-		return rakhsh.RunServer(ctx, rakhsh.ServerOpts{Cert: cert, Allow: x.allowPin, Conn: w, Dev: dev, Logf: lg})
+		return dgram.RunServer(ctx, dgram.ServerOpts{Cert: cert, Allow: x.allowPin, Conn: w, Dev: dev, Logf: lg})
 	case "noise":
 		w, err := x.wire(ctx, sc, 0)
 		if err != nil {

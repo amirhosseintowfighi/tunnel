@@ -57,7 +57,15 @@ func TestExitCarriersAreIndependent(t *testing.T) {
 		RunServer(ctx, s, func(f string, a ...any) { mu.Lock(); lines = append(lines, fmt.Sprintf(f, a...)); mu.Unlock() })
 		close(done)
 	}()
-	time.Sleep(400 * time.Millisecond)
+	for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		mu.Lock()
+		n := len(lines)
+		mu.Unlock()
+		if n >= 2 { // both failed once
+			break
+		}
+	}
+	time.Sleep(400 * time.Millisecond) // several more tries, which must not be logged
 	select {
 	case <-done:
 		t.Fatal("the exit stopped because a carrier failed")

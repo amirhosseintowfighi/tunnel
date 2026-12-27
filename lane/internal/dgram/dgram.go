@@ -1,4 +1,4 @@
-// Package rakhsh is the PXCloud-Rakhsh-style transport stack:
+// Package dgram is the transport stack of the "fastlane" carriers:
 //
 //	TUN <-> IP packets + adaptive Reed-Solomon FEC <-> DTLS 1.2 (pion) <-> datagram socket
 //
@@ -7,7 +7,7 @@
 // The datagram socket is any net.PacketConn, so the same stack runs over raw
 // UDP, a DNS facade or ICMP echo (see internal/shim). Both ends authenticate
 // with self-signed ECDSA certificates and pin the peer's SHA-256 fingerprint.
-package rakhsh
+package dgram
 
 import (
 	"context"
@@ -64,7 +64,7 @@ func CertPEM(cn string) (crt, key []byte, pin string, err error) {
 
 // GenCert writes <prefix>.crt / <prefix>.key and returns the pin.
 func GenCert(prefix string) (string, error) {
-	c, k, pin, err := CertPEM("rakhsh")
+	c, k, pin, err := CertPEM("fastlane")
 	if err != nil {
 		return "", err
 	}
@@ -184,7 +184,7 @@ func RunClient(ctx context.Context, o ClientOpts) error {
 			}
 			defer ks.Close()
 			tune(ks)
-			o.Logf("rakhsh session up (DTLS+KCP+FEC %d/%d)", DataShards, ParityShards)
+			o.Logf("session up (DTLS+KCP+FEC %d/%d)", DataShards, ParityShards)
 			return web.Pump(ctx, ks, newReader(ks), o.Dev, popts)
 		}()
 		o.Logf("session ended: %v", err)
@@ -280,7 +280,7 @@ func RunServer(ctx context.Context, o ServerOpts) error {
 			}
 			tune(ks)
 			cctx := newest()
-			o.Logf("rakhsh session up from %s", ra)
+			o.Logf("session up from %s", ra)
 			if o.OnUp != nil {
 				o.OnUp()
 			}

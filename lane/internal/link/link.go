@@ -46,6 +46,7 @@ type Config struct {
 	MaxFrame int           // max IP packet size accepted from the device (default 1280)
 	KeepAl   time.Duration // default 3s
 	Dead     time.Duration // silence before client re-handshakes, default 9s
+	Rekey    time.Duration // the client makes new keys after this long, up to twice as long; default 3m
 	Logf     func(string, ...any)
 }
 
@@ -61,6 +62,12 @@ type Link struct {
 	// message can be a recording that somebody plays back, so it must not
 	// replace the session in use; only the real client can use the new keys.
 	next []*secure.Session
+	// Keys are changed while the link runs. prev is the session before this
+	// one: packets that were on the way when it was replaced can still be read.
+	prev      *secure.Session
+	prevUntil time.Time
+	facIdx    int       // client: the facade in use
+	rekeyAt   time.Time // client: when to ask for new keys
 
 	// stats
 	TxPkts, RxPkts uint64
@@ -74,6 +81,9 @@ func New(c Config) *Link {
 	}
 	if c.Dead == 0 {
 		c.Dead = 9 * time.Second
+	}
+	if c.Rekey == 0 {
+		c.Rekey = 3 * time.Minute
 	}
 	if c.MaxFrame == 0 {
 		c.MaxFrame = 1280
@@ -129,6 +139,34 @@ func (l *Link) send(f facade.Facade, to net.Addr, tag byte, body []byte, reply b
 	return err
 }
 
+// replace puts s in use; the session before it can be read a little longer.
+// Called with mu held.
+func (l *Link) replace(s *secure.Session) {
+	l.prev, l.prevUntil = l.sess, time.Now().Add(prevFor)
+	l.sess = s
+	l.rekeyAt = time.Now().Add(l.c.Rekey + mrand.N(l.c.Rekey)) // no fixed rhythm on the wire
+}
+
+const (
+	prevFor    = 15 * time.Second
+	rekeyRetry = 5 * time.Second
+)
+
+// handshake sends the first message through facade i.
+func (l *Link) handshake(i int) {
+	ini, m1, err := secure.NewInitiator(l.c.Static, l.c.PeerPub)
+	if err != nil {
+		return
+	}
+	l.mu.Lock()
+	l.pend[i] = ini
+	l.mu.Unlock()
+	f := l.c.Facades[i]
+	if err := l.send(f, l.c.Remote, tagHS1, m1, false); err != nil {
+		l.c.Logf("handshake send (%s): %v", f.Name(), err)
+	}
+}
+
 func (l *Link) timers(ctx context.Context) {
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
@@ -142,28 +180,29 @@ func (l *Link) timers(ctx context.Context) {
 		}
 		l.mu.Lock()
 		sess, peer, fac, last := l.sess, l.peer, l.fac, l.last
+		if l.prev != nil && time.Now().After(l.prevUntil) {
+			l.prev = nil // these keys are gone for good
+		}
+		rekey := !l.c.Server && sess != nil && time.Now().After(l.rekeyAt)
+		if rekey {
+			l.rekeyAt = time.Now().Add(rekeyRetry) // unless the answer comes first
+		}
+		facIdx := l.facIdx
 		l.mu.Unlock()
 		if !l.c.Server {
 			if sess == nil || time.Since(last) > l.c.Dead {
 				if sess != nil { // silent path: drop the session, move on to the next facade
 					l.mu.Lock()
-					l.sess = nil
+					l.sess, l.prev = nil, nil
 					l.mu.Unlock()
 				}
 				i := attempt % len(l.c.Facades)
 				attempt++
-				ini, m1, err := secure.NewInitiator(l.c.Static, l.c.PeerPub)
-				if err != nil {
-					continue
-				}
-				l.mu.Lock()
-				l.pend[i] = ini
-				l.mu.Unlock()
-				f := l.c.Facades[i]
-				if err := l.send(f, l.c.Remote, tagHS1, m1, false); err != nil {
-					l.c.Logf("handshake send (%s): %v", f.Name(), err)
-				}
+				l.handshake(i)
 				continue
+			}
+			if rekey {
+				l.handshake(facIdx)
 			}
 		}
 		if sess != nil && time.Since(lastKeep) >= l.c.KeepAl {
@@ -422,20 +461,30 @@ func (l *Link) handle(idx int, f facade.Facade, from net.Addr, tag byte, body []
 			return true
 		}
 		l.mu.Lock()
-		l.sess, l.peer, l.fac, l.last = s, l.c.Remote, f, time.Now()
+		first := l.sess == nil
+		l.replace(s)
+		l.peer, l.fac, l.facIdx, l.last = l.c.Remote, f, idx, time.Now()
 		delete(l.pend, idx)
 		l.mu.Unlock()
 		l.sendData(s, f, l.c.Remote, kindKeep, nil) // the server starts using the session on this
-		l.c.Logf("session up via %s", f.Name())
+		if first {
+			l.c.Logf("session up via %s", f.Name())
+		}
 		return true
 	case tag == tagData:
 		l.mu.Lock()
-		s, next := l.sess, l.next
+		s, prev, next := l.sess, l.prev, l.next
 		l.mu.Unlock()
 		var pt []byte
 		err := errNoSession
 		if s != nil {
 			pt, err = s.Open(body)
+		}
+		old := false
+		if err != nil && prev != nil {
+			if pt, err = prev.Open(body); err == nil {
+				old = true
+			}
 		}
 		var fresh *secure.Session
 		for i := len(next) - 1; err != nil && i >= 0; i-- {
@@ -446,16 +495,17 @@ func (l *Link) handle(idx int, f facade.Facade, from net.Addr, tag byte, body []
 		if err != nil || len(pt) < 1 {
 			return false
 		}
-		if fresh != nil {
+		if fresh != nil && s == nil {
 			l.c.Logf("session up via %s from %s", f.Name(), from)
 		}
 		l.mu.Lock()
 		if fresh != nil {
-			l.sess, l.next = fresh, nil
+			l.replace(fresh)
+			l.next = nil
 		}
 		l.last = time.Now()
 		l.RxPkts++
-		if l.c.Server { // roaming: follow the authenticated source
+		if l.c.Server && !old { // roaming: follow the authenticated source
 			l.peer, l.fac = from, f
 		}
 		l.mu.Unlock()

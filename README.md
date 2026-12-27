@@ -100,7 +100,7 @@ curl -fsSL https://github.com/amirhosseintowfighi/tunnel/releases/latest/downloa
 ```
 The installer:
 * detects amd64 or arm64;
-* downloads the matching package and **verifies its SHA-256 checksum**;
+* downloads the matching package and **verifies its SHA-256 checksum**, and its signature once releases are signed;
 * installs:
   * `/usr/local/bin/fastlane`;
   * the bundled tunnel programs, in `/usr/local/lib/fastlane/bin/`;
@@ -111,19 +111,16 @@ The installer:
 curl -fsSL https://github.com/amirhosseintowfighi/tunnel/releases/latest/download/install.sh | sudo FASTLANE_VERSION=v1.0.4 sh
 ```
 
-### Manual install (no curl pipe)
-Download `fastlane-<version>-linux-<arch>.tar.gz` and `SHA256SUMS` from the
-[Releases page](https://github.com/amirhosseintowfighi/tunnel/releases), then:
+### Without the curl pipe, or without GitHub
+Download these from the [Releases page](https://github.com/amirhosseintowfighi/tunnel/releases) on any machine:
+`install.sh`, `fastlane-<version>-linux-<arch>.tar.gz`, `SHA256SUMS`, and `SHA256SUMS.sig` if the release has one.
+Copy them into one directory on the server (with `scp`), then:
 ```bash
-sha256sum -c --ignore-missing SHA256SUMS
-tar xzf fastlane-*-linux-amd64.tar.gz
-sudo install -m 755 fastlane /usr/local/bin/
-sudo mkdir -p /usr/local/lib/fastlane/bin && sudo install -m 755 lib/* /usr/local/lib/fastlane/bin/
+sudo sh install.sh ./fastlane-*-linux-amd64.tar.gz
 ```
-
-### If the Iran server cannot reach GitHub
-Download the package on the foreign server (or anywhere else) and copy it over with `scp`. Then do the
-manual install above.
+The same checks are made. A FastLane that is installed already (after v1.2.0) can do it too, and rolls back if needed:
+`sudo fastlane update -file fastlane-vX.Y.Z-linux-amd64.tar.gz`. `xray`, `frp` and `backhaul` are separate downloads:
+`fastlane addon list` shows the addresses, `sudo fastlane addon install FILE` installs a copied file.
 
 ---
 
@@ -414,11 +411,11 @@ From v1.1.0 the panel is new: Persian and English, dark and light, and it works 
   * **notifications**: **Telegram** (alerts and an interactive bot, see below) and/or a **webhook**: on an exit going down
     or coming back, a tunnel switch, a port closing (traffic or date), and 3 days before a port's end date;
   * **API tokens** with three levels: read only, ports (manage forwards and plans), full;
-  * **backup**: download the configuration as JSON and **restore** it; **automatic backups** every few hours or days,
-    kept on the server (you choose how many), optionally **encrypted** with a password (AES-256-GCM)
-    and **sent to Telegram**;
+  * **backup**: download the configuration and **restore** it; **automatic backups** every few hours or days,
+    kept on the server (you choose how many) and optionally **sent to Telegram**. Backups are always encrypted with
+    your password (AES-256-GCM);
   * system: network tuning (BBR, buffers), **update now** (see [Day-to-day management](#13-day-to-day-management)), service restart,
-    and the optional **web terminal** toggle (below).
+    and the state of the optional **web terminal** (below).
 * **Logs:** the latest log lines.
 
 **Cloudflare DNS failover (optional).** The entry can keep one Cloudflare DNS record pointed at a server that is
@@ -430,11 +427,14 @@ address the entry checks that the forwarded port has a working tunnel. The dashb
 Set it up in the entry
 wizard (it verifies the token against the live API before saving), or under `dns` in the config file.
 
-**Web terminal (optional, off by default).** An admin-only shell on the entry, in the browser, for when you would
-otherwise reach for SSH. Turn it on in *Settings → System*; a new *Terminal* page then appears for admins. Only an
-authenticated admin can open it — viewer accounts and API tokens cannot — it runs over a WebSocket on the panel's
-own HTTPS with a same-origin check, and it is served by a real pseudo-terminal, so `vim`, `htop` and job control
-work. Leave it off unless you need it.
+**Web terminal (optional, off by default).** A root shell on the entry, in the browser, for when you would otherwise
+reach for SSH. Only root on the server can turn it on, so that someone who gets into the panel does not get the server:
+```bash
+sudo fastlane terminal on          # for 24 hours; -for 1h, or -for 0 for no end
+sudo fastlane terminal off
+```
+A *Terminal* page then appears for admins. Opening it needs two-step sign-in on your account, your password and a new
+code, every time. A session lasts an hour at most, two can be open at once, and each is written to the activity log.
 
 **Telegram bot** (from v1.1.0). In *Settings → Notifications*, give the bot token from @BotFather and turn on
 *Interactive bot*. Then press *Make pairing code* (admin or viewer) and send `/pair CODE` to your bot in a private chat;
@@ -495,14 +495,19 @@ sudo fastlane panel-passwd && sudo systemctl restart fastlane
 | `fastlane invite NAME [-c FILE]` | exit | creates another client and prints its invite (reloads the service) |
 | `fastlane service [-c FILE]` | both | installs and starts the systemd service `fastlane.service` |
 | `fastlane panel-passwd [-c FILE]` | entry | sets a new panel password (or enables the panel) |
-| `fastlane update [-version vX.Y.Z] [-y]` | both | installs a release after checking it against the release's `SHA256SUMS`, restarts the service, and puts the old version back if the new one does not stay up |
+| `fastlane update [-version vX.Y.Z] [-y]` | both | installs a release after checking its `SHA256SUMS` (and signature), restarts the service, and puts the old version back if the new one does not stay up |
+| `fastlane update -file ARCHIVE` | both | the same from a copied file, with `SHA256SUMS` (and `.sig`) next to it |
 | `fastlane update -rollback` | both | puts back the version kept by the last update |
+| `fastlane terminal on [-for 24h]` / `off` / `status` | entry | allows or forbids the panel's web terminal |
+| `fastlane addon list` / `fetch` / `install FILE` | both | the programs of the `xray`, `frp` and `backhaul` tunnels |
+| `fastlane restore-config` | both | goes back to the config that setup replaced |
 | `fastlane spoof-scan recv` / `send -to IP -ips LIST` | both | find which forged source addresses a path passes, to set up the `fastlane-spoof` carrier (run `recv` on one server, `send` on the other, then swap) |
 | `fastlane sni-scan [hosts...] [-f FILE] [-ok]` | both | test hosts for use as the `xray` carrier's Reality disguise SNI (TLS 1.3 + HTTP/2 + a valid public certificate); with no hosts it scans a built-in list of common foreign CDNs |
 | `fastlane uninstall [-y] [-keep-config]` | both | removes FastLane from this server (see [Uninstall](#uninstall)) |
 | `fastlane version` | both | prints the version |
 
-The default config file is `/etc/fastlane/config.json` (mode 600; it contains keys).
+The default config file is `/etc/fastlane/config.json` (mode 600). Keys and passwords are in two files next
+to it: `config.secrets.json` (encrypted) and `config.secrets.key`. Keep the three together.
 Logs: `journalctl -u fastlane -f`.
 
 ---
@@ -546,7 +551,7 @@ journalctl -u fastlane -f
 sudo fastlane invite iran2
 ```
 
-**Upgrade** both servers. Your configuration is kept:
+**Upgrade** both servers. Your configuration is kept. From v1.2.0 or older, read [docs/migration.md](docs/migration.md) first (Persian; [summary in English](CHANGELOG.md)):
 ```bash
 sudo fastlane update
 ```
@@ -628,7 +633,9 @@ sudo sysctl -w net.ipv4.icmp_echo_ignore_all=0     # exit only: answer ping agai
 * Invites are data only: a crafted invite cannot run commands on the entry.
 * All tunnels except `vxlan`, `gre`, `6to4` and `4in6` are encrypted and authenticate the other side: certificate pinning,
   Noise IK and WireGuard keys.
-* The config file is written with mode 600.
+* Keys and passwords are kept encrypted in `config.secrets.json`, apart from `config.json`; the key is next to it, mode 600.
+  This keeps them out of a config you copy or show to someone; it does not stop whoever is root on the server.
+* How to report a problem and check a release: [SECURITY.md](SECURITY.md).
 * The DNS and ICMP tunnels hide the traffic's form, not its existence. A censor that checks whether a server
   is a real DNS resolver could still flag them.
 * The panel is HTTPS with a self-signed certificate (or Let's Encrypt with a domain). Keep the password strong,
@@ -657,16 +664,17 @@ Last run 2026-12-27; commands, environment and numbers are in [docs/validation.m
   * when port 53 was also blocked, traffic moved to `noise-icmp` in about 18 seconds.
 * Lab throughput, which only shows the software is not the bottleneck: from about 200 Mbit/s (`khaymali`) to several
   Gbit/s, depending on the tunnel.
-* Over a simulated long path (`test/e2e_wan.sh`: 42 ms and 1% loss each way, 300 Mbit/s limit) ten tunnels reached
-  about 230–300 Mbit/s down and 90–205 Mbit/s up.
+* Over a simulated long path (`LOSS=1 test/e2e_wan.sh`: 42 ms and 1% loss each way, 300 Mbit/s limit) ten tunnels reached
+  about 220–300 Mbit/s down and 70–210 Mbit/s up.
 * Over a lossy, policed link (`LOSSY=1 test/e2e_all.sh`: 1% random loss each way, 100 Mbit/s limit), every
-  tunnel kept working at about 40–130 Mbit/s. The `fastlane` family is lowest there, because its
+  tunnel kept working at about 40–140 Mbit/s. The `fastlane` family is among the lowest there, because its
   error correction spends about 30% of the bandwidth on repair data.
 
 **Not tested:**
 * Any real Iranian network. Use `fastlane probe` from inside Iran.
 * `golden-gre`, `gre`, `6to4` and `4in6` end to end: the test kernel lacks these link types.
-* arm64 builds only on a build server, never on a real ARM server.
+* arm64 on a real server; it is built on GitHub's arm64 machines.
+* The build and test workflow as it is now: it has not run on GitHub yet.
 
 **Limits:**
 * One invite (client) can only be connected from one machine at a time.
@@ -688,17 +696,19 @@ The full bundle also needs `gcc`, `musl-tools`, `rustup`, `cmake`, `autoconf`, `
 Tests:
 ```bash
 go test ./...
-sudo test/e2e_fastlane.sh
-sudo test/e2e_all.sh
-sudo test/e2e_multi.sh
-sudo test/e2e_uninstall.sh
+sudo bin/fastlane addon fetch                # xray, frp, backhaul
+sudo test/run.sh                             # every end-to-end test, from bin/fastlane; logs in out/e2e
+sudo test/install.sh out/fastlane-….tar.gz   # install, update, roll back; only on a throw-away machine with systemd
 ```
-The last three need root, `iperf3` and `nftables`.
+The end-to-end tests need `nftables`, `iproute2`, `iperf3` and `python3-cryptography`. A test that cannot run says why and
+counts as skipped, not as passed.
 
 **Releases:**
 * Pushing a tag `vX.Y.Z` runs `.github/workflows/release.yml`.
-* It builds amd64 and arm64 and publishes the release with `SHA256SUMS` and `install.sh`.
-* Every branch push runs the same build without publishing.
+* It builds amd64 and arm64, runs all tests on the result, and publishes the release with `SHA256SUMS`, `install.sh`,
+  SBOMs and build provenance.
+* Every branch push does the same without publishing.
+* To sign releases, run `scripts/release-key.sh FILE` once on your own computer and follow what it prints.
 
 Layout:
 | Path | |

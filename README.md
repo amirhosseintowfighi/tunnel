@@ -657,7 +657,10 @@ Last run 2026-12-27; commands, environment and numbers are in [docs/validation.m
   * speed-test on/off and the budget;
   * user traffic;
   * two exits routing two user subnets.
-* Every tunnel except `golden-gre`, `gre`, `6to4` and `4in6` came up and carried traffic.
+* Every tunnel came up and carried traffic. `golden-gre`, `gre`, `6to4` and `4in6` ran on GitHub's machines, which have
+  the kernel modules.
+* All of these tests, and installing, updating, rolling back and uninstalling with a real systemd, passed on GitHub's
+  amd64 and arm64 machines ([run](https://github.com/amirhosseintowfighi/tunnel/actions/runs/52087011524)).
 * With the filter model:
   * plain UDP and TLS tunnels died;
   * the DNS and ICMP tunnels kept working;
@@ -672,9 +675,7 @@ Last run 2026-12-27; commands, environment and numbers are in [docs/validation.m
 
 **Not tested:**
 * Any real Iranian network. Use `fastlane probe` from inside Iran.
-* `golden-gre`, `gre`, `6to4` and `4in6` end to end: the test kernel lacks these link types.
-* arm64 on a real server; it is built on GitHub's arm64 machines.
-* The build and test workflow as it is now: it has not run on GitHub yet.
+* Publishing a signed release: there is no release key yet.
 
 **Limits:**
 * One invite (client) can only be connected from one machine at a time.

@@ -820,13 +820,19 @@ const Servers = {
       <div class="field"><label for="sn">${t('display_name')}</label><input type="text" id="sn" dir="ltr" maxlength="32" placeholder="tehran-2"></div>
       <div class="field"><label for="su">${t('srv_url')}</label><input type="text" id="su" dir="ltr" placeholder="https://5.6.7.8:2244/k7m2xq9p4d/"><span class="hint">${t('srv_url_hint')}</span></div>
       <div class="field"><label for="sk">${t('srv_token')}</label><input type="password" id="sk" dir="ltr" placeholder="fl_…"><span class="hint">${t('srv_token_hint')}</span></div>
+      <div id="spin" class="hide"><p style="margin:0 0 8px">${t('srv_pin')}</p><div class="secret"><code class="ltr" style="flex:1;word-break:break-word"></code></div></div>
       <span class="msg" id="sm"></span></div>
       <div class="foot"><button class="btn" id="sx">${t('cancel')}</button><button class="btn pri" id="sa">${t('add_server')}</button></div>`, m => {
       $('#sx', m).onclick = closeOverlay;
       $('#sa', m).onclick = async () => {
         const b = $('#sa', m); b.disabled = true; $('#sm', m).className = 'msg'; $('#sm', m).textContent = t('srv_checking');
-        try { await post('servers', { name: $('#sn', m).value, url: $('#su', m).value, token: $('#sk', m).value }); closeOverlay(); toast(t('saved')); Servers.load(); }
-        catch (e) { msgOut($('#sm', m), e); b.disabled = false; }
+        try { await post('servers', { name: $('#sn', m).value, url: $('#su', m).value, token: $('#sk', m).value, pin: m.dataset.pin || '' }); closeOverlay(); toast(t('saved')); Servers.load(); }
+        catch (e) {
+          b.disabled = false; $('#spin', m).classList.add('hide'); delete m.dataset.pin; b.textContent = t('add_server');
+          if (!e.data?.pin) return msgOut($('#sm', m), e);
+          $('#sm', m).textContent = ''; m.dataset.pin = e.data.pin; b.textContent = t('srv_pin_ok');
+          $('#spin code', m).textContent = e.data.pin.match(/.{4}/g).join(' '); $('#spin', m).classList.remove('hide');
+        }
       };
     });
   },

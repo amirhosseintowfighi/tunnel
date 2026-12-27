@@ -3,8 +3,8 @@
 // operator can run commands from the panel. It is OFF by default and, when the
 // panel enables it, only an authenticated admin ever reaches the handler.
 //
-// The security boundary is the panel's own auth plus the panel.Terminal flag;
-// this package assumes the caller has already checked both. The PTY is opened
+// The security boundary is the panel's (see termWS there): this package assumes
+// that the caller has checked everything already. The PTY is opened
 // through /dev/ptmx with golang.org/x/sys/unix, so there is no extra
 // dependency and the shell behaves like a real tty (job control, vim, htop).
 //
@@ -17,6 +17,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -28,6 +29,38 @@ import (
 
 // Shell is the program the terminal runs. Overridable for tests.
 var Shell = "/bin/bash"
+
+// MaxSession is how long one terminal may stay open.
+const MaxSession = time.Hour
+
+// command is the shell to run. The service is confined by systemd (it cannot
+// write to /usr, for example); the admin's shell runs in a unit of its own.
+func command() (*exec.Cmd, string) {
+	home := os.Getenv("HOME") // a systemd service has none
+	if home == "" {
+		home = "/root"
+	}
+	if os.Getenv("INVOCATION_ID") != "" {
+		if p, err := exec.LookPath("systemd-run"); err == nil {
+			args := []string{"--quiet", "--collect", "--pty", "--service-type=exec", "--description=FastLane web terminal",
+				"--property=RuntimeMaxSec=" + strconv.Itoa(int(MaxSession.Seconds()))}
+			for _, e := range environ(home) {
+				args = append(args, "--setenv="+e)
+			}
+			return exec.Command(p, append(args, Shell, "-l")...), home
+		}
+	}
+	return exec.Command(Shell, "-l"), home
+}
+
+func environ(home string) []string {
+	lang := os.Getenv("LANG")
+	if lang == "" {
+		lang = "C.UTF-8"
+	}
+	return []string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "TERM=xterm-256color", "HOME=" + home,
+		"USER=root", "LOGNAME=root", "SHELL=" + Shell, "LANG=" + lang}
+}
 
 // clientMsg is what the browser sends: either keystrokes (D) or a resize (R/C).
 type clientMsg struct {
@@ -106,15 +139,11 @@ func setSize(f *os.File, rows, cols uint16) {
 func Handler(logf func(string, ...any), allowed func(typed bool) bool) websocket.Handler {
 	return func(ws *websocket.Conn) {
 		defer ws.Close()
-		cmd := exec.Command(Shell, "-l")
-		home := os.Getenv("HOME") // a systemd service has none
-		if home == "" {
-			home = "/root"
-		}
+		cmd, home := command()
 		if st, err := os.Stat(home); err == nil && st.IsDir() {
 			cmd.Dir = home
 		}
-		cmd.Env = append(os.Environ(), "TERM=xterm-256color", "HOME="+home)
+		cmd.Env = environ(home) // not the service's own, which may hold more than a shell should see
 		ptmx, err := startPTY(cmd)
 		if err != nil {
 			if logf != nil {
@@ -185,8 +214,11 @@ func Handler(logf func(string, ...any), allowed func(typed bool) bool) websocket
 
 		t := time.NewTicker(3 * time.Second)
 		defer t.Stop()
+		end := time.After(MaxSession)
 		for {
 			select {
+			case <-end:
+				return
 			case <-stop:
 				return
 			case <-t.C:

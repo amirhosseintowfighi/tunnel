@@ -395,6 +395,21 @@ func (m *Manager) File() config.File {
 	return f
 }
 
+// Secure moves the secrets out of the main config file (see config.Secure).
+func (m *Manager) Secure() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.f.Schema >= config.SchemaSecrets {
+		return nil
+	}
+	m.f.Schema = config.SchemaSecrets
+	if err := m.save(); err != nil {
+		m.f.Schema = 0
+		return err
+	}
+	return nil
+}
+
 func (m *Manager) save() error { return m.f.Save(m.path) }
 
 // Update changes the config under the lock and saves it.

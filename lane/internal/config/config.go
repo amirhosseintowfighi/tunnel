@@ -10,8 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
 	"strings"
 )
 
@@ -27,25 +25,25 @@ type Carrier struct {
 	Short  string `json:"short,omitempty"` // <=6 chars, used in device names
 
 	// public material the client needs
-	ServerPin string       `json:"server_pin,omitempty"` // fastlane / web / lightway cert pin
-	ServerPub string       `json:"server_pub,omitempty"` // noise, khaymali: hex X25519; sayeh: base64
-	Secret    string       `json:"secret,omitempty"`     // web HMAC secret, golden-gre / vxlan key material
+	ServerPin string       `json:"server_pin,omitempty"`        // fastlane / web / lightway cert pin
+	ServerPub string       `json:"server_pub,omitempty"`        // noise, khaymali: hex X25519; sayeh: base64
+	Secret    string       `json:"secret,omitempty" secret:"1"` // web HMAC secret, golden-gre / vxlan key material
 	SNI       string       `json:"sni,omitempty"`
 	Sayeh     *SayehParams `json:"sayeh,omitempty"`
 	VNI       int          `json:"vni,omitempty"`       // vxlan
 	GREKey    int          `json:"gre_key,omitempty"`   // gre / golden-gre / 6to4 / 4in6
 	RemoteV6  string       `json:"remote_v6,omitempty"` // 4in6: the exit's public IPv6
 	LWUser    string       `json:"lw_user,omitempty"`   // lightway
-	LWPass    string       `json:"lw_pass,omitempty"`
+	LWPass    string       `json:"lw_pass,omitempty" secret:"1"`
 	CACert    string       `json:"ca_cert,omitempty"` // lightway server CA (PEM)
 	// Spoof (Wire == "spoof"): the forged source address each side stamps on
 	// its outgoing packets. The entry sends from SpoofEntry, the exit from
 	// SpoofExit; each expects the other as the source of what it receives.
 	// Operators set these to addresses the path's whitelist firewall passes
 	// (find them with `fastlane spoof-scan`).
-	SSHPool    int               `json:"ssh_pool,omitempty"` // ssh carrier: number of pooled connections
-	Xray       *XrayParams       `json:"xray,omitempty"`     // xray carrier: Reality public parameters
-	Token      string            `json:"token,omitempty"`    // frp/backhaul carrier: shared auth token
+	SSHPool    int               `json:"ssh_pool,omitempty"`         // ssh carrier: number of pooled connections
+	Xray       *XrayParams       `json:"xray,omitempty"`             // xray carrier: Reality public parameters
+	Token      string            `json:"token,omitempty" secret:"1"` // frp/backhaul carrier: shared auth token
 	SpoofEntry string            `json:"spoof_entry,omitempty"`
 	SpoofExit  string            `json:"spoof_exit,omitempty"`
 	Extra      map[string]string `json:"extra,omitempty"`
@@ -53,7 +51,7 @@ type Carrier struct {
 
 // XrayParams is the public half of a Reality identity, carried in the invite.
 type XrayParams struct {
-	UUID      string `json:"uuid"`
+	UUID      string `json:"uuid" secret:"1"`
 	PublicKey string `json:"public_key"`
 	ShortID   string `json:"short_id"`
 	SNI       string `json:"sni"`
@@ -75,16 +73,16 @@ type SayehParams struct {
 type Identity struct {
 	Name      string `json:"name"`
 	CertPEM   string `json:"cert_pem"`
-	KeyPEM    string `json:"key_pem"`
-	NoisePriv string `json:"noise_priv"`
+	KeyPEM    string `json:"key_pem" secret:"1"`
+	NoisePriv string `json:"noise_priv" secret:"1"`
 	NoisePub  string `json:"noise_pub"`
 	RakhshPin string `json:"rakhsh_pin"`
-	SayehPriv string `json:"sayeh_priv,omitempty"` // base64 WireGuard key
+	SayehPriv string `json:"sayeh_priv,omitempty" secret:"1"` // base64 WireGuard key
 	SayehPub  string `json:"sayeh_pub,omitempty"`
-	SSHKey    string `json:"ssh_key,omitempty"`    // ssh carrier: this client's private key (PEM)
-	SSHPub    string `json:"ssh_pub,omitempty"`    // ssh carrier: this client's authorized public line
-	PublicIP6 string `json:"public_ip6,omitempty"` // 4in6: the entry's public IPv6, needed on the exit
-	PublicIP  string `json:"public_ip,omitempty"`  // entry address, needed by vxlan / gre / golden-gre on the exit
+	SSHKey    string `json:"ssh_key,omitempty" secret:"1"` // ssh carrier: this client's private key (PEM)
+	SSHPub    string `json:"ssh_pub,omitempty"`            // ssh carrier: this client's authorized public line
+	PublicIP6 string `json:"public_ip6,omitempty"`         // 4in6: the entry's public IPv6, needed on the exit
+	PublicIP  string `json:"public_ip,omitempty"`          // entry address, needed by vxlan / gre / golden-gre on the exit
 }
 
 // Exit is a foreign server as seen from an entry.
@@ -154,7 +152,7 @@ type Plan struct {
 // Token lets a program use the panel API without the password.
 type Token struct {
 	Name     string `json:"name"`
-	Hash     string `json:"hash"`  // sha256 hex of the token
+	Hash     string `json:"hash"`  // HMAC of the token with the panel's pepper ("h2:..."); up to v1.2.0 its sha256
 	Scope    string `json:"scope"` // read | ports | full
 	Created  int64  `json:"created"`
 	LastUsed int64  `json:"last_used,omitempty"`
@@ -162,11 +160,11 @@ type Token struct {
 
 type Webhook struct {
 	URL    string `json:"url"`
-	Secret string `json:"secret"`
+	Secret string `json:"secret" secret:"1"`
 }
 
 type Telegram struct {
-	BotToken string `json:"bot_token"`
+	BotToken string `json:"bot_token" secret:"1"`
 	ChatID   string `json:"chat_id"`
 	Lang     string `json:"lang,omitempty"` // fa | en
 	// Bot answers commands and buttons from paired Telegram accounts.
@@ -177,17 +175,17 @@ type Telegram struct {
 
 // Backup makes copies of the configuration on a schedule.
 type Backup struct {
-	EveryHours int    `json:"every_hours,omitempty"` // 0 = only by hand
-	Keep       int    `json:"keep,omitempty"`        // files to keep (default 7)
-	Pass       string `json:"pass,omitempty"`        // encrypt with this password
-	Telegram   bool   `json:"telegram,omitempty"`    // also send each one to Telegram
+	EveryHours int    `json:"every_hours,omitempty"`     // 0 = only by hand
+	Keep       int    `json:"keep,omitempty"`            // files to keep (default 7)
+	Pass       string `json:"pass,omitempty" secret:"1"` // encrypt with this password
+	Telegram   bool   `json:"telegram,omitempty"`        // also send each one to Telegram
 }
 
 // Remote is another FastLane panel, read with one of its API tokens.
 type Remote struct {
 	Name  string `json:"name"`
 	URL   string `json:"url"`
-	Token string `json:"token"`
+	Token string `json:"token" secret:"1"`
 	Pin   string `json:"pin,omitempty"` // sha256 of its certificate, seen when added
 }
 
@@ -221,7 +219,7 @@ type Client struct {
 // health-checks every target and makes the record resolve to one that is
 // up. It moves to the first healthy target when the current one fails.
 type CloudflareDNS struct {
-	Token       string   `json:"token"`                  // API token, Zone.DNS:Edit for the zone
+	Token       string   `json:"token" secret:"1"`       // API token, Zone.DNS:Edit for the zone
 	Zone        string   `json:"zone"`                   // zone name, e.g. example.com
 	Record      string   `json:"record"`                 // the FQDN to steer, e.g. tunnel.example.com
 	Type        string   `json:"type,omitempty"`         // A (default) or AAAA
@@ -238,16 +236,17 @@ type Panel struct {
 	User     string `json:"user"`
 	PassHash string `json:"pass_hash"` // bcrypt
 	CertPEM  string `json:"cert_pem,omitempty"`
-	KeyPEM   string `json:"key_pem,omitempty"`
+	KeyPEM   string `json:"key_pem,omitempty" secret:"1"`
 
 	Tokens   []Token   `json:"tokens,omitempty"`
 	Webhook  *Webhook  `json:"webhook,omitempty"`
 	Telegram *Telegram `json:"telegram,omitempty"`
 	Lang     string    `json:"lang,omitempty"` // default panel language: fa | en
 
-	TOTP        string   `json:"totp,omitempty"`     // two-step login secret of the main account (base32)
-	Recovery    []string `json:"recovery,omitempty"` // sha256 of unused recovery codes
-	Users       []User   `json:"users,omitempty"`    // more accounts
+	TOTP        string   `json:"totp,omitempty" secret:"1"`   // two-step login secret of the main account (base32)
+	Recovery    []string `json:"recovery,omitempty"`          // hashes of unused recovery codes
+	Pepper      string   `json:"pepper,omitempty" secret:"1"` // key for the hashes of API tokens and recovery codes
+	Users       []User   `json:"users,omitempty"`             // more accounts
 	IdleMinutes int      `json:"idle_minutes,omitempty"`
 	Backup      *Backup  `json:"backup,omitempty"`
 	// Domain gets a Let's Encrypt certificate (HTTP-01 on port 80); the
@@ -255,7 +254,7 @@ type Panel struct {
 	Domain    string   `json:"domain,omitempty"`
 	ACMEEmail string   `json:"acme_email,omitempty"`
 	Remotes   []Remote `json:"remotes,omitempty"`  // other FastLane panels to watch
-	Terminal  bool     `json:"terminal,omitempty"` // admin-only web shell (off by default)
+	Terminal  bool     `json:"terminal,omitempty"` // up to v1.2.0: web shell; ignored since (see: fastlane terminal)
 }
 
 // User is an extra panel account. A viewer can look but not change anything.
@@ -263,7 +262,7 @@ type User struct {
 	Name     string   `json:"name"`
 	PassHash string   `json:"pass_hash"`
 	Role     string   `json:"role"` // admin | viewer
-	TOTP     string   `json:"totp,omitempty"`
+	TOTP     string   `json:"totp,omitempty" secret:"1"`
 	Recovery []string `json:"recovery,omitempty"`
 	Created  int64    `json:"created,omitempty"`
 }
@@ -272,13 +271,13 @@ type User struct {
 type ServerCarrier struct {
 	Carrier
 	CertPEM    string `json:"cert_pem,omitempty"`
-	KeyPEM     string `json:"key_pem,omitempty"`
-	NoisePriv  string `json:"noise_priv,omitempty"` // also the khaymali exit key
-	SayehPriv  string `json:"sayeh_priv,omitempty"`
+	KeyPEM     string `json:"key_pem,omitempty" secret:"1"`
+	NoisePriv  string `json:"noise_priv,omitempty" secret:"1"` // also the khaymali exit key
+	SayehPriv  string `json:"sayeh_priv,omitempty" secret:"1"`
 	LWCert     string `json:"lw_cert,omitempty"`
-	LWKey      string `json:"lw_key,omitempty"`
-	SSHHostKey string `json:"ssh_host_key,omitempty"` // ssh carrier: exit host private key (PEM)
-	XrayPriv   string `json:"xray_priv,omitempty"`    // xray carrier: Reality private key (exit only)
+	LWKey      string `json:"lw_key,omitempty" secret:"1"`
+	SSHHostKey string `json:"ssh_host_key,omitempty" secret:"1"` // ssh carrier: exit host private key (PEM)
+	XrayPriv   string `json:"xray_priv,omitempty" secret:"1"`    // xray carrier: Reality private key (exit only)
 }
 
 type Server struct {
@@ -292,52 +291,11 @@ type Server struct {
 }
 
 type File struct {
-	Role   string  `json:"role"`              // exit | entry
-	NoTune bool    `json:"no_tune,omitempty"` // do not apply kernel network tuning (BBR, buffers) at start
+	Schema int     `json:"schema_version,omitempty"` // SchemaSecrets: secrets live in their own file
+	Role   string  `json:"role"`                     // exit | entry
+	NoTune bool    `json:"no_tune,omitempty"`        // do not apply kernel network tuning (BBR, buffers) at start
 	Client *Client `json:"client,omitempty"`
 	Server *Server `json:"server,omitempty"`
-}
-
-func Load(path string) (*File, error) {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	var f File
-	if err = json.Unmarshal(b, &f); err != nil {
-		return nil, err
-	}
-	return &f, nil
-}
-
-func (f *File) Save(path string) error {
-	b, err := json.MarshalIndent(f, "", "  ")
-	if err != nil {
-		return err
-	}
-	// Write a new file and move it over the old one: a crash or a full disk
-	// must never leave a config that is cut off. Follow a symlinked config.
-	if p, err := filepath.EvalSymlinks(path); err == nil {
-		path = p
-	}
-	t, err := os.CreateTemp(filepath.Dir(path), ".config-*") // mode 0600
-	if err != nil {
-		return err
-	}
-	_, err = t.Write(b)
-	if err == nil {
-		err = t.Sync()
-	}
-	if e := t.Close(); err == nil {
-		err = e
-	}
-	if err == nil {
-		err = os.Rename(t.Name(), path)
-	}
-	if err != nil {
-		os.Remove(t.Name())
-	}
-	return err
 }
 
 // Invites are "FL2:" + base64url(deflate(JSON)). The older "FL1:" form

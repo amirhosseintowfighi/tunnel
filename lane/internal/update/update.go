@@ -5,8 +5,6 @@
 package update
 
 import (
-	"archive/tar"
-	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -20,6 +18,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"lane/internal/unpack"
 )
 
 const Repo = "amirhosseintowfighi/tunnel"
@@ -29,6 +29,30 @@ var Base = "https://github.com/" + Repo + "/releases/download"
 
 // LibDir holds the bundled tunnel programs.
 const LibDir = "/usr/local/lib/fastlane/bin"
+
+// DocDir holds the licences of everything a release contains.
+const DocDir = "/usr/local/share/doc/fastlane"
+
+// Docs puts the release's licence texts in place of the old ones.
+func Docs(dir, doc string) error {
+	src, dst := filepath.Join(dir, "LICENSES"), filepath.Join(doc, "LICENSES")
+	if _, err := os.Stat(src); err != nil {
+		return nil
+	}
+	if err := os.MkdirAll(doc, 0o755); err != nil {
+		return err
+	}
+	tmp := dst + ".new"
+	os.RemoveAll(tmp)
+	if err := os.CopyFS(tmp, os.DirFS(src)); err != nil {
+		os.RemoveAll(tmp)
+		return err
+	}
+	if err := os.RemoveAll(dst); err != nil {
+		return err
+	}
+	return os.Rename(tmp, dst)
+}
 
 // Asset is the tarball name of version for this CPU.
 func Asset(version string) string {
@@ -70,15 +94,54 @@ func Sum(sums []byte, name string) (string, error) {
 func Fetch(ctx context.Context, c *http.Client, version string, logf func(string, ...any)) (string, error) {
 	name := Asset(version)
 	logf("downloading %s", name)
-	sums, err := get(ctx, c, Base+"/"+version+"/SHA256SUMS", 1<<20)
+	return install(version, logf, func(f string, max int64) ([]byte, error) {
+		return get(ctx, c, Base+"/"+version+"/"+f, max)
+	})
+}
+
+// Open is Fetch for a release that was copied to this server: SHA256SUMS (and
+// SHA256SUMS.sig) must lie next to the archive. It also returns the version.
+func Open(archive string, logf func(string, ...any)) (dir, version string, err error) {
+	base := filepath.Base(archive)
+	version = strings.TrimSuffix(strings.TrimPrefix(base, "fastlane-"), "-linux-"+runtime.GOARCH+".tar.gz")
+	if base != Asset(version) {
+		return "", "", fmt.Errorf("%s: expected a file named like %s", base, Asset("v1.2.3"))
+	}
+	dir, err = install(version, logf, func(f string, max int64) ([]byte, error) {
+		p := filepath.Join(filepath.Dir(archive), f)
+		st, err := os.Stat(p)
+		if err != nil {
+			return nil, err
+		}
+		if st.Size() > max {
+			return nil, fmt.Errorf("%s: larger than %d MB", p, max>>20)
+		}
+		return os.ReadFile(p)
+	})
+	return dir, version, err
+}
+
+func install(version string, logf func(string, ...any), read func(name string, max int64) ([]byte, error)) (string, error) {
+	name := Asset(version)
+	sums, err := read("SHA256SUMS", 1<<20)
 	if err != nil {
 		return "", err
+	}
+	if Signed() {
+		sig, err := read("SHA256SUMS.sig", 1<<16)
+		if err != nil {
+			return "", fmt.Errorf("%s has no signature: %w", version, err)
+		}
+		if err := Verify(sums, sig); err != nil {
+			return "", err
+		}
+		logf("signature ok")
 	}
 	want, err := Sum(sums, name)
 	if err != nil {
 		return "", err
 	}
-	tgz, err := get(ctx, c, Base+"/"+version+"/"+name, 512<<20)
+	tgz, err := read(name, 512<<20)
 	if err != nil {
 		return "", err
 	}
@@ -91,48 +154,11 @@ func Fetch(ctx context.Context, c *http.Client, version string, logf func(string
 	if err != nil {
 		return "", err
 	}
-	if err := untar(tgz, dir); err != nil {
+	if err := unpack.TarGz(tgz, unpack.To(dir)); err != nil {
 		os.RemoveAll(dir)
 		return "", err
 	}
 	return dir, nil
-}
-
-func untar(tgz []byte, dir string) error {
-	zr, err := gzip.NewReader(strings.NewReader(string(tgz)))
-	if err != nil {
-		return err
-	}
-	tr := tar.NewReader(zr)
-	for {
-		h, err := tr.Next()
-		if err == io.EOF {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		clean := filepath.Clean(h.Name)
-		if filepath.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, "../") {
-			return fmt.Errorf("bad path in archive: %s", h.Name)
-		}
-		p := filepath.Join(dir, clean)
-		switch h.Typeflag {
-		case tar.TypeDir:
-			os.MkdirAll(p, 0o755)
-		case tar.TypeReg:
-			os.MkdirAll(filepath.Dir(p), 0o755)
-			f, err := os.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, os.FileMode(h.Mode)&0o755)
-			if err != nil {
-				return err
-			}
-			_, err = io.Copy(f, io.LimitReader(tr, 512<<20))
-			f.Close()
-			if err != nil {
-				return err
-			}
-		}
-	}
 }
 
 // Check runs the new binary and makes sure it reports version.

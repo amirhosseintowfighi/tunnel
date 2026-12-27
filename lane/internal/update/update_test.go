@@ -29,6 +29,9 @@ func tgz(t *testing.T, files map[string]string) []byte {
 }
 
 func serve(t *testing.T, ver string, archive []byte, sum string) {
+	old := releasePub // signatures have their own test
+	releasePub = ""
+	t.Cleanup(func() { releasePub = old })
 	mux := http.NewServeMux()
 	mux.HandleFunc("/"+ver+"/SHA256SUMS", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, "%s  %s\n", sum, Asset(ver))

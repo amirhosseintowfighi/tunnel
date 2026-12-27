@@ -162,7 +162,7 @@ func New(cfg config.Client, e config.Exit, statusDir string, logf carrier.Logf) 
 		kick: make(chan struct{}, 1), testNow: make(chan struct{}, 1),
 		st: State{Exit: e.Name, Host: e.Host, Sources: e.Sources, Dests: e.Dests}}
 	s.logf = func(f string, a ...any) {
-		msg := fmt.Sprintf(f, a...)
+		msg := config.Redact(fmt.Sprintf(f, a...))
 		logf("[%s] %s", e.Name, msg)
 		s.mu.Lock()
 		s.st.Events = append(s.st.Events, Event{time.Now(), msg})

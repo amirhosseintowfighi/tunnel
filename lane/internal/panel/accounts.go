@@ -64,15 +64,23 @@ func (s *Server) accountRoutes(api *http.ServeMux) {
 		if !decode(w, r, &req, 4096) {
 			return
 		}
+		if a, _ := s.account(caller(r).Name); a.totp != "" {
+			errOut(w, 400, errors.New("two-step sign-in is on already; turn it off first (this asks for the password)"))
+			return
+		}
 		if len(req.Secret) < 16 || !totpCheck(req.Secret, strings.TrimSpace(req.Code), time.Now()) {
 			errOut(w, 400, errors.New("the code does not match: check the phone's clock and try the next code"))
 			return
 		}
-		plain, hashed := newRecoveryCodes()
-		err := s.editAccount(caller(r).Name, func(t *string, rec *[]string, _ *string) error {
-			*t, *rec = strings.ToUpper(req.Secret), hashed
-			return nil
-		})
+		plain := newRecoveryCodes()
+		var hashed []string
+		err := s.editPanel(func(p *config.Panel) error { hashed = hashCodes(p, plain); return nil })
+		if err == nil {
+			err = s.editAccount(caller(r).Name, func(t *string, rec *[]string, _ *string) error {
+				*t, *rec = strings.ToUpper(req.Secret), hashed
+				return nil
+			})
+		}
 		if err != nil {
 			errOut(w, 400, err)
 			return

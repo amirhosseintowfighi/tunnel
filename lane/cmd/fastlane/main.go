@@ -15,6 +15,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"lane/internal/config"
 	"lane/internal/ui"
 )
 
@@ -34,8 +35,12 @@ func usage() {
   fastlane invite NAME [-c config]      (exit) add another client, print its invite
   fastlane service [-c config]          install + start the systemd unit
   fastlane panel-passwd [-c config]     (entry) set / reset the web panel password
-  fastlane update [-version vX.Y.Z] [-y]  install a release (checked against SHA256SUMS); rolls back if it does not stay up
+  fastlane update [-version vX.Y.Z] [-y]  install a release (signature and SHA256SUMS checked); rolls back if it does not stay up
+  fastlane update -file fastlane-vX.Y.Z-linux-ARCH.tar.gz   the same from a copied file (SHA256SUMS[.sig] next to it)
   fastlane update -rollback             put back the version kept by the last update
+  fastlane terminal on [-for 24h]|off   (entry) allow the panel's web terminal, a root shell (default: off)
+  fastlane addon list|fetch|install FILE   programs of the xray, frp and backhaul carriers
+  fastlane restore-config [-c config]   go back to the config that setup replaced
   fastlane spoof-scan send|recv ...     find source addresses the path lets through (for the spoof carrier)
   fastlane sni-scan [hosts...] [-f file] [-ok]  test hosts for use as the xray carrier's Reality SNI
   fastlane uninstall [-y] [-keep-config]  remove FastLane from this server
@@ -50,6 +55,7 @@ func main() {
 		cmd, args = args[0], args[1:]
 	}
 	log.SetFlags(log.Ltime)
+	log.SetOutput(config.RedactWriter(os.Stderr))
 	switch cmd {
 	case "setup":
 		wizard(args)
@@ -69,6 +75,14 @@ func main() {
 		cmdUninstall(args)
 	case "update":
 		cmdUpdate(args)
+	case "terminal":
+		cmdTerminal(args)
+	case "addon":
+		cmdAddon(args)
+	case "restore-config":
+		cmdRestoreConfig(args)
+	case "config-schema": // asked by the updater, see plainFor
+		fmt.Println(config.SchemaSecrets)
 	case "spoof-scan":
 		cmdSpoofScan(args)
 	case "sni-scan":

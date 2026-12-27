@@ -1,17 +1,15 @@
 // Package addon fetches the external tunnel programs (Xray, FRP, Backhaul) on
 // demand instead of bundling them in the FastLane release. Each is pinned to a
 // version and a per-architecture SHA-256; a download whose hash does not match
-// is refused. Files land in update.LibDir, which the carrier's FindBin
-// searches.
+// is refused, and so is a program that changed since it was installed. Files
+// land in update.LibDir.
 package addon
 
 import (
-	"archive/tar"
-	"archive/zip"
 	"bytes"
-	"compress/gzip"
 	"context"
 	"crypto/sha256"
+	"debug/elf"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -19,12 +17,15 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
+	"lane/internal/unpack"
 	"lane/internal/update"
 )
 
@@ -105,8 +106,9 @@ func Ensure(ctx context.Context, name string, logf func(string, ...any)) (string
 		return "", fmt.Errorf("%s has no build for %s", name, arch)
 	}
 	dst := filepath.Join(update.LibDir, p.Bin)
-	if ok, _ := verifyInstalled(dst, sum); ok {
-		return dst, nil // already the pinned build (its .sum marker records the source hash)
+	archive, whole := verifyInstalled(dst)
+	if whole && archive == sum {
+		return dst, nil // already the pinned build
 	}
 
 	// One download per program, shared by everyone who needs it and not tied to
@@ -137,15 +139,40 @@ func Ensure(ctx context.Context, name string, logf func(string, ...any)) (string
 	if f.err == nil {
 		return dst, nil
 	}
-	// GitHub may be blocked where the entry is: a copy the operator put there
-	// by hand, or an earlier version, still works.
-	if have := installed(p.Bin, dst); have != "" {
+	// GitHub may be blocked where the entry is: an earlier version that was
+	// checked when it was installed, and is unchanged, still works.
+	if whole {
 		if logf != nil {
-			logf("cannot fetch %s %s (%v); using %s", name, p.Version, f.err, have)
+			logf("cannot fetch %s %s (%v); using the earlier version in %s", name, p.Version, f.err, dst)
 		}
-		return have, nil
+		return dst, nil
 	}
-	return "", fmt.Errorf("cannot fetch %s: %w (download %s elsewhere, unpack it and copy the program to %s)", name, f.err, url, dst)
+	return "", fmt.Errorf("cannot fetch %s: %w (download %s elsewhere, copy it to this server and run: fastlane addon install FILE)", name, f.err, url)
+}
+
+// InstallFile installs the programs of a download that was copied to this
+// server. The file is recognised by its pinned SHA-256; any other is refused.
+func InstallFile(file string) ([]string, error) {
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256hex(data)
+	var done []string
+	for name, p := range Catalog {
+		if p.Sum[runtime.GOARCH] != sum {
+			continue
+		}
+		if err := put(p, data, sum, filepath.Join(update.LibDir, p.Bin)); err != nil {
+			return done, err
+		}
+		done = append(done, name)
+	}
+	if len(done) == 0 {
+		return nil, fmt.Errorf("%s (sha256 %s) is none of the downloads this version of FastLane accepts; see: fastlane addon list", file, sum)
+	}
+	slices.Sort(done)
+	return done, nil
 }
 
 type flight struct {
@@ -158,20 +185,6 @@ var (
 	flights = map[string]*flight{}
 )
 
-// installed finds the program without looking at its version.
-func installed(bin, dst string) string {
-	if st, err := os.Stat(dst); err == nil && st.Mode().IsRegular() {
-		if st.Mode()&0o111 == 0 {
-			os.Chmod(dst, 0o755)
-		}
-		return dst
-	}
-	if p, err := exec.LookPath(bin); err == nil {
-		return p
-	}
-	return ""
-}
-
 func install(p Program, url, sum, dst string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
@@ -182,9 +195,17 @@ func install(p Program, url, sum, dst string) error {
 	if sha256hex(data) != sum {
 		return errors.New("checksum mismatch (refusing to install)")
 	}
+	return put(p, data, sum, dst)
+}
+
+// put takes the program out of a checked download and moves it into place.
+func put(p Program, data []byte, sum, dst string) error {
 	bin, err := extract(data, p)
 	if err != nil {
 		return err
+	}
+	if err := isProgram(bin); err != nil {
+		return fmt.Errorf("%s: %w", p.Bin, err)
 	}
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return err
@@ -197,23 +218,47 @@ func install(p Program, url, sum, dst string) error {
 	if err := os.Rename(tmp, dst); err != nil {
 		return err
 	}
-	return os.WriteFile(dst+".sum", []byte(sum), 0o644)
+	return mark(dst, sum, sha256hex(bin))
 }
 
-// verifyInstalled checks whether the already-installed binary came from the
-// pinned download, using the recorded source hash in <bin>.sum.
-func verifyInstalled(dst, sum string) (bool, error) {
+// isProgram checks that b is a Linux program for this CPU.
+func isProgram(b []byte) error {
+	f, err := elf.NewFile(bytes.NewReader(b))
+	if err != nil {
+		return errors.New("not a Linux program")
+	}
+	want := map[string]elf.Machine{"amd64": elf.EM_X86_64, "arm64": elf.EM_AARCH64}[runtime.GOARCH]
+	if f.Machine != want {
+		return fmt.Errorf("a program for another CPU (%v)", f.Machine)
+	}
+	return nil
+}
+
+// mark records, next to a program, the hash of the download it came from and
+// its own.
+func mark(dst, archive, bin string) error {
+	return os.WriteFile(dst+".sum", []byte(archive+" "+bin+"\n"), 0o644)
+}
+
+// verifyInstalled returns the hash of the download dst came from, and whether
+// dst is still what was installed then.
+func verifyInstalled(dst string) (archive string, whole bool) {
 	rec, err := os.ReadFile(dst + ".sum")
 	if err != nil {
-		return false, err
+		return "", false
 	}
-	if string(bytes.TrimSpace(rec)) != sum {
-		return false, nil
+	b, err := os.ReadFile(dst)
+	if err != nil {
+		return "", false
 	}
-	if _, err := os.Stat(dst); err != nil {
-		return false, err
+	switch f := strings.Fields(string(rec)); len(f) {
+	case 1: // up to v1.2.0 only the download's hash was kept
+		mark(dst, f[0], sha256hex(b))
+		return f[0], true
+	case 2:
+		return f[0], f[1] == sha256hex(b)
 	}
-	return true, nil
+	return "", false
 }
 
 func sha256hex(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
@@ -235,52 +280,44 @@ func download(ctx context.Context, url string) ([]byte, error) {
 	if resp.StatusCode != 200 {
 		return nil, fmt.Errorf("GET %s: %s", url, resp.Status)
 	}
-	return io.ReadAll(io.LimitReader(resp.Body, 200<<20))
+	b, err := io.ReadAll(io.LimitReader(resp.Body, maxDownload+1))
+	if len(b) > maxDownload {
+		return nil, fmt.Errorf("GET %s: larger than %d MB", url, maxDownload>>20)
+	}
+	return b, err
 }
+
+const maxDownload = 200 << 20
 
 func extract(data []byte, p Program) ([]byte, error) {
 	member := p.Member
 	if member == "" {
 		member = p.Bin
 	}
+	var walk func([]byte, func(string, os.FileMode, io.Reader) error) error
 	switch p.Extract {
 	case "", "none":
 		return data, nil
 	case "tar.gz":
-		gz, err := gzip.NewReader(bytes.NewReader(data))
-		if err != nil {
-			return nil, err
-		}
-		tr := tar.NewReader(gz)
-		for {
-			h, err := tr.Next()
-			if err == io.EOF {
-				break
-			}
-			if err != nil {
-				return nil, err
-			}
-			if filepath.Base(h.Name) == member {
-				return io.ReadAll(io.LimitReader(tr, 200<<20))
-			}
-		}
-		return nil, fmt.Errorf("%s not found in archive", member)
+		walk = unpack.TarGz
 	case "zip":
-		zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
-		if err != nil {
-			return nil, err
-		}
-		for _, f := range zr.File {
-			if filepath.Base(f.Name) == member {
-				rc, err := f.Open()
-				if err != nil {
-					return nil, err
-				}
-				defer rc.Close()
-				return io.ReadAll(io.LimitReader(rc, 200<<20))
-			}
-		}
-		return nil, fmt.Errorf("%s not found in zip", member)
+		walk = unpack.Zip
+	default:
+		return nil, errors.New("unknown extract type")
 	}
-	return nil, errors.New("unknown extract type")
+	var out []byte
+	err := walk(data, func(name string, _ os.FileMode, r io.Reader) (err error) {
+		if path.Base(name) != member {
+			return nil
+		}
+		if out != nil {
+			return fmt.Errorf("%s is in the archive twice", member)
+		}
+		out, err = io.ReadAll(r)
+		return err
+	})
+	if err == nil && len(out) == 0 {
+		err = fmt.Errorf("%s not found in the archive", member)
+	}
+	return out, err
 }

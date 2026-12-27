@@ -1,8 +1,9 @@
 package panel
 
 // Scheduled backups of the configuration: kept on disk with a retention
-// count, encrypted with a password when one is set (AES-256-GCM, key from
-// scrypt), and optionally sent to Telegram.
+// count, encrypted with a password (AES-256-GCM, key from scrypt), and
+// optionally sent to Telegram. A backup holds every key and password of this
+// server, so none is made without encryption.
 
 import (
 	"bytes"
@@ -27,6 +28,7 @@ import (
 	"golang.org/x/crypto/scrypt"
 
 	"lane/internal/config"
+	"lane/internal/notify"
 )
 
 type encBackup struct {
@@ -110,19 +112,47 @@ func (s *Server) backupFiles() []backupFile {
 	return out
 }
 
+var errNoBackupPass = errors.New("set a backup password first: a backup holds every key and password of this server")
+
+// sealOldBackups encrypts the plain backups that versions up to v1.2.0 made.
+func (s *Server) sealOldBackups(pass string) error {
+	for _, f := range s.backupFiles() {
+		if strings.HasSuffix(f.Name, ".enc") {
+			continue
+		}
+		p := filepath.Join(s.backupDir(), f.Name)
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		if b, err = encryptBackup(b, pass); err != nil {
+			return err
+		}
+		if err := os.WriteFile(p+".enc", b, 0o600); err != nil {
+			return err
+		}
+		t := time.Unix(f.Time, 0)
+		os.Chtimes(p+".enc", t, t)
+		if err := os.Remove(p); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // makeBackup writes one backup now, prunes old ones and sends it to Telegram if asked.
 func (s *Server) makeBackup(why string) (backupFile, error) {
 	cfg := s.panelCfg().Backup
 	if cfg == nil {
 		cfg = &config.Backup{}
 	}
-	data, name := s.backupJSON(), "fastlane-backup-"+time.Now().Format("20060102-150405")+".json"
-	if cfg.Pass != "" {
-		var err error
-		if data, err = encryptBackup(data, cfg.Pass); err != nil {
-			return backupFile{}, err
-		}
-		name += ".enc"
+	if cfg.Pass == "" {
+		return backupFile{}, errNoBackupPass
+	}
+	name := "fastlane-backup-" + time.Now().Format("20060102-150405") + ".json.enc"
+	data, err := encryptBackup(s.backupJSON(), cfg.Pass)
+	if err != nil {
+		return backupFile{}, err
 	}
 	if err := os.MkdirAll(s.backupDir(), 0o700); err != nil {
 		return backupFile{}, err
@@ -154,6 +184,7 @@ func (s *Server) makeBackup(why string) (backupFile, error) {
 func (s *Server) backupLoop(ctx context.Context) {
 	t := time.NewTicker(time.Minute)
 	defer t.Stop()
+	var warned time.Time
 	for {
 		select {
 		case <-ctx.Done():
@@ -162,6 +193,15 @@ func (s *Server) backupLoop(ctx context.Context) {
 		}
 		cfg := s.panelCfg().Backup
 		if cfg == nil || cfg.EveryHours <= 0 {
+			continue
+		}
+		if cfg.Pass == "" { // set up with a version up to v1.2.0
+			if time.Since(warned) > 24*time.Hour {
+				warned = time.Now()
+				s.M.logf("[panel] no scheduled backups: %v (Settings, Backup)", errNoBackupPass)
+				s.M.Note.Send(notify.Event{Kind: "backup", Text: "Scheduled backups are paused: set a backup password in the panel (Settings, Backup)",
+					TextFa: "پشتیبان خودکار متوقف است: در پنل (تنظیمات، پشتیبان) یک رمز برای پشتیبان بگذارید"})
+			}
 			continue
 		}
 		var last int64
@@ -265,10 +305,11 @@ func (s *Server) backupRoutes(api *http.ServeMux) {
 			errOut(w, 400, errors.New("backup password: 8 characters at least"))
 			return
 		}
-		reply(w, s.editPanel(func(p *config.Panel) error {
-			b := p.Backup
-			if b == nil {
-				b = &config.Backup{}
+		var pass string
+		err := s.editPanel(func(p *config.Panel) error {
+			b := &config.Backup{}
+			if p.Backup != nil {
+				*b = *p.Backup
 			}
 			b.EveryHours, b.Keep, b.Telegram = req.EveryHours, req.Keep, req.Telegram
 			if req.ClearPass {
@@ -276,17 +317,51 @@ func (s *Server) backupRoutes(api *http.ServeMux) {
 			} else if req.Pass != "" {
 				b.Pass = req.Pass
 			}
-			p.Backup = b
+			if b.Pass == "" && (b.EveryHours > 0 || b.Telegram) {
+				return errNoBackupPass
+			}
+			p.Backup, pass = b, b.Pass
 			return nil
-		}))
+		})
+		if err == nil && pass != "" {
+			err = s.sealOldBackups(pass)
+		}
+		reply(w, err)
 	})
 	api.HandleFunc("POST /api/backups/now", func(w http.ResponseWriter, r *http.Request) {
 		f, err := s.makeBackup("by hand")
 		if err != nil {
-			errOut(w, 500, err)
+			errOut(w, 400, err)
 			return
 		}
 		jsonOut(w, 200, f)
+	})
+	// a backup to download, encrypted with the password in the request or the stored one
+	download := func(w http.ResponseWriter, pass string) {
+		if pass == "" {
+			if b := s.panelCfg().Backup; b != nil {
+				pass = b.Pass
+			}
+		}
+		if len(pass) < 8 {
+			errOut(w, 400, errors.New("give a password of 8 characters at least for the backup: it holds every key and password of this server"))
+			return
+		}
+		b, err := encryptBackup(s.backupJSON(), pass)
+		if err != nil {
+			errOut(w, 500, err)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Disposition", "attachment; filename=fastlane-backup-"+time.Now().Format("20060102-150405")+".json.enc")
+		w.Write(b)
+	}
+	api.HandleFunc("GET /api/backup", func(w http.ResponseWriter, r *http.Request) { download(w, "") })
+	api.HandleFunc("POST /api/backup", func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Pass string }
+		if decode(w, r, &req, 4096) {
+			download(w, req.Pass)
+		}
 	})
 	api.HandleFunc("GET /api/backups/file", func(w http.ResponseWriter, r *http.Request) {
 		name := r.URL.Query().Get("name")

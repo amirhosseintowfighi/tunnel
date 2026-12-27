@@ -38,7 +38,10 @@ func wizard(args []string) {
 	if !ops.IsRoot() {
 		ui.Warn("not running as root - config will be written but TUN/route steps need root")
 	}
-	existing, _ := config.Load(*cp)
+	existing, err := config.Load(*cp)
+	if err != nil && !os.IsNotExist(err) {
+		die("%v (move the file away to start anew)", err)
+	}
 	if existing != nil {
 		ui.Info("found %s (role: %s)", *cp, existing.Role)
 	}
@@ -195,7 +198,7 @@ func wizardExit(path string, existing *config.File) {
 	s.Clients = append(s.Clients, id)
 
 	ui.Step(5, total, "Saving")
-	f := &config.File{Role: "exit", Server: s}
+	f := &config.File{Schema: config.SchemaSecrets, Role: "exit", Server: s}
 	backupConfig(path)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		die("%v", err)
@@ -240,14 +243,17 @@ func portKey(c config.Carrier, port int) string {
 // backupConfig keeps the config that is about to be replaced as path.bak: it
 // holds the keys of every client.
 func backupConfig(path string) {
-	b, err := os.ReadFile(path)
-	if err != nil {
+	f, err := config.Load(path)
+	if os.IsNotExist(err) {
 		return
 	}
-	if err := os.WriteFile(path+".bak", b, 0o600); err != nil {
+	if err == nil {
+		err = f.Save(path + ".bak")
+	}
+	if err != nil {
 		die("cannot keep a copy of the current config: %v", err)
 	}
-	ui.Warn("the previous config was kept as %s.bak", path)
+	ui.Warn("the previous config was kept as %s.bak (to go back: fastlane restore-config)", path)
 }
 
 // fillCarrierSecrets generates the keys/certificates a carrier needs on the exit.
@@ -417,7 +423,7 @@ func wizardEntry(path string, existing *config.File) {
 	const total = 7
 	f := existing
 	if f == nil || f.Role != "entry" {
-		f = &config.File{Role: "entry", Client: &config.Client{Strategy: "fastest", CheckEvery: "10s", SpeedEvery: "1m", SpeedBytes: 2 << 20, SpeedBudget: sup.DefaultBudgetGB, Hysteresis: 1.2}}
+		f = &config.File{Schema: config.SchemaSecrets, Role: "entry", Client: &config.Client{Strategy: "fastest", CheckEvery: "10s", SpeedEvery: "1m", SpeedBytes: 2 << 20, SpeedBudget: sup.DefaultBudgetGB, Hysteresis: 1.2}}
 	}
 	c := f.Client
 
@@ -604,39 +610,6 @@ func cmdService(args []string) {
 	installService(*cp)
 }
 
-func installService(path string) {
-	exe, _ := os.Executable()
-	if p, err := filepath.Abs(path); err == nil {
-		path = p // the service does not run in this directory
-	}
-	unit := fmt.Sprintf(`[Unit]
-Description=FastLane tunnel manager
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-ExecStart=%s run -c %s
-ExecReload=/bin/kill -HUP $MAINPID
-Restart=always
-RestartSec=3
-LimitNOFILE=65536
-
-[Install]
-WantedBy=multi-user.target
-`, exe, path)
-	if err := os.WriteFile("/etc/systemd/system/fastlane.service", []byte(unit), 0o644); err != nil {
-		ui.Fail("cannot write unit: %v", err)
-		return
-	}
-	for _, a := range [][]string{{"daemon-reload"}, {"enable", "fastlane"}, {"restart", "fastlane"}} {
-		if out, err := exec.Command("systemctl", a...).CombinedOutput(); err != nil {
-			ui.Fail("systemctl %s: %v %s", strings.Join(a, " "), err, strings.TrimSpace(string(out)))
-			return
-		}
-	}
-	ui.OK("fastlane.service installed and started (journalctl -u fastlane -f)")
-}
-
 var panelPass string
 
 func newPanel(listen string) (*config.Panel, string, error) {
@@ -662,6 +635,27 @@ func panelHost(listen string) string {
 		host = detectIP()
 	}
 	return net.JoinHostPort(host, port)
+}
+
+// cmdRestoreConfig goes back to the config that setup replaced.
+func cmdRestoreConfig(args []string) {
+	fs, cp := cfgFlag("restore-config", args)
+	fs.Parse(args)
+	old, err := config.Load(*cp + ".bak")
+	if err != nil {
+		die("%v", err)
+	}
+	backup := *cp + ".replaced"
+	if cur, err := config.Load(*cp); err == nil {
+		if err := cur.Save(backup); err != nil {
+			die("%v", err)
+		}
+		ui.Info("the current config was kept as %s", backup)
+	}
+	if err := old.Save(*cp); err != nil {
+		die("%v", err)
+	}
+	ui.OK("restored %s; restart to use it: systemctl restart fastlane", *cp)
 }
 
 // cmdPanelPasswd sets a new panel password (and enables the panel if needed).

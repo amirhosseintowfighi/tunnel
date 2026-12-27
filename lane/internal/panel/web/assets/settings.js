@@ -144,6 +144,7 @@ const SECS = {
       return card(t('set_access'), `<div class="row2">${fld('ap', t('panel_port'), `type="number" min="1024" max="65535" dir="ltr" value="${esc(port)}"`)}
           ${fld('aq', t('secret_path'), `type="text" dir="ltr" value="${esc((p.path || '').replace(/^\//, ''))}" placeholder="k7m2xq9p4d"`, t('secret_hint'))}</div>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="btn pri" id="as">${t('apply_restart')}</button><button class="btn" id="ag">${t('random')}</button><span class="msg" id="am"></span></div>`) +
+        (p.fingerprint ? card(t('fp_title'), `<div class="secret"><code class="ltr" style="flex:1;word-break:break-word">${p.fingerprint.match(/.{4}/g).join(' ')}</code></div>`, t('fp_hint')) : '') +
         card(t('le_title'), `<div class="row2">${fld('dd', t('le_domain'), `type="text" dir="ltr" value="${esc(p.domain || '')}" placeholder="panel.example.com"`)}${fld('de', t('le_email'), `type="text" inputmode="email" dir="ltr" value="${esc(p.acme_email || '')}" placeholder="you@example.com"`, t('le_email_hint'))}</div>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="btn pri" id="ds">${t('apply_restart')}</button><span class="msg" id="dm"></span></div>`, t('le_hint'));
     },
@@ -250,12 +251,13 @@ const SECS = {
       const b = Settings.data.bk || { files: [] }, every = b.every_hours || 0;
       const opts = [[0, t('bk_off')], [6, t('bk_h', 6)], [12, t('bk_h', 12)], [24, t('bk_day')], [72, t('bk_d', 3)], [168, t('bk_week')]];
       if (!opts.some(o => o[0] === every)) opts.push([every, t('bk_h', every)]);
-      return card(t('set_backup'), `<div style="display:flex;gap:8px;flex-wrap:wrap"><a class="btn pri" href="api/backup" download>${icon('down')}${t('download_backup')}</a>
-          <label class="btn">${t('restore')}<input type="file" id="bf" accept=".json,.enc,application/json" class="hide"></label></div>
+      return card(t('set_backup'), `<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" id="bd">${icon('down')}${t('download_backup')}</button>
+          <label class="btn">${t('restore')}<input type="file" id="bf" accept=".enc,.json,application/json" class="hide"></label></div>
           <div class="row2">${fld('brp', t('bk_restore_pass'), 'type="password" dir="ltr" autocomplete="off"', t('bk_restore_pass_hint'))}</div><span class="msg" id="bm"></span>`, t('backup_hint')) +
         card(t('bk_auto'), `<div class="row3"><div class="field"><label for="bke">${t('bk_every')}</label><select id="bke">${opts.map(([v, l]) => `<option value="${v}" ${v === every ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
             ${fld('bkk', t('bk_keep'), `type="number" min="1" max="365" dir="ltr" value="${b.keep || 7}"`)}
             ${fld('bkp', t('bk_pass'), `type="password" dir="ltr" autocomplete="new-password" placeholder="${b.has_pass ? '••••••••' : ''}"`, b.has_pass ? t('bk_pass_keep') : t('bk_pass_hint'))}</div>
+          ${every && !b.has_pass ? `<p class="msg err" style="margin:0">${t('bk_need_pass')}</p>` : ''}
           <label style="display:flex;gap:12px;align-items:center"><button type="button" class="switch" role="switch" id="bkt" aria-checked="${!!b.telegram}"></button><span><b>${t('bk_tg')}</b><br><span class="mute" style="font-size:13px">${t('bk_tg_hint')}</span></span></label>
           ${b.has_pass ? `<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="bkc"> ${t('bk_clear_pass')}</label>` : ''}
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button class="btn pri" id="bks">${t('save')}</button><button class="btn" id="bkn">${t('bk_now')}</button><span class="msg" id="bkm"></span></div>`) +
@@ -265,6 +267,19 @@ const SECS = {
           </tbody></table>` : `<div class="empty">${t('bk_none')}</div>`}</div></div>`;
     },
     bind(r) {
+      $('#bd', r).onclick = () => modal(`<h2>${t('download_backup')}</h2><form class="form" id="bdf">${fld('bdp', t('bk_dl_pass'), 'type="password" dir="ltr" autocomplete="new-password" minlength="8" required', t('bk_pass_hint'))}
+          <span class="msg" id="bdm"></span><div class="foot"><button type="button" class="btn" id="bdx">${t('cancel')}</button><button class="btn pri">${t('download_backup')}</button></div></form>`, m => {
+        $('#bdx', m).onclick = closeOverlay;
+        $('#bdf', m).onsubmit = async e => {
+          e.preventDefault();
+          try {
+            const x = await post('backup', { pass: $('#bdp', m).value }), a = document.createElement('a');
+            a.href = URL.createObjectURL(new Blob([JSON.stringify(x)], { type: 'application/json' }));
+            a.download = `fastlane-backup-${new Date().toISOString().slice(0, 16).replace(/[-:]/g, '').replace('T', '-')}.json.enc`;
+            a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10e3); closeOverlay();
+          } catch (er) { msgOut($('#bdm', m), er); }
+        };
+      });
       $('#bf', r).onchange = async e => {
         const f = e.target.files[0];
         if (!f || !(await confirmBox(t('restore_q'), t('restore'), true))) return;
@@ -293,9 +308,9 @@ const SECS = {
           ${u?.available ? `<p style="margin:0">${t('update_avail', esc(u.latest))}</p><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" id="yup">${t('update_now')}</button></div><p class="mute" style="margin:0">${t('update_safe')} ${t('update_or')}</p><div class="code"><code>sudo fastlane update</code><button class="iconbtn" data-copy="sudo fastlane update">${icon('copy')}</button></div>` : u && !u.error ? `<p class="msg ok" style="margin:0">${t('up_to_date')}</p>` : u?.error ? `<p class="msg err" style="margin:0">${esc(u.error)}</p>` : ''}
           ${SECS.system.log ? `<pre class="ulog ltr">${esc(SECS.system.log.join('\n'))}</pre>` : ''}
           <div><button class="btn" id="yu">${t('check_update')}</button></div>`) +
-        card(t('term_card'), `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-          <button class="btn ${S.ov.terminal ? 'danger' : 'pri'}" id="ytt">${icon('terminal')}${S.ov.terminal ? t('term_off') : t('term_on')}</button>
-          ${S.ov.terminal ? `<span class="msg ok">${t('term_is_on')}</span>` : ''}</div>`, t('term_card_hint')) +
+        card(t('term_card'), S.ov.terminal ? `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <button class="btn danger" id="ytt">${icon('terminal')}${t('term_off')}</button><span class="msg ok">${t('term_is_on')}</span></div>`
+          : `<div class="code"><code>sudo fastlane terminal on</code><button class="iconbtn" data-copy="sudo fastlane terminal on" aria-label="${t('copy')}">${icon('copy')}</button></div>`, t('term_card_hint')) +
         card(t('restart_service'), `<div><button class="btn danger" id="yr">${icon('restart')}${t('restart_service')}</button></div>`);
     },
     bind(r) {
@@ -320,10 +335,8 @@ const SECS = {
         setTimeout(tick, 1500);
       });
       $('#ytt', r) && ($('#ytt', r).onclick = async () => {
-        const on = !S.ov.terminal;
-        if (on && !(await confirmBox(t('term_card_hint'), t('term_on')))) return;
-        try { await post('terminal', { on }); } catch (e) { return toast(e.message, true); }
-        S.ov.terminal = on; toast(on ? t('term_is_on') : t('term_off')); paint(true);
+        try { await post('terminal', { on: false }); } catch (e) { return toast(e.message, true); }
+        S.ov.terminal = false; toast(t('saved')); paint(true);
       });
       $('#yr', r).onclick = async () => { if (await confirmBox(t('restart_q'), t('restart_service'), true)) { await post('system/restart').catch(() => {}); toast(t('restarting')); setTimeout(() => location.reload(), 7000); } };
     },
@@ -354,22 +367,27 @@ const Term = {
   html() {
     return head(t('terminal'), t('terminal_sub'),
       `<button class="btn" id="termReconnect" hidden>${icon('restart')}${t('term_reconnect')}</button>`) +
-      `<section class="panel"><div class="body"><div id="termstat" class="muted" style="margin-bottom:8px">${t('term_connect')}</div>
+      `<section class="panel"><div class="body"><div id="termstat" class="muted" style="margin-bottom:8px" hidden></div>
+        <form class="form" id="termauth" style="max-width:420px"><p style="margin:0">${t('term_auth')}</p>
+          ${fld('tmp', t('cur_pass'), 'type="password" autocomplete="current-password" dir="ltr" required')}
+          ${fld('tmc', t('two_code'), 'type="text" autocomplete="one-time-code" inputmode="numeric" dir="ltr" maxlength="24" required')}
+          <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><button class="btn pri">${t('term_open')}</button><span class="msg" id="tmm"></span></div></form>
         <div id="term" style="height:68vh;width:100%"></div></div></section>`;
   },
   bind(main) {
-    const stat = $('#termstat', main), host = $('#term', main), btn = $('#termReconnect', main);
+    const stat = $('#termstat', main), host = $('#term', main), btn = $('#termReconnect', main), auth = $('#termauth', main);
     const ctl = { ws: null, term: null, fit: null, dead: false };
     window.Term && window.Term.close && window.Term.close();
 
-    const connect = () => {
-      btn.hidden = true; stat.textContent = t('term_connect'); stat.style.display = '';
-      const u = new URL('api/term', location.href.split('#')[0]);
+    const say = x => { stat.hidden = !x; stat.textContent = x || ''; };
+    const connect = ticket => {
+      say(t('term_connect'));
+      const u = new URL('api/term?ticket=' + ticket, location.href.split('#')[0]);
       u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:';
       const ws = new WebSocket(u.href); ws.binaryType = 'arraybuffer'; ctl.ws = ws;
-      ws.onopen = () => { stat.style.display = 'none'; ctl.term.focus(); sendSize(); };
+      ws.onopen = () => { say(''); ctl.term.focus(); sendSize(); };
       ws.onmessage = e => ctl.term.write(typeof e.data === 'string' ? e.data : new Uint8Array(e.data));
-      ws.onclose = () => { if (ctl.dead) return; stat.style.display = ''; stat.textContent = t('term_closed'); btn.hidden = false; };
+      ws.onclose = () => { if (ctl.dead) return; say(t('term_closed')); btn.hidden = false; };
       ws.onerror = () => { try { ws.close(); } catch (e) {} };
     };
     const sendSize = () => {
@@ -379,8 +397,10 @@ const Term = {
     };
     const onResize = () => sendSize();
 
-    loadXterm().then(() => {
+    const open = ticket => loadXterm().then(() => {
       if (ctl.dead) return;
+      host.hidden = false;
+      if (ctl.term) { ctl.term.reset(); return connect(ticket); }
       const Fit = window.FitAddon.FitAddon || window.FitAddon;
       ctl.term = new window.Terminal({ cursorBlink: true, fontSize: 13, fontFamily: 'ui-monospace,Menlo,Consolas,monospace', theme: { background: '#0c252e' } });
       ctl.fit = new Fit();
@@ -389,10 +409,22 @@ const Term = {
       try { ctl.fit.fit(); } catch (e) {}
       ctl.term.onData(d => { if (ctl.ws && ctl.ws.readyState === 1) ctl.ws.send(JSON.stringify({ d })); });
       window.addEventListener('resize', onResize);
-      connect();
-    }).catch(() => { stat.textContent = 'xterm.js failed to load'; });
+      connect(ticket);
+    }).catch(() => say('xterm.js failed to load'));
 
-    btn.onclick = connect;
+    // every terminal asks for the password and a new code; the ticket works once
+    auth.onsubmit = async e => {
+      e.preventDefault();
+      const b = $('button', auth); b.disabled = true;
+      try {
+        const x = await post('terminal/ticket', { pass: $('#tmp', auth).value, code: $('#tmc', auth).value });
+        $('#tmp', auth).value = ''; auth.hidden = true; $('#tmm', auth).textContent = '';
+        open(x.ticket);
+      } catch (er) { msgOut($('#tmm', auth), er); }
+      $('#tmc', auth).value = ''; b.disabled = false;
+    };
+    btn.onclick = () => { btn.hidden = true; say(''); auth.hidden = false; $('#tmp', auth).focus(); };
+    host.hidden = true;
     window.Term = {
       close() {
         ctl.dead = true;

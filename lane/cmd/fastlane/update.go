@@ -24,6 +24,7 @@ func cmdUpdate(args []string) {
 	yes := fs.Bool("y", false, "do not ask")
 	force := fs.Bool("force", false, "install even if it is the version running now")
 	logPath := fs.String("log", "", "also append progress to this file")
+	file := fs.String("file", "", "install this release archive instead of downloading one (SHA256SUMS and SHA256SUMS.sig must lie next to it)")
 	rollback := fs.Bool("rollback", false, "put back the version kept by the last update")
 	fs.Parse(args)
 
@@ -69,6 +70,12 @@ func cmdUpdate(args []string) {
 		if _, err := os.Stat(bin + ".prev"); err != nil {
 			fail("no earlier version is kept")
 		}
+		if service {
+			exec.Command("systemctl", "stop", "fastlane").Run() // it may write the config
+		}
+		if err := plainFor(bin+".prev", logf); err != nil {
+			fail("%v", err)
+		}
 		if err := undo(); err != nil {
 			fail("%v", err)
 		}
@@ -83,12 +90,22 @@ func cmdUpdate(args []string) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
 	defer cancel()
 	c := &http.Client{Timeout: 50 * time.Minute} // the link may be slow
-	if *ver == "" {
+	if *file == "" && *ver == "" {
 		v, err := latest(ctx, c)
 		if err != nil {
 			fail("cannot find the latest release: %v", err)
 		}
 		*ver = v
+	}
+	if !update.Signed() {
+		logf("note: this build knows no release key, so releases are checked against SHA256SUMS only")
+	}
+	var dir string
+	if *file != "" {
+		if dir, *ver, err = update.Open(*file, logf); err != nil {
+			fail("%v", err)
+		}
+		defer os.RemoveAll(dir)
 	}
 	if *ver == version && !*force {
 		logf("already running %s", version)
@@ -98,17 +115,27 @@ func cmdUpdate(args []string) {
 	if !*yes && !confirm(fmt.Sprintf("Install %s and restart FastLane?", *ver)) {
 		return
 	}
-	dir, err := update.Fetch(ctx, c, *ver, logf)
-	if err != nil {
+	if dir == "" {
+		if dir, err = update.Fetch(ctx, c, *ver, logf); err != nil {
+			fail("%v", err)
+		}
+		defer os.RemoveAll(dir)
+	}
+	if err := update.Check(dir, *ver); err != nil {
 		fail("%v", err)
 	}
-	defer os.RemoveAll(dir)
-	if err := update.Check(dir, *ver); err != nil {
+	if out, _ := exec.Command(filepath.Join(dir, "fastlane"), "config-schema").Output(); len(out) == 0 && service {
+		exec.Command("systemctl", "stop", "fastlane").Run() // going back to a version up to v1.2.0
+	}
+	if err := plainFor(filepath.Join(dir, "fastlane"), logf); err != nil {
 		fail("%v", err)
 	}
 	undo, err := update.Swap(dir, bin, update.LibDir)
 	if err != nil {
 		fail("installing: %v", err)
+	}
+	if err := update.Docs(dir, update.DocDir); err != nil {
+		logf("the licence texts were not updated: %v", err)
 	}
 	logf("installed %s (the old files are kept as *.prev)", *ver)
 	if !service {

@@ -3,13 +3,10 @@ package panel
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
-	"crypto/subtle"
 	"crypto/tls"
 	"embed"
 	"encoding/base64"
 	"encoding/csv"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -50,6 +48,9 @@ type Server struct {
 	mu       sync.Mutex
 	sessions map[string]*session
 	locks    map[string]*lock
+	steps    map[string]int64 // newest two-step code each account signed in with
+	tickets  map[string]termTicket
+	terms    atomic.Int32 // open web terminals
 	audit    *auditLog
 	bot      *tgBot
 	remotes  remotes
@@ -129,23 +130,25 @@ func reply(w http.ResponseWriter, err error) {
 
 // ---- API tokens -----------------------------------------------------------------
 
-func hashToken(t string) string { h := sha256.Sum256([]byte(t)); return hex.EncodeToString(h[:]) }
-
 // tokenScope returns the scope of a valid bearer token ("" = none).
 func (s *Server) tokenScope(r *http.Request) (string, string, bool) {
 	a := r.Header.Get("Authorization")
 	if !strings.HasPrefix(a, "Bearer ") {
 		return "", "", false
 	}
-	h := hashToken(strings.TrimSpace(strings.TrimPrefix(a, "Bearer ")))
+	tok := strings.TrimSpace(strings.TrimPrefix(a, "Bearer "))
 	var scope, name string
 	s.M.Update(func(c *config.Client) error {
 		if c.Panel == nil {
 			return errors.New("no panel")
 		}
 		for i, t := range c.Panel.Tokens {
-			if subtle.ConstantTimeCompare([]byte(t.Hash), []byte(h)) == 1 {
+			if hashOf(t.Hash, c.Panel.Pepper, tok) {
 				scope, name = t.Scope, t.Name
+				if s.M.f.Schema >= config.SchemaSecrets && !strings.HasPrefix(t.Hash, hashV2) {
+					c.Panel.Tokens[i].Hash, c.Panel.Tokens[i].LastUsed = newHash(c.Panel, tok), time.Now().Unix()
+					return nil
+				}
 				if time.Now().Unix()-t.LastUsed > 60 {
 					c.Panel.Tokens[i].LastUsed = time.Now().Unix()
 					return nil
@@ -161,7 +164,7 @@ func (s *Server) tokenScope(r *http.Request) (string, string, bool) {
 // tokenAllowed: what a token with scope may do. No token reaches the
 // panel's own settings, backups, tokens, notifications or updates.
 func tokenAllowed(scope, method, path string) bool {
-	for _, p := range []string{"/api/settings", "/api/backup", "/api/tokens", "/api/telegram", "/api/update", "/api/system", "/api/logout", "/api/users", "/api/me", "/api/audit", "/api/servers"} {
+	for _, p := range []string{"/api/settings", "/api/backup", "/api/tokens", "/api/telegram", "/api/update", "/api/system", "/api/logout", "/api/users", "/api/me", "/api/audit", "/api/servers", "/api/term"} {
 		if strings.HasPrefix(path, p) {
 			return false
 		}
@@ -335,25 +338,25 @@ func (s *Server) routes(api *http.ServeMux) {
 		jsonOut(w, 200, okJSON)
 	})
 	api.Handle("GET /api/term", s.termWS())
+	api.HandleFunc("POST /api/terminal/ticket", s.termTicketFor)
 	api.HandleFunc("POST /api/terminal", func(w http.ResponseWriter, r *http.Request) {
 		if caller(r).Role != "admin" {
 			errOut(w, 403, errors.New("only an admin may change the web terminal"))
 			return
 		}
-		var req struct {
-			On bool `json:"on"`
-		}
-		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&req) != nil {
-			errOut(w, 400, errors.New("bad request"))
+		var req struct{ On bool }
+		if !decode(w, r, &req, 1024) {
 			return
 		}
-		if err := s.editPanel(func(p *config.Panel) error { p.Terminal = req.On; return nil }); err != nil {
-			errOut(w, 400, err)
+		if req.On {
+			errOut(w, 403, errors.New("the web terminal can only be turned on on the server itself: fastlane terminal on"))
 			return
 		}
-		ip, _, _ := net.SplitHostPort(r.RemoteAddr)
-		s.audit.add(AuditEntry{T: time.Now().Unix(), Who: caller(r).Name, IP: ip, Action: "terminal", Status: 200, Detail: fmt.Sprintf("on=%v", req.On)})
-		s.M.logf("[panel] web terminal set on=%v by %s", req.On, caller(r).Name)
+		if err := ForbidTerminal(m.path); err != nil {
+			errOut(w, 500, err)
+			return
+		}
+		s.auditTerm(r, caller(r).Name, 200, "turned off")
 		jsonOut(w, 200, okJSON)
 	})
 	api.HandleFunc("GET /api/dns", func(w http.ResponseWriter, r *http.Request) {
@@ -375,7 +378,7 @@ func (s *Server) routes(api *http.ServeMux) {
 			"version": s.Version, "node": m.Sys.Last(), "exits": m.Exits(), "forwards": m.Forwards(),
 			"settings": s.settingsView(), "events": m.Note.Recent(), "now": time.Now().Unix(),
 			"user": caller(r).Name, "role": caller(r).Role, "lang": or(p.Lang, "fa"), "service_uptime": int64(time.Since(m.start).Seconds()),
-			"terminal": p.Terminal, "dns": m.dnsView(),
+			"terminal": s.terminalOn(), "dns": m.dnsView(),
 			"cpu_hour": cpu, "rtt_hour": rtt, "nic_today": m.sum("nic", time.Now(), time.Now()),
 			"nic_month": m.sum("nic", monthStart(time.Now()), time.Now()),
 		})
@@ -680,7 +683,7 @@ func (s *Server) routes(api *http.ServeMux) {
 	})
 	api.HandleFunc("GET /api/settings/panel", func(w http.ResponseWriter, r *http.Request) {
 		p := s.panelCfg()
-		jsonOut(w, 200, map[string]any{"user": p.User, "listen": p.Listen, "path": p.Path, "lang": or(p.Lang, "fa"), "tls": p.CertPEM != "", "domain": p.Domain, "acme_email": p.ACMEEmail})
+		jsonOut(w, 200, map[string]any{"user": p.User, "listen": p.Listen, "path": p.Path, "lang": or(p.Lang, "fa"), "tls": p.CertPEM != "", "fingerprint": fingerprint(p.CertPEM), "domain": p.Domain, "acme_email": p.ACMEEmail})
 	})
 	api.HandleFunc("POST /api/settings/password", func(w http.ResponseWriter, r *http.Request) {
 		var req struct{ Old, New string }
@@ -849,7 +852,7 @@ func (s *Server) routes(api *http.ServeMux) {
 			if len(p.Tokens) >= 50 {
 				return errors.New("50 tokens at most")
 			}
-			p.Tokens = append(p.Tokens, config.Token{Name: req.Name, Hash: hashToken(tok), Scope: req.Scope, Created: time.Now().Unix()})
+			p.Tokens = append(p.Tokens, config.Token{Name: req.Name, Hash: newHash(p, tok), Scope: req.Scope, Created: time.Now().Unix()})
 			return nil
 		})
 		if err != nil {
@@ -1041,12 +1044,6 @@ func (s *Server) routes(api *http.ServeMux) {
 	})
 
 	// backup
-	api.HandleFunc("GET /api/backup", func(w http.ResponseWriter, r *http.Request) {
-		f := m.File()
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=fastlane-backup-%s.json", time.Now().Format("20060102-1504")))
-		json.NewEncoder(w).Encode(map[string]any{"fastlane_backup": 1, "created": time.Now().Unix(), "version": s.Version, "config": f})
-	})
 	s.backupRoutes(api)
 	s.remoteRoutes(api)
 	api.HandleFunc("POST /api/backup/restore", func(w http.ResponseWriter, r *http.Request) {
@@ -1070,6 +1067,11 @@ func (s *Server) routes(api *http.ServeMux) {
 			return
 		}
 		f := req.Config
+		f.Schema = m.File().Schema // as this server keeps it
+		if err := f.Complete(); err != nil {
+			errOut(w, 400, err)
+			return
+		}
 		if f.Role != "entry" || f.Client == nil {
 			errOut(w, 400, errors.New("this backup is not of an Iran (entry) server"))
 			return

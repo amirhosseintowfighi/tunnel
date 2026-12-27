@@ -21,9 +21,11 @@ const I18N = {
     ms_active: 'فعال', ms_ready: 'آماده', ms_standby: 'رزرو', ms_drain: 'در حال تخلیه', ms_full: 'پر', ms_down: 'قطع', conns: 'اتصال',
     drain: 'تخلیه', resume: 'ادامه', make_standby: 'رزرو کن', make_normal: 'عادی کن', drain_hint: 'تخلیه: این خروجی اتصال تازه نمی‌گیرد و اتصال‌های باز تمام می‌شوند؛ برای تعمیر سرور بدون قطع کاربرها.',
     dash: 'نمای کلی', exits: 'خروجی‌ها', ports: 'پورت‌ها', stats: 'آمار', speed: 'تست سرعت', commands: 'دستورها', terminal: 'ترمینال', settings: 'تنظیمات', logs: 'گزارش‌ها', more: 'بیشتر',
-    terminal_sub: 'یک پوسته روی همین سرور، داخل مرورگر. فقط برای مدیر؛ از تنظیمات، سیستم قابل روشن/خاموش کردن است.',
+    term_auth: 'برای باز کردن ترمینال، رمز و کد تازه‌ی برنامه‌ی تأیید را وارد کنید.', term_open: 'باز کردن ترمینال', bk_dl_pass: 'رمز فایل', bk_need_pass: 'خودکار متوقف است: یک رمز برای پشتیبان بگذارید.',
+    srv_pin: 'گواهی آن پنل را مرجعی تأیید نکرده است. اثر انگشت زیر باید همانی باشد که در پنل آن سرور، تنظیمات، آدرس پنل، می‌بینید. توکن هنوز فرستاده نشده است.', srv_pin_ok: 'یکی است، اضافه کن', fp_title: 'اثر انگشت گواهی (SHA-256)', fp_hint: 'وقتی این سرور را به پنل دیگری اضافه می‌کنید، آن پنل باید همین را نشان دهد.',
+    terminal_sub: 'یک پوسته‌ی root روی همین سرور، داخل مرورگر.',
     term_connect: 'در حال اتصال…', term_closed: 'نشست بسته شد', term_reconnect: 'اتصال دوباره',
-    term_card: 'ترمینال وب', term_card_hint: 'یک پوسته‌ی کامل روی این سرور داخل مرورگر، فقط برای مدیر. پیش‌فرض خاموش است؛ فقط وقتی لازم دارید روشنش کنید.', term_on: 'روشن کردن ترمینال', term_off: 'خاموش کردن ترمینال', term_is_on: 'ترمینال روشن است',
+    term_card: 'ترمینال وب', term_card_hint: 'یک پوسته‌ی کامل root روی این سرور داخل مرورگر. فقط از خود سرور و با دستور زیر روشن می‌شود، تا کسی که به پنل دست پیدا کند به سرور نرسد. برای باز کردنش ورود دو مرحله‌ای هم لازم است.', term_on: 'روشن کردن ترمینال', term_off: 'خاموش کردن ترمینال', term_is_on: 'ترمینال روشن است',
     live: 'زنده', paused: 'متوقف', pause_live: 'توقف به‌روزرسانی زنده', resume_live: 'ادامه‌ی به‌روزرسانی زنده', theme: 'تم روشن/تیره', lang_switch: 'English', signout: 'خروج',
     signin: 'ورود', username: 'نام کاربری', password: 'رمز عبور', login_sub: 'پنل مدیریت تانل‌ها',
     dash_sub: 'ترافیک این سرور الان از کدام خروجی می‌رود.',
@@ -85,8 +87,8 @@ const I18N = {
     tg_accounts: 'حساب‌های تلگرام', tg_accounts_hint: 'برای هر نفر یک کد اتصال بسازید. کد ۱۵ دقیقه و فقط یک بار کار می‌کند. ناظر فقط می‌بیند.',
     pair_new: 'ساخت کد اتصال', pair_how: 'این را در چت خصوصی برای ربات بفرستید:', pair_open: 'باز کردن ربات در تلگرام', alerts: 'اعلان',
     no_tg_users: 'هنوز حسابی وصل نشده.',
-    bk_restore_pass: 'رمز فایل رمزدار', bk_restore_pass_hint: 'فقط برای بازگرداندن فایل .enc لازم است.', bk_auto: 'پشتیبان خودکار', bk_every: 'هر چند وقت', bk_off: 'خاموش', bk_h: 'هر {0} ساعت', bk_day: 'هر روز', bk_d: 'هر {0} روز', bk_week: 'هر هفته',
-    bk_keep: 'چند فایل نگه دارد', bk_pass: 'رمز برای رمزگذاری', bk_pass_hint: 'خالی = بدون رمز. با رمز، فایل با AES-256 رمز می‌شود.', bk_pass_keep: 'خالی = همان رمز قبلی', bk_clear_pass: 'برداشتن رمز (فایل‌های بعدی بی‌رمز)',
+    bk_restore_pass: 'رمز فایل پشتیبان', bk_restore_pass_hint: 'همان رمزی که موقع ساختن فایل گذاشتید.', bk_auto: 'پشتیبان خودکار', bk_every: 'هر چند وقت', bk_off: 'خاموش', bk_h: 'هر {0} ساعت', bk_day: 'هر روز', bk_d: 'هر {0} روز', bk_week: 'هر هفته',
+    bk_keep: 'چند فایل نگه دارد', bk_pass: 'رمز برای رمزگذاری', bk_pass_hint: 'لازم است: پشتیبان همه‌ی کلیدها و رمزهای سرور را دارد و همیشه با AES-256 رمز می‌شود. بدون این رمز باز نمی‌شود، پس یادداشتش کنید.', bk_pass_keep: 'خالی = همان رمز قبلی', bk_clear_pass: 'برداشتن رمز (پشتیبان خودکار هم باید خاموش باشد)',
     bk_tg: 'فرستادن به تلگرام', bk_tg_hint: 'هر پشتیبان برای چت اعلان و مدیرهای وصل به ربات فرستاده می‌شود.', bk_now: 'همین حالا پشتیبان بگیر', bk_made: 'پشتیبان ساخته شد',
     bk_files: 'پشتیبان‌های روی سرور', bk_file: 'فایل', bk_size: 'حجم', bk_enc: 'رمزدار', bk_none: 'هنوز پشتیبانی روی سرور نیست.',
     update_now: 'به‌روزرسانی همین حالا', update_safe: 'فایل با SHA256SUMS نسخه بررسی می‌شود؛ اگر نسخه‌ی تازه بالا نیاید، نسخه‌ی فعلی خودکار برمی‌گردد.', update_q: 'نسخه‌ی {0} نصب و سرویس ری‌استارت شود؟ تانل‌ها چند ثانیه قطع می‌شوند.',
@@ -127,9 +129,11 @@ const I18N = {
     ms_active: 'active', ms_ready: 'ready', ms_standby: 'standby', ms_drain: 'draining', ms_full: 'full', ms_down: 'down', conns: 'Connections',
     drain: 'Drain', resume: 'Resume', make_standby: 'Make standby', make_normal: 'Make normal', drain_hint: 'Drain: the exit takes no new connections while open ones finish; for server maintenance without cutting users.',
     dash: 'Overview', exits: 'Exits', ports: 'Ports', stats: 'Statistics', speed: 'Speed test', commands: 'Commands', terminal: 'Terminal', settings: 'Settings', logs: 'Logs', more: 'More',
-    terminal_sub: 'A shell on this server, in your browser. Admin only; turn it on or off under Settings, System.',
+    term_auth: 'To open the terminal, enter your password and a new code from your authenticator app.', term_open: 'Open terminal', bk_dl_pass: 'Password for the file', bk_need_pass: 'Automatic backups are paused: set a backup password.',
+    srv_pin: 'No authority vouches for that panel’s certificate. The fingerprint below must be the one you see in that server’s own panel under Settings, Panel address. The token has not been sent yet.', srv_pin_ok: 'It matches, add it', fp_title: 'Certificate fingerprint (SHA-256)', fp_hint: 'When you add this server to another panel, that panel must show exactly this.',
+    terminal_sub: 'A root shell on this server, in your browser.',
     term_connect: 'connecting…', term_closed: 'session closed', term_reconnect: 'Reconnect',
-    term_card: 'Web terminal', term_card_hint: 'A full shell on this server in your browser, admin only. Off by default; turn it on only while you need it.', term_on: 'Turn on terminal', term_off: 'Turn off terminal', term_is_on: 'Terminal is on',
+    term_card: 'Web terminal', term_card_hint: 'A full root shell on this server in your browser. It can be turned on only on the server itself, with the command below, so that someone who gets into the panel does not get the server. Opening it also needs two-step sign-in.', term_on: 'Turn on terminal', term_off: 'Turn off terminal', term_is_on: 'Terminal is on',
     live: 'Live', paused: 'Paused', pause_live: 'Pause live updates', resume_live: 'Resume live updates', theme: 'Light/dark theme', lang_switch: 'فارسی', signout: 'Sign out',
     signin: 'Sign in', username: 'Username', password: 'Password', login_sub: 'Tunnel control panel',
     dash_sub: 'Where this server’s traffic is going right now.',
@@ -191,8 +195,8 @@ const I18N = {
     tg_accounts: 'Telegram accounts', tg_accounts_hint: 'Make a pairing code for each person. A code works once, for 15 minutes. Viewers can only look.',
     pair_new: 'Make pairing code', pair_how: 'Send this to the bot in a private chat:', pair_open: 'Open the bot in Telegram', alerts: 'Alerts',
     no_tg_users: 'No accounts paired yet.',
-    bk_restore_pass: 'Password of an encrypted file', bk_restore_pass_hint: 'Needed only to restore an .enc file.', bk_auto: 'Automatic backups', bk_every: 'How often', bk_off: 'Off', bk_h: 'Every {0} hours', bk_day: 'Every day', bk_d: 'Every {0} days', bk_week: 'Every week',
-    bk_keep: 'Files to keep', bk_pass: 'Encryption password', bk_pass_hint: 'Empty = not encrypted. With a password, files are encrypted with AES-256.', bk_pass_keep: 'Empty = keep the current password', bk_clear_pass: 'Remove the password (next files not encrypted)',
+    bk_restore_pass: 'Password of the backup file', bk_restore_pass_hint: 'The one you chose when the file was made.', bk_auto: 'Automatic backups', bk_every: 'How often', bk_off: 'Off', bk_h: 'Every {0} hours', bk_day: 'Every day', bk_d: 'Every {0} days', bk_week: 'Every week',
+    bk_keep: 'Files to keep', bk_pass: 'Encryption password', bk_pass_hint: 'Required: a backup holds every key and password of the server and is always encrypted with AES-256. It cannot be opened without this password, so write it down.', bk_pass_keep: 'Empty = keep the current password', bk_clear_pass: 'Remove the password (automatic backups must be off)',
     bk_tg: 'Send to Telegram', bk_tg_hint: 'Each backup goes to the alert chat and to admins paired with the bot.', bk_now: 'Back up now', bk_made: 'Backup made',
     bk_files: 'Backups on this server', bk_file: 'File', bk_size: 'Size', bk_enc: 'Encrypted', bk_none: 'No backups on this server yet.',
     update_now: 'Update now', update_safe: 'The download is checked against the release SHA256SUMS; if the new version does not stay up, the current one is put back by itself.', update_q: 'Install {0} and restart the service? Tunnels drop for a few seconds.',
@@ -357,7 +361,7 @@ function showLogin() {
       <div class="mark">${logo(44)}<div><b>FastLane</b><span>${t('login_sub')}</span></div></div>
       <div class="field"><label for="lu">${t('username')}</label><input type="text" id="lu" autocomplete="username" dir="ltr" required></div>
       <div class="field"><label for="lp">${t('password')}</label><input type="password" id="lp" autocomplete="current-password" dir="ltr" required></div>
-      <div class="field hide" id="lcw"><label for="lc">${t('code_l')}</label><input type="text" id="lc" autocomplete="one-time-code" inputmode="numeric" dir="ltr" maxlength="9" placeholder="123456"><span class="hint">${t('need_code')}</span></div>
+      <div class="field hide" id="lcw"><label for="lc">${t('code_l')}</label><input type="text" id="lc" autocomplete="one-time-code" inputmode="numeric" dir="ltr" maxlength="24" placeholder="123456"><span class="hint">${t('need_code')}</span></div>
       <button class="btn pri" style="justify-content:center">${t('signin')}</button>
       <div class="msg err" id="lm"></div>
       <div class="foot"><button type="button" class="btn ghost sm" id="llang">${icon('lang')}${t('lang_switch')}</button>

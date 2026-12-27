@@ -122,8 +122,12 @@ func uninstall(cfgPath string, yes, keepCfg bool) {
 		}
 	}
 	if delCfg {
-		os.Remove(cfgPath)
-		os.Remove(cfgPath + ".bak")
+		for _, p := range []string{cfgPath, cfgPath + ".bak", cfgPath + ".replaced"} {
+			for _, f := range config.Files(p) {
+				os.Remove(f)
+			}
+		}
+		panel.ForbidTerminal(cfgPath)
 		if cfgDir == filepath.Dir(defaultConfig) {
 			os.RemoveAll(cfgDir)
 		}
@@ -131,6 +135,7 @@ func uninstall(cfgPath string, yes, keepCfg bool) {
 	} else if present(cfgPath) {
 		ui.Info("kept %s", cfgPath)
 	}
+	os.Remove(exe + ".prev") // kept by the last update
 	if exe != "" && os.Remove(exe) == nil {
 		ui.OK("removed %s", exe)
 	}

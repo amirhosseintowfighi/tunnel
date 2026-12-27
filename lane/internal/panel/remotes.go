@@ -1,9 +1,10 @@
 package panel
 
 // Servers: watch other FastLane panels from this one. Each is reached with
-// an API token of that panel. Panels use self-signed certificates, so the
-// certificate seen when the server is added is pinned (a certificate that
-// a public CA vouches for, like Let's Encrypt, is accepted as usual).
+// an API token of that panel. A certificate that a public CA vouches for is
+// accepted as usual. Panels mostly have self-signed ones: then the admin
+// compares the fingerprint when adding the server, and only that certificate is
+// accepted. The token is never sent before the certificate is known to be right.
 
 import (
 	"context"
@@ -12,10 +13,12 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
@@ -58,17 +61,33 @@ func pinOf(c *x509.Certificate) string {
 	return hex.EncodeToString(h[:])
 }
 
-// remoteClient trusts public CAs and, failing that, only the pinned certificate.
-func remoteClient(host, pin string, seen *string) *http.Client {
+// fingerprint is what another panel shows when this one is added there.
+func fingerprint(certPEM string) string {
+	b, _ := pem.Decode([]byte(certPEM))
+	if b == nil {
+		return ""
+	}
+	h := sha256.Sum256(b.Bytes)
+	return hex.EncodeToString(h[:])
+}
+
+// errUnpinned: the panel's certificate is one nobody vouches for.
+type errUnpinned struct{ pin string }
+
+func (e errUnpinned) Error() string {
+	return "this panel's certificate is not known yet; its fingerprint is " + e.pin
+}
+
+// remoteClient trusts public CAs and, failing that, only the pinned
+// certificate. InsecureSkipVerify only replaces Go's check by the one below,
+// which runs before anything is sent.
+func remoteClient(host, pin string) *http.Client {
 	tc := &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12,
 		VerifyConnection: func(cs tls.ConnectionState) error {
 			if len(cs.PeerCertificates) == 0 {
 				return errors.New("no certificate")
 			}
 			leaf := cs.PeerCertificates[0]
-			if seen != nil {
-				*seen = pinOf(leaf)
-			}
 			inter := x509.NewCertPool()
 			for _, c := range cs.PeerCertificates[1:] {
 				inter.AddCert(c)
@@ -76,7 +95,10 @@ func remoteClient(host, pin string, seen *string) *http.Client {
 			if _, err := leaf.Verify(x509.VerifyOptions{DNSName: host, Intermediates: inter}); err == nil {
 				return nil
 			}
-			if pin == "" || pinOf(leaf) == pin {
+			if pin == "" {
+				return errUnpinned{pinOf(leaf)}
+			}
+			if pinOf(leaf) == pin {
 				return nil
 			}
 			return errors.New("the server's certificate changed; remove and add it again if that was expected")
@@ -85,16 +107,22 @@ func remoteClient(host, pin string, seen *string) *http.Client {
 }
 
 // fetchRemote reads the other panel's overview.
-func fetchRemote(ctx context.Context, r config.Remote, seen *string) (RemoteView, error) {
+func fetchRemote(ctx context.Context, r config.Remote) (RemoteView, error) {
 	v := RemoteView{Name: r.Name, URL: r.URL, Checked: time.Now().Unix()}
 	u, err := url.Parse(r.URL)
 	if err != nil || u.Host == "" {
 		return v, errors.New("bad address")
 	}
+	if ip, _ := netip.ParseAddr(u.Hostname()); u.Scheme != "https" && !ip.IsLoopback() {
+		return v, errors.New("only https:// is allowed: the token would cross the network in the clear")
+	}
 	req, _ := http.NewRequestWithContext(ctx, "GET", strings.TrimRight(r.URL, "/")+"/api/overview", nil)
 	req.Header.Set("Authorization", "Bearer "+r.Token)
-	res, err := remoteClient(u.Hostname(), r.Pin, seen).Do(req)
+	res, err := remoteClient(u.Hostname(), r.Pin).Do(req)
 	if err != nil {
+		if e := (errUnpinned{}); errors.As(err, &e) {
+			return v, e
+		}
 		msg := err.Error()
 		if i := strings.LastIndex(msg, ": "); i > 0 && strings.Contains(msg, "certificate changed") {
 			msg = msg[i+2:]
@@ -166,7 +194,7 @@ func (s *Server) remoteLoop(ctx context.Context) {
 			go func(r config.Remote) {
 				defer wg.Done()
 				cctx, cancel := context.WithTimeout(ctx, 12*time.Second)
-				v, err := fetchRemote(cctx, r, nil)
+				v, err := fetchRemote(cctx, r)
 				cancel()
 				if err != nil {
 					v.Error = err.Error()
@@ -214,7 +242,7 @@ func (s *Server) remoteRoutes(api *http.ServeMux) {
 		jsonOut(w, 200, out)
 	})
 	api.HandleFunc("POST /api/servers", func(w http.ResponseWriter, r *http.Request) {
-		var req struct{ Name, URL, Token string }
+		var req struct{ Name, URL, Token, Pin string }
 		if !decode(w, r, &req, 4096) {
 			return
 		}
@@ -232,15 +260,16 @@ func (s *Server) remoteRoutes(api *http.ServeMux) {
 			errOut(w, 400, errors.New("paste an API token of that panel (Settings, API and tokens)"))
 			return
 		}
-		rc := config.Remote{Name: req.Name, URL: strings.TrimRight(req.URL, "/") + "/", Token: req.Token}
-		var seen string
-		v, err := fetchRemote(r.Context(), rc, &seen)
+		rc := config.Remote{Name: req.Name, URL: strings.TrimRight(req.URL, "/") + "/", Token: req.Token,
+			Pin: strings.ToLower(strings.NewReplacer(":", "", " ", "").Replace(req.Pin))}
+		v, err := fetchRemote(r.Context(), rc)
+		if e := (errUnpinned{}); errors.As(err, &e) {
+			jsonOut(w, 409, map[string]string{"error": e.Error(), "pin": e.pin})
+			return
+		}
 		if err != nil {
 			errOut(w, 400, fmt.Errorf("cannot reach that panel: %v", err))
 			return
-		}
-		if u.Scheme == "https" {
-			rc.Pin = seen
 		}
 		err = s.editPanel(func(p *config.Panel) error {
 			for _, x := range p.Remotes {

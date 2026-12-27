@@ -222,16 +222,31 @@ func (s *Server) checkLogin(user, pass, code string) (account, error) {
 	if code == "" {
 		return a, errNeedCode
 	}
-	if totpCheck(a.totp, code, time.Now()) {
+	if n := totpStep(a.totp, code, time.Now()); n > 0 {
+		// each code signs in once: one that was seen over a shoulder is spent
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.steps == nil {
+			s.steps = map[string]int64{}
+		}
+		if n <= s.steps[a.name] {
+			return a, errors.New("this code was used already; wait for the next one")
+		}
+		s.steps[a.name] = n
 		return a, nil
 	}
-	hc := hashToken(strings.ToLower(code))
+	code, pepper := strings.ToLower(code), s.panelCfg().Pepper
 	for _, r := range a.recovery {
-		if subtle.ConstantTimeCompare([]byte(r), []byte(hc)) == 1 {
-			s.editAccount(a.name, func(_ *string, rec *[]string, _ *string) error {
+		if hashOf(r, pepper, code) || hashOf(r, pepper, strings.ReplaceAll(code, "-", "")) {
+			used := false
+			if err := s.editAccount(a.name, func(_ *string, rec *[]string, _ *string) error {
+				n := len(*rec)
 				*rec = without(*rec, r)
+				used = len(*rec) < n
 				return nil
-			})
+			}); err != nil || !used { // not spent, or spent by another login just now
+				return a, errors.New("wrong two-step code")
+			}
 			s.M.logf("[panel] %s used a recovery code (%d left)", a.name, len(a.recovery)-1)
 			return a, nil
 		}
@@ -266,26 +281,36 @@ func totpAt(secret string, t time.Time) string {
 	return fmt.Sprintf("%06d", v%1000000)
 }
 
-// totpCheck accepts the code of now and of the 30 seconds before and after.
-func totpCheck(secret, code string, now time.Time) bool {
+// totpStep returns the time step code belongs to, 0 if it is wrong. The codes of
+// now and of the 30 seconds before and after are right.
+func totpStep(secret, code string, now time.Time) int64 {
 	if len(code) != 6 {
-		return false
+		return 0
 	}
 	for _, d := range []time.Duration{0, -30 * time.Second, 30 * time.Second} {
 		if c := totpAt(secret, now.Add(d)); c != "" && subtle.ConstantTimeCompare([]byte(c), []byte(code)) == 1 {
-			return true
+			return now.Add(d).Unix() / 30
 		}
 	}
-	return false
+	return 0
 }
 
-func newRecoveryCodes() (plain, hashed []string) {
+func totpCheck(secret, code string, now time.Time) bool { return totpStep(secret, code, now) > 0 }
+
+// newRecoveryCodes makes 8 codes of 80 random bits.
+func newRecoveryCodes() (plain []string) {
 	for range 8 {
-		b := make([]byte, 5)
+		b := make([]byte, 10)
 		rand.Read(b)
-		c := strings.ToLower(b32.EncodeToString(b)) // 8 characters
-		plain = append(plain, c[:4]+"-"+c[4:])
-		hashed = append(hashed, hashToken(c[:4]+"-"+c[4:]))
+		c := strings.ToLower(b32.EncodeToString(b)) // 16 characters
+		plain = append(plain, c[:4]+"-"+c[4:8]+"-"+c[8:12]+"-"+c[12:])
+	}
+	return
+}
+
+func hashCodes(p *config.Panel, codes []string) (h []string) {
+	for _, c := range codes {
+		h = append(h, newHash(p, strings.ReplaceAll(c, "-", "")))
 	}
 	return
 }

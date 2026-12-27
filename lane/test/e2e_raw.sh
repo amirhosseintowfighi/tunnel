@@ -14,6 +14,8 @@ ip -n rcli addr add 10.0.1.2/24 dev c0; ip -n rcli link set c0 up; ip -n rcli ro
 ip -n rmid addr add 10.0.1.1/24 dev m0; ip -n rmid addr add 10.0.2.1/24 dev m1; ip -n rmid link set m0 up; ip -n rmid link set m1 up
 ip -n rsrv addr add 10.0.2.2/24 dev s0; ip -n rsrv link set s0 up; ip -n rsrv route add default via 10.0.2.1
 ip netns exec rmid sysctl -qw net.ipv4.ip_forward=1
+# this path lets forged sources through; Ubuntu's default (2) would drop them here
+for i in all m0 m1; do ip netns exec rmid sysctl -qw net.ipv4.conf.$i.rp_filter=0; done
 strip(){ sed 's/\x1b\[[0-9;]*m//g'; }
 
 echo "### 1. exit wizard: fastlane-raw (9) + fastlane-spoof (10)"
@@ -61,12 +63,5 @@ ip netns exec rcli iperf3 -c 203.0.113.9 -B 10.8.0.5 -t 3 -J 2>/dev/null | pytho
 try: print('  OK, %.0f Mbit/s' % (json.load(sys.stdin)['end']['sum_received']['bits_per_second']/1e6))
 except Exception: print('  FAIL'); exit(1)" || rc=1
 
-echo "### 5. pin each carrier and confirm traffic still flows"
-for n in fastlane-raw fastlane-spoof; do
-  cat > $T/pin.json <<JSON
-{"exits":[{"name":"de"}]}
-JSON
-  : # pin via config is not exposed on CLI; liveness above already proves both carry the probe
-done
 [ $rc = 0 ] && echo "PASS" || echo "FAIL"
 exit $rc

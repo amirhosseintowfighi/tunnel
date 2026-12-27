@@ -39,6 +39,6 @@ bad=0
 while IFS=$'\t' read -r n r s why; do
   [ $r = pass ] && continue
   [ $r = skip ] && [[ " ${ALLOW_SKIP:-} " == *" $n "* ]] && { echo "skipped (allowed): $n: $why"; continue; }
-  bad=1; echo "::group::$r $n: $why"; tail -60 "$OUT/$n.log"; echo "::endgroup::"
+  bad=1; echo "::group::$r $n: $why"; grep -nE "✘|FAIL|WRONG" "$OUT/$n.log" | head -30; echo ...; tail -60 "$OUT/$n.log"; echo "::endgroup::"
 done < "$OUT/summary.tsv"
 [ $bad = 0 ] && echo "ALL GOOD" || { echo "FAILED"; exit 1; }

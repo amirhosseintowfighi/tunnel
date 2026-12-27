@@ -42,11 +42,15 @@ type Carrier struct {
 	// SpoofExit; each expects the other as the source of what it receives.
 	// Operators set these to addresses the path's whitelist firewall passes
 	// (find them with `fastlane spoof-scan`).
-	SSHPool    int         `json:"ssh_pool,omitempty"`         // ssh carrier: number of pooled connections
-	Xray       *XrayParams `json:"xray,omitempty"`             // xray carrier: Reality public parameters
-	Token      string      `json:"token,omitempty" secret:"1"` // frp/backhaul carrier: shared auth token
-	SpoofEntry string      `json:"spoof_entry,omitempty"`
-	SpoofExit  string      `json:"spoof_exit,omitempty"`
+	SSHPool int         `json:"ssh_pool,omitempty"`         // ssh carrier: number of pooled connections
+	Xray    *XrayParams `json:"xray,omitempty"`             // xray carrier: Reality public parameters
+	Token   string      `json:"token,omitempty" secret:"1"` // frp/backhaul carrier: shared auth token
+	// Sealed (frp, backhaul): FastLane encrypts what it hands to the helper
+	// program, with keys made from Token. Set in every new invite; carriers made
+	// before v1.3.0 do not have it, and both ends must agree.
+	Sealed     bool   `json:"sealed,omitempty"`
+	SpoofEntry string `json:"spoof_entry,omitempty"`
+	SpoofExit  string `json:"spoof_exit,omitempty"`
 }
 
 // XrayParams is the public half of a Reality identity, carried in the invite.

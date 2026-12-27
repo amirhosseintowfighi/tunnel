@@ -323,7 +323,7 @@ func fillCarrierSecrets(c *config.ServerCarrier, host string, idx int) error {
 		if _, err := rand.Read(tok); err != nil {
 			return err
 		}
-		c.Token = hex.EncodeToString(tok)
+		c.Token, c.Sealed = hex.EncodeToString(tok), true
 	}
 	if c.Wire == "spoof" {
 		ui.Info("Spoof forges the source address of every packet. Each server needs a source address the path's firewall lets through; find working ones with: fastlane spoof-scan")

@@ -55,6 +55,25 @@ except Exception: v=0
 print('  %-8s %.0f Mbit/s'%('$dev',v)); sys.exit(v<5)" || rc=1
 done < $T/devs
 [ "$(wc -l < $T/devs)" = 5 ] || { echo "  devices: $(cat $T/devs)"; rc=1; }
+echo "### 3b. what is sent inside cannot be read on the way"
+cat > $T/sniff.py <<'P'
+import socket,sys,time
+s=socket.socket(socket.AF_PACKET,socket.SOCK_RAW,socket.htons(3)); s.bind((sys.argv[1],0)); s.settimeout(.2)
+end=time.time()+float(sys.argv[2]); n=seen=0
+while time.time()<end:
+    try: p=s.recv(65535)
+    except TimeoutError: continue
+    n+=1; seen+=b'NOT-FOR-YOUR-EYE' in p
+print(n,seen)
+P
+while read dev addr; do
+  a=${addr%/*}
+  ip netns exec tmid python3 $T/sniff.py m0 3 > $T/seen & s=$!
+  sleep 1; ip netns exec tcli ping -q -c5 -i.2 -s 200 -p 4e4f542d464f522d594f55522d455945 -I $a ${a%.*}.$((${a##*.}-1)) >/dev/null 2>&1
+  wait $s; read n seen < $T/seen
+  echo "  $dev: $n packets seen, the text in $seen of them"
+  [ "$n" -gt 5 ] && [ "$seen" = 0 ] || rc=1
+done < $T/devs
 echo "### 4. a helper process dies: its carrier comes back, the others stay"
 pkill -x frpc; pkill -x xray; sleep 5
 echo "  5s later: $(pings) answer"

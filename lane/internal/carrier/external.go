@@ -28,6 +28,7 @@ import (
 	"lane/internal/config"
 	"lane/internal/ops"
 	"lane/internal/raw"
+	"lane/internal/secure"
 	"lane/internal/tun"
 	"lane/internal/web"
 	"lane/internal/xray"
@@ -623,7 +624,11 @@ func fourInSix(ctx context.Context, dev, local6, remote6, cidr string, lg Logf) 
 	return nil
 }
 
-// ---- stream pipe (plaintext framed packets over a TCP stream) --------------
+// ---- stream pipe (framed packets over a TCP stream) ------------------------
+//
+// Xray protects what it carries (Reality); frp does not check the other server
+// and Backhaul's TCP transport does not encrypt, so for those two FastLane puts
+// a Noise session of its own around the frames (config.Carrier.Sealed).
 
 var pipeOpts = web.PumpOpts{Keepalive: 5 * time.Second, Idle: 30 * time.Second}
 
@@ -651,7 +656,7 @@ func pipeAddrs(subnet string) (exit, entry string, err error) {
 // pipeServe accepts TCP connections on addr and pumps each to dev. Used as the
 // local hand-off point for an external transport (Xray, FRP, Backhaul). Only
 // the connections of the newest pool are used (see web.Pools).
-func pipeServe(ctx context.Context, addr string, dev tun.Device, lg Logf) error {
+func pipeServe(ctx context.Context, addr string, key []byte, dev tun.Device, lg Logf) error {
 	l, err := net.Listen("tcp", addr)
 	if err != nil {
 		return err
@@ -663,21 +668,54 @@ func pipeServe(ctx context.Context, addr string, dev tun.Device, lg Logf) error 
 		if err != nil {
 			return err
 		}
-		spawn(ctx, func() { pools.Serve(c, bufio.NewReader(c)) })
+		spawn(ctx, func() {
+			c, err := sealPipe(c, key, false)
+			if err != nil {
+				return
+			}
+			pools.Serve(c, bufio.NewReader(c))
+		})
 	}
 }
 
 // pipeDial keeps a pool of connections to addr and pumps them to dev until ctx
 // ends. The external program carries each over a TCP connection of its own.
-func pipeDial(ctx context.Context, addr string, dev tun.Device, lg Logf) {
+func pipeDial(ctx context.Context, addr string, key []byte, dev tun.Device, lg Logf) {
 	d := net.Dialer{Timeout: 10 * time.Second}
 	web.DialPool(ctx, web.PoolSize, func(ctx context.Context) (net.Conn, *bufio.Reader, error) {
 		c, err := d.DialContext(ctx, "tcp", addr)
 		if err != nil {
 			return nil, nil, err
 		}
+		if c, err = sealPipe(c, key, true); err != nil {
+			return nil, nil, err
+		}
 		return c, bufio.NewReader(c), nil
 	}, dev, pipeOpts, nil)
+}
+
+// pipeKey is the secret of a sealed carrier, nil for one that is not.
+func pipeKey(c config.Carrier) []byte {
+	if !c.Sealed {
+		return nil
+	}
+	if len(c.Token) < 16 {
+		return []byte{} // refused by secure.NewStream
+	}
+	return []byte(c.Token + "|" + c.Subnet)
+}
+
+// sealPipe wraps c in a Noise session if there is a key; on failure c is closed.
+func sealPipe(c net.Conn, key []byte, dialer bool) (net.Conn, error) {
+	if key == nil {
+		return c, nil
+	}
+	s, err := secure.NewStream(c, key, dialer)
+	if err != nil {
+		c.Close()
+		return nil, err
+	}
+	return s, nil
 }
 
 // ---- xray (VLESS / Reality) ------------------------------------------------
@@ -702,7 +740,7 @@ func xrayClient(ctx context.Context, e config.Exit, c config.Carrier, dev tun.De
 		return err
 	}
 	spawn(ctx, func() { supervise(ctx, lg, nil, nil, nil, bin, "run", "-c", path) })
-	pipeDial(ctx, net.JoinHostPort(local, fmt.Sprint(pipeEntryPort)), dev, lg)
+	pipeDial(ctx, net.JoinHostPort(local, fmt.Sprint(pipeEntryPort)), nil, dev, lg)
 	return nil
 }
 
@@ -725,7 +763,7 @@ func xrayServer(ctx context.Context, sc config.ServerCarrier, bind string, dev t
 		return err
 	}
 	spawn(ctx, func() { supervise(ctx, lg, nil, nil, nil, bin, "run", "-c", path) })
-	return pipeServe(ctx, net.JoinHostPort(local, fmt.Sprint(pipeExitPort)), dev, lg)
+	return pipeServe(ctx, net.JoinHostPort(local, fmt.Sprint(pipeExitPort)), nil, dev, lg)
 }
 
 func xrayKeys(p *config.XrayParams, priv string) xray.Keys {
@@ -773,7 +811,7 @@ remotePort = %d
 		return err
 	}
 	spawn(ctx, func() { supervise(ctx, lg, nil, nil, nil, bin, "-c", path) })
-	return pipeServe(ctx, net.JoinHostPort(local, fmt.Sprint(pipeEntryPort)), dev, lg)
+	return pipeServe(ctx, net.JoinHostPort(local, fmt.Sprint(pipeEntryPort)), pipeKey(c), dev, lg)
 }
 
 func frpServer(ctx context.Context, sc config.ServerCarrier, bind string, dev tun.Device, lg Logf) error {
@@ -800,7 +838,7 @@ transport.maxPoolCount = 8
 		return err
 	}
 	spawn(ctx, func() { supervise(ctx, lg, nil, nil, nil, bin, "-c", path) })
-	pipeDial(ctx, net.JoinHostPort(remote, fmt.Sprint(pipeExitPort)), dev, lg) // blocks until ctx ends
+	pipeDial(ctx, net.JoinHostPort(remote, fmt.Sprint(pipeExitPort)), pipeKey(sc.Carrier), dev, lg) // blocks until ctx ends
 	return nil
 }
 
@@ -833,7 +871,7 @@ log_level = "warn"
 		return err
 	}
 	spawn(ctx, func() { supervise(ctx, lg, nil, nil, nil, bin, "-c", path) })
-	return pipeServe(ctx, net.JoinHostPort(local, fmt.Sprint(pipeEntryPort)), dev, lg)
+	return pipeServe(ctx, net.JoinHostPort(local, fmt.Sprint(pipeEntryPort)), pipeKey(c), dev, lg)
 }
 
 func backhaulServer(ctx context.Context, sc config.ServerCarrier, bind string, dev tun.Device, lg Logf) error {
@@ -860,6 +898,6 @@ ports = [
 		return err
 	}
 	spawn(ctx, func() { supervise(ctx, lg, nil, nil, nil, bin, "-c", path) })
-	pipeDial(ctx, net.JoinHostPort(remote, fmt.Sprint(pipeExitPort)), dev, lg) // blocks until ctx ends
+	pipeDial(ctx, net.JoinHostPort(remote, fmt.Sprint(pipeExitPort)), pipeKey(sc.Carrier), dev, lg) // blocks until ctx ends
 	return nil
 }

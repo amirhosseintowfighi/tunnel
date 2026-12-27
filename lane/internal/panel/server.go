@@ -168,7 +168,7 @@ func tokenAllowed(scope, method, path string) bool {
 	case "full":
 		return true
 	case "ports":
-		return strings.HasPrefix(path, "/api/forwards") || path == "/api/traffic/reset"
+		return strings.HasPrefix(path, "/api/forwards") || strings.HasPrefix(path, "/api/profiles") || path == "/api/traffic/reset"
 	}
 	return false
 }
@@ -424,6 +424,7 @@ func (s *Server) routes(api *http.ServeMux) {
 	})
 	s.exitRoutes(api)
 	s.forwardRoutes(api)
+	s.profileRoutes(api)
 	s.jobRoutes(api)
 	s.settingsRoutes(api)
 	s.tokenRoutes(api)

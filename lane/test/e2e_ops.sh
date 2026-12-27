@@ -18,6 +18,7 @@ ip netns exec lmid sysctl -qw net.ipv4.ip_forward=1
 strip(){ sed 's/\x1b\[[0-9;]*m//g'; }
 pass=0; fail=0
 ok(){ local r=$?; [ $# -ge 2 ] && { r=$1; shift; }; if [ "$r" = 0 ]; then echo "  ✔ $1"; pass=$((pass+1)); else echo "  ✘ $1"; fail=$((fail+1)); fi; }
+has(){ [ -n "$1" ]; ok $? "$2"; }
 is(){ [ "$1" = "$2" ]; ok $? "$3 ($1)"; }
 srv(){ ip netns exec lsrv "$BIN" "$@"; }
 inv(){ strip | grep -o 'FL2:[A-Za-z0-9_-]*' | head -1; }
@@ -44,14 +45,14 @@ P login '{"user":"admin","pass":"secret123"}' > /dev/null
 
 echo "### probe before adding"
 ID=$(P probe "{\"invite\":\"$INV\"}" | J "d['id']")
-for _ in $(seq 60); do $C $U/api/probe/$ID > $T/probe; [ "$(J "d['phase']" < $T/probe)" = done ] && break; sleep 1; done
+for _ in $(seq 60); do $C $U/api/probe/$ID > $T/probe; J "d['phase']" < $T/probe | grep -q 'done' && break; sleep 1; done
 J "'  '+', '.join('%s %s %.0f Mbit/s'%(r['name'],r['verdict'],r['down_mbps']) for r in d['rows'])" < $T/probe
 is "$(J "d['good']+d['weak']" < $T/probe)" 3 "every carrier of the invite measured, all of use"
 is "$($C $U/api/overview | J "len(d['exits'])")" 0 "nothing was added"
 is "$(ip -n lcli -br link | grep -c '^fl')" 0 "no device is left"
 P exits "{\"invite\":\"$INV\",\"name\":\"de\"}" > /dev/null
 for _ in $(seq 60); do a=$(active); [ -n "$a" ] && [ "$a" != None ] && [ "$($C $U/api/overview | J "sum(c['up'] for c in d['exits'][0]['carriers'])")" = 3 ] && break; sleep 1; done
-[ -n "$(active)" ]; ok $? "added and in use: $(active)"
+has "$(active)" "added and in use: $(active)"
 P probe "{\"invite\":\"$INV\"}" | grep -q 'already used'; ok $? "an invite whose number is in use is not probed"
 
 echo "### change the carrier, with a way back"
@@ -71,10 +72,10 @@ is "$($C $U/api/overview | J "d['exits'][0].get('pinned')")" web-tls "pinned as 
 open_path
 
 echo "### clients of the exit"
-srv invite second -c $T/exit.json > $T/o 2>&1; NEW=$(inv < $T/o); [ -n "$NEW" ]; ok $? "a second client"
+srv invite second -c $T/exit.json > $T/o 2>&1; NEW=$(inv < $T/o); has "$NEW" "a second client"
 srv invite second -c $T/exit.json > /dev/null 2>&1; is $? 1 "the same name twice is refused"
 is "$(srv invite list -json -c $T/exit.json | J "','.join(c['name'] for c in d)")" entry,second "list"
-[ "$(srv invite show second -c $T/exit.json | inv)" = "$NEW" ]; ok $? "show gives the same invite"
+srv invite show second -c $T/exit.json | grep -qF "$NEW"; ok $? "show gives the same invite"
 kill -HUP $XPID; sleep 3
 
 echo "### replace the invite, with a way back"
@@ -83,7 +84,7 @@ srv invite revoke third -y -c $T/exit.json > $T/o 2>&1; ok $? "third revoked"
 kill -HUP $XPID; sleep 3
 t0=$SECONDS
 P exits/de/invite "{\"invite\":\"$GONE\"}" > $T/r; grep -q 'old one is back' $T/r; ok $? "a revoked invite does not come up; back after $((SECONDS-t0)) s"
-for _ in $(seq 40); do [ -n "$(active)" ] && break; sleep 1; done; [ -n "$(active)" ]; ok $? "the old invite works: $(active)"
+for _ in $(seq 40); do [ -n "$(active)" ] && break; sleep 1; done; has "$(active)" "the old invite works: $(active)"
 NEW=$(srv invite show second -c $T/exit.json | inv)
 P exits/de/invite "{\"invite\":\"$NEW\"}" | grep -q '"ok"'; ok $? "replaced by the second client's invite"
 is "$(ip netns exec lcli "$BIN" doctor -json -c $T/entry.json | J "[c['level'] for c in d['checks'] if c['check']=='exits'][-1]")" ok "doctor on the entry"

@@ -155,6 +155,17 @@ type Plan struct {
 	PeriodFrom int64   `json:"period_from,omitempty"`
 }
 
+// Profile is a plan under a name, for selling the same thing again and again.
+type Profile struct {
+	Name      string  `json:"name"`
+	Days      int     `json:"days,omitempty"` // how long it lasts (0 = without an end)
+	QuotaGB   float64 `json:"quota_gb,omitempty"`
+	ResetDays int     `json:"reset_days,omitempty"`
+	RateMbit  float64 `json:"rate_mbit,omitempty"`
+	MaxConns  int     `json:"max_conns,omitempty"`
+	MaxIPs    int     `json:"max_ips,omitempty"`
+}
+
 // Token lets a program use the panel API without the password.
 type Token struct {
 	Name     string `json:"name"`
@@ -217,6 +228,7 @@ type Client struct {
 	Standby     *bool          `json:"standby,omitempty"`      // keep every carrier up (instant failover), default true
 	Panel       *Panel         `json:"panel,omitempty"`
 	Forwards    []Forward      `json:"forwards,omitempty"`
+	Profiles    []Profile      `json:"profiles,omitempty"` // plans to choose from when selling a port
 	StatusFile  string         `json:"status_file,omitempty"`
 	DNS         *CloudflareDNS `json:"dns,omitempty"` // keep a Cloudflare record on a healthy server
 }

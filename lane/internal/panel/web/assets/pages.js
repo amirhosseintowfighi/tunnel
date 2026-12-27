@@ -441,7 +441,7 @@ function exitOverview(e) {
       <dt>${t('exit_address')}</dt><dd class="ltr">${esc(e.host)}</dd>
       <dt>${t('tunnel_addr')}</dt><dd class="ltr">${esc(e.peer || '—')}</dd>
       <dt>${t('switches')}</dt><dd class="num">${e.switches || 0}</dd>
-      ${e.uptime ? `<dt>${t('active_carrier')}</dt><dd><span class="ltr">${esc(e.active)}</span>${GAP}<span class="num">${dur(e.uptime)}</span></dd>` : ''}
+      ${e.uptime ? `<dt>${t('active_carrier')}</dt><dd><span class="ltr">${esc(e.active)}</span>${GAP}<bdi>${dur(e.uptime)}</bdi></dd>` : ''}
     </dl></div></section>
     <section class="panel"><header><h2>${t('events')}</h2></header><div class="body"><ul class="timeline">${(e.events || []).slice(-12).reverse().map(v => `<li>${signal(true, 'none')}<span class="ltr" style="text-align:start">${esc(v.text)}</span><time>${ago(Date.parse(v.at) / 1000)}</time></li>`).join('') || `<li>${t('no_events')}</li>`}</ul></div></section>`;
 }
@@ -613,6 +613,8 @@ function planModal(f) {
   modal(`<h2>${t('plan_t')}${GAP}<span class="ltr">${esc(f.ports)}</span></h2>
     ${f.plan ? `<p>${t('period')}: <span class="num">${Bt(f.period.rx + f.period.tx)}${p.quota_gb ? ` / ${p.quota_gb} GB` : ''}</span>${GAP}${t('ends')}: ${p.expires ? dateStr(p.expires) : t('unlimited')}</p>` : '<p></p>'}
     <form class="form" id="pf">
+      <div class="field"><label for="pfs">${t('pf_pick')}</label><div style="display:flex;gap:8px"><select id="pfs" style="flex:1"><option value="">—</option></select>
+        <button type="button" class="btn" id="pfd" hidden>${t('remove')}</button><button type="button" class="btn" id="pfn">${t('pf_save')}</button></div><span class="hint">${t('pf_hint')}</span></div>
       <div class="field"><label for="pc">${t('customer')}</label><input type="text" id="pc" maxlength="100" value="${esc(p.customer || '')}"></div>
       <div class="row2"><div class="field"><label for="pq">${t('quota_gb')}</label><input type="number" id="pq" min="0" step="any" dir="ltr" value="${p.quota_gb || ''}"></div>
         <div class="field"><label for="pr">${t('reset_days')}</label><input type="number" id="pr" min="0" dir="ltr" value="${p.reset_days || ''}"><span class="hint">${t('reset_hint')}</span></div></div>
@@ -628,6 +630,30 @@ function planModal(f) {
       <div class="foot">${f.plan ? `<button type="button" class="btn danger" id="prm" style="margin-inline-end:auto">${t('remove_plan')}</button>` : ''}<button type="button" class="btn" id="pcx">${t('cancel')}</button><button class="btn pri">${t('save')}</button></div>
     </form>`, m => {
     $('#pcx', m).onclick = closeOverlay;
+    let profs = [];
+    const day = n => { const d = new Date(Date.now() + n * 864e5); return new Date(d - d.getTimezoneOffset() * 60e3).toISOString().slice(0, 10); };
+    const loadProfs = async pick => {
+      try { profs = await api('profiles'); } catch (er) { return; }
+      const sel = $('#pfs', m); if (!sel) return;
+      sel.innerHTML = '<option value="">—</option>' + profs.map(x => `<option>${esc(x.name)}</option>`).join('');
+      sel.value = pick || ''; $('#pfd', m).hidden = !sel.value;
+    };
+    loadProfs();
+    $('#pfs', m).onchange = () => {
+      const x = profs.find(v => v.name === $('#pfs', m).value); $('#pfd', m).hidden = !x;
+      if (!x) return;
+      for (const [id, k] of [['pq', 'quota_gb'], ['pr', 'reset_days'], ['ps', 'rate_mbit'], ['pn', 'max_conns'], ['pi', 'max_ips']]) $('#' + id, m).value = x[k] || '';
+      $('#pe', m).value = x.days ? day(x.days) : '';
+    };
+    $('#pfd', m).onclick = async () => { try { await post('profiles/remove', { name: $('#pfs', m).value }); await loadProfs(); } catch (er) { $('#pm', m).textContent = er.message; } };
+    $('#pfn', m).onclick = async () => {
+      const name = prompt(t('pf_name'), $('#pfs', m).value || ''); if (!name) return;
+      const e = $('#pe', m).value, days = e ? Math.max(0, Math.round((new Date(e) - new Date(day(0))) / 864e5)) : 0;
+      try {
+        await post('profiles', { name, days, quota_gb: +$('#pq', m).value || 0, reset_days: +$('#pr', m).value || 0, rate_mbit: +$('#ps', m).value || 0, max_conns: +$('#pn', m).value || 0, max_ips: +$('#pi', m).value || 0 });
+        await loadProfs(name.trim()); toast(t('saved'));
+      } catch (er) { $('#pm', m).textContent = er.message; }
+    };
     $('#prm', m) && ($('#prm', m).onclick = async () => { try { await post('forwards/plan', { id: f.id, plan: null }); closeOverlay(); refresh(); } catch (er) { $('#pm', m).textContent = er.message; } });
     $('#rn', m) && ($('#rn', m).onclick = async () => { try { await post('forwards/renew', { id: f.id, days: +$('#rd', m).value || 0, reset: $('#rr', m).checked }); closeOverlay(); toast(t('renewed')); refresh(); } catch (er) { $('#pm', m).textContent = er.message; } });
     $('#pf', m).onsubmit = async e => {

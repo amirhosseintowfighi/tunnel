@@ -700,7 +700,7 @@ Last run 2026-12-27; commands, environment and numbers are in [docs/validation.m
 * Every tunnel came up and carried traffic. `golden-gre`, `gre`, `6to4` and `4in6` ran on GitHub's machines, which have
   the kernel modules.
 * All of these tests, and installing, updating, rolling back and uninstalling with a real systemd, passed on GitHub's
-  amd64 and arm64 machines ([run](https://github.com/amirhosseintowfighi/tunnel/actions/runs/52156928264)).
+  amd64 and arm64 machines for the code of phase 2 ([run](https://github.com/amirhosseintowfighi/tunnel/actions/runs/52156928264)).
 * With the filter model:
   * plain UDP and TLS tunnels died;
   * the DNS and ICMP tunnels kept working;

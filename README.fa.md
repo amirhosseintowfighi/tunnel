@@ -682,7 +682,7 @@ sudo sysctl -w net.ipv4.icmp_echo_ignore_all=0     # فقط سرور خارج: �
 * همه‌ی تانل‌ها بالا آمدند و ترافیک عبور دادند. `golden-gre`، `gre`، `6to4` و `4in6` روی ماشین‌های گیت‌هاب اجرا شدند که
   ماژول‌های کرنلشان را دارند.
 * همه‌ی این تست‌ها، و نصب، آپدیت، برگشت و حذف با systemd واقعی، روی ماشین‌های amd64 و arm64 گیت‌هاب موفق شدند
-  ([اجرا](https://github.com/amirhosseintowfighi/tunnel/actions/runs/52087011524)).
+  ([اجرا](https://github.com/amirhosseintowfighi/tunnel/actions/runs/52156928264)).
 * با مدل فیلترینگ:
   * تانل‌های UDP و TLS معمولی قطع شدند؛
   * تانل‌های DNS و ICMP کار کردند؛

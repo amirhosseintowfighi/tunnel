@@ -1,3 +1,6 @@
+> Early notes, kept for the reasoning behind the first design. Parts are out of date (ICMP, FEC and key rotation exist now);
+> the current design is in [docs/en/architecture.md](../docs/en/architecture.md).
+
 # Opinion on the original design, and what this adds
 
 ## Evidence tiers (same convention as the comparison report)

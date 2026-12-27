@@ -1,5 +1,7 @@
 # مهاجرت از v1.2.0 به نسخهٔ بعد
 
+[English](en/migration.md)
+
 تانل‌ها و invite‌ها عوض نمی‌شوند؛ می‌شود سرور ایران و خارج را جدا به‌روز کرد.
 
 ## مراحل
@@ -41,6 +43,12 @@ sudo fastlane carriers
 sudo fastlane carriers seal backhaul
 ```
 
+۷. هر دو سرور را بررسی کنید:
+
+```bash
+sudo fastlane doctor
+```
+
 ## چه چیزی خودبه‌خود عوض می‌شود
 
 - حدود ۱۰ دقیقه بعد از اجرای نسخهٔ تازه، کلیدها و رمزها از `config.json` به `config.secrets.json` (رمزنگاری‌شده) می‌روند و
@@ -51,6 +59,8 @@ sudo fastlane carriers seal backhaul
   `fastlane addon list` ببینید، فایل را جای دیگری بگیرید، کپی کنید و `sudo fastlane addon install FILE` بزنید.
 
 - حامل‌های Noise کلیدشان را هر ۳ تا ۶ دقیقه عوض می‌کنند، حتی اگر سرور خارج هنوز قدیمی باشد.
+- بعد از `fastlane service`، اگر سرویس ۳ دقیقه گیر کند systemd ری‌استارتش می‌کند.
+- حاملی که در ۱۰ دقیقه سه بار قطع شود مدتی کنار گذاشته می‌شود.
 
 ## چه چیزی با نسخهٔ قدیمی جور نیست
 
@@ -64,6 +74,8 @@ sudo fastlane carriers seal backhaul
 - `POST /api/terminal` فقط خاموش می‌کند.
 - اسکریپتی که رازها را از `config.json` می‌خواند، بعد از مهاجرت `secret:...` می‌بیند. نوشتن مقدار خام در `config.json`
   هنوز کار می‌کند و در اولین ذخیرهٔ FastLane جدا می‌شود.
+- `fastlane invite NAME` نام تکراری را رد می‌کند؛ `fastlane invite show NAME` همان invite را دوباره نشان می‌دهد.
+- `fastlane status -json` و `fastlane doctor -json` برای اسکریپت‌ها هستند.
 
 ## برگشت به نسخهٔ قبل
 

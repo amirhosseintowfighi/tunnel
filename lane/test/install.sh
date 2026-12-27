@@ -89,6 +89,19 @@ systemctl daemon-reload; systemctl restart fastlane; sleep 5
 is "$(plain)" refs "keys left the config"
 is "$(stat -c %a $C /etc/fastlane/config.secrets.json /etc/fastlane/config.secrets.key | sort -u)" 600 "file modes"
 rm -r /etc/systemd/system/fastlane.service.d; systemctl daemon-reload; systemctl restart fastlane; stable "$V"; ok $? "runs from the separate secrets"
+
+echo "### a service that hangs is started again"
+wd(){ systemctl show -p WatchdogUSec --value fastlane; }
+is "$(wd)" 3min "watchdog"
+mkdir -p /etc/systemd/system/fastlane.service.d
+printf '[Service]\nExecStart=\nExecStart=/usr/local/bin/fastlane run -c %s -watchdog 6s\n' "$C" > /etc/systemd/system/fastlane.service.d/t.conf
+systemctl daemon-reload; systemctl restart fastlane; sleep 9
+p=$(systemctl show -p MainPID --value fastlane); is "$(systemctl show -p NRestarts --value fastlane)" 0 "a healthy one goes on"
+kill -STOP "$p"; for _ in $(seq 30); do sleep 1; q=$(systemctl show -p MainPID --value fastlane); [ "$q" != 0 ] && [ "$q" != "$p" ] && break; done
+[ "$q" != 0 ] && [ "$q" != "$p" ]; ok $? "a stopped one was replaced"
+rm -r /etc/systemd/system/fastlane.service.d; systemctl daemon-reload; systemctl restart fastlane; stable "$V"; ok $? "runs"
+fastlane doctor -json > "$T/doc"; python3 -c "import json,sys;[print('        '+c['level'],c['text'][:150]) for c in json.load(open('$T/doc'))['checks'] if c['level']!='ok']"
+grep -q '"check": *"service"' "$T/doc" && grep -q '"bad": 0' "$T/doc"; ok $? "doctor finds nothing broken"
 inv(){ fastlane invite "$1" 2>/dev/null | grep -o 'FL2:[A-Za-z0-9_-]*' | head -1; }
 [ -n "$(inv second)" ]; ok $? "another client can be invited"
 # keys must not get into the log or a process list
@@ -125,6 +138,7 @@ fastlane update -rollback > "$T/out" 2>&1; ok $? "rollback: $(grep -c 'writing t
 is "$(plain)" plain "secrets written back"
 [ ! -e /etc/fastlane/config.secrets.json ]; ok $? "separate files removed"
 stable v1.2.0; ok $? "v1.2.0 runs"
+[ "$(wd)" != 3min ] && [ "$(wd)" != 6s ]; ok $? "and is not killed by a watchdog it does not know ($(wd))"
 
 echo "### uninstall"
 sh "$T/signed.sh" "$T/r/$F" > "$T/out" 2>&1; fastlane uninstall -y > "$T/out" 2>&1; ok $? "uninstall"

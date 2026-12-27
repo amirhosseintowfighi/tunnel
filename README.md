@@ -4,7 +4,7 @@
 
 FastLane is a multi-tunnel manager for two Linux servers, one inside Iran and one outside it.
 
-* The foreign server (**exit**) offers up to 13 different tunnel types at the same time.
+* The foreign server (**exit**) offers up to 21 different tunnel types at the same time.
 * The server in Iran (**entry**) keeps all of them up at once and sends your traffic through the best one.
 * When a tunnel is cut, traffic moves to the next working one within seconds.
 * Every minute it checks which tunnel is fastest and switches to it, within a daily test-traffic budget.
@@ -15,7 +15,7 @@ FastLane is a multi-tunnel manager for two Linux servers, one inside Iran and on
               │                                                           ▲
               ▼                                                           │
    ┌────────────────────┐   fastlane / sayeh / noise-dns / lightway / ... ┌────────────────────┐
-   │  ENTRY  (Iran)     │ ═══════════ 13 tunnel types, all kept up ═════► │  EXIT  (abroad)    │
+   │  ENTRY  (Iran)     │ ═══════════ 21 tunnel types, all kept up ═════► │  EXIT  (abroad)    │
    │  fastlane + panel  │      traffic goes through the best one          │  fastlane          │
    └────────────────────┘                                                 └────────────────────┘
 ```
@@ -216,7 +216,7 @@ Choose **Entry**. The wizard asks:
 | Speed-test every | `1m` |
 | Max speed-test traffic per day | `10` GB (shared by all exits) |
 | Web panel | **Yes**, address `0.0.0.0:2244` |
-| Measure all carriers now | Yes, to see right away which tunnels work |
+| Measure all carriers now | Yes: you see which tunnels work before anything is saved |
 | Install the service | **Yes** |
 
 Write down the panel address, user (`admin`) and **password** printed at the end. The password is shown only once.
@@ -284,7 +284,7 @@ Carriers 14–16 need the entry's public IPv4 (the exit addresses its return pac
 `xray`, `frp` and `backhaul` run an external program per carrier. Inside `frp` and `backhaul` FastLane encrypts with its
 own keys (Noise), so the external program is transport only. That holds for carriers made after v1.2.0; older ones
 relied on the program alone, and **`backhaul` was not encrypted at all**. Turn it on for them with `fastlane carriers seal`
-([migration](docs/migration.md)). `xray` relies on its own VLESS + Reality encryption. The binaries
+([migration](docs/en/migration.md)). `xray` relies on its own VLESS + Reality encryption. The binaries
 are downloaded once into `/usr/local/lib/fastlane/bin`, each verified against a pinned SHA-256, and never bundled.
 For `xray`, pick a disguise site (Reality SNI) that is reachable from Iran, supports TLS 1.3 + HTTP/2 and is
 unrelated to you — find one with `fastlane sni-scan`.
@@ -300,7 +300,7 @@ unrelated to you — find one with `fastlane sni-scan`.
 **Carriers that need your approval.** `vxlan`, `gre`, `6to4` and `4in6` carry no encryption: use them only when the traffic
 inside is encrypted already. `fastlane-raw` and `fastlane-spoof` can break the terms (AUP) of your provider; spoofing is
 forbidden almost everywhere. They stay off until you accept the warning in setup, in the panel, or with
-`sudo fastlane carriers approve NAME`, on **each** of the two servers.
+`sudo fastlane carriers approve NAME`, on **each** of the two servers. More: [docs/en/carriers.md](docs/en/carriers.md).
 
 ---
 
@@ -309,6 +309,7 @@ forbidden almost everywhere. They stay off until you accept the warning in setup
 **Failover (always on):**
 * Every 10 seconds each tunnel is probed with a small TCP connection inside it.
 * After two failures the tunnel counts as down, and traffic moves at once to the best working one.
+* A tunnel that breaks three times in 10 minutes while in use is set aside until it has been stable for 10 minutes; it is used only if nothing else works.
 * Dead tunnels are restarted in the background with increasing delays.
 * Because every tunnel is kept up at all times, a switch only changes the route, so it takes about a second.
 * This costs only a few MB per day.
@@ -335,7 +336,7 @@ forbidden almost everywhere. They stay off until you accept the warning in setup
 * With tests off there is no test traffic at all. The tunnel with the lowest latency is used, and failover keeps working.
 
 **Pinning:**
-* In the panel, **Use** on a tunnel forces it.
+* In the panel, **Use** on a tunnel forces it. The tunnel is measured first and watched for 8 seconds; if it does not work, the traffic stays or goes back.
 * If a pinned tunnel dies, traffic still fails over, and comes back to it when it recovers.
 * **Back to automatic** removes the pin.
 
@@ -367,13 +368,16 @@ From v1.1.0 the panel is new: Persian and English, dark and light, and it works 
   * **Test**, **Restart**, **Turn off/on** an exit without deleting it;
   * details drawer: every tunnel with ping, loss and speed, **Use** (pin) / **Back to automatic**;
   * **speed cap** (Mbit/s) and **monthly traffic limit** per exit; when the limit is reached the exit stops until next month;
-  * a name for each exit (for example "Germany · Hetzner"), routing (source/destination subnets), add and remove.
+  * a name for each exit (for example "Germany · Hetzner"), routing (source/destination subnets), add and remove;
+  * **Test first** when adding: measures every tunnel of the invite, saves nothing;
+  * **Replace invite**: new keys, address and tunnels for the same exit; ports, routes and limits stay. If no new tunnel connects, the old invite comes back.
 * **Ports (port forwarding):** each port of this server can be sent to one exit server:
   * one port, a range (`2053-2056`) or a list (`8080,8443`); TCP, UDP or both; another port on the exit if needed;
   * **backup exits**: when the chosen exit has no working tunnel, the port moves to the next one, and comes back;
   * download/upload speed, this month's traffic, open connections and the list of client IPs (with their traffic);
   * **plans** to sell a port: customer name, traffic (GB) per period, a new period every N days, end date,
     speed cap, maximum connections, maximum client IPs at once, pause; **Renew** adds days and can start a new period;
+  * **profiles**: save a plan under a name ("Monthly 50 GB") and choose it for the next port;
   * when traffic runs out or the date passes, the port closes by itself, and a notification is sent;
   * daily traffic chart and a CSV download for each port;
   * **pools** (from v1.1.0): one port served by several exits at once. Choose how new connections are shared:
@@ -493,13 +497,18 @@ sudo fastlane panel-passwd && sudo systemctl restart fastlane
 |---|---|---|
 | `fastlane` or `fastlane setup` | both | interactive wizard (exit / entry / tester / uninstall) |
 | `fastlane run [-c FILE]` | both | runs the exit server or the entry supervisor; systemd uses this |
-| `fastlane status` | entry | active tunnel, speeds, switches, the state of every tunnel |
+| `fastlane status [-json]` | entry | active tunnel, speeds, switches, the state of every tunnel |
+| `fastlane doctor [-json]` | both | checks this server and says what is wrong and what to do; changes nothing; exit code 1 if something is broken |
 | `fastlane probe --invite FL2:... [--isp NAME] [--out FILE]` | anywhere | one-time test of every tunnel in an invite |
 | `fastlane probe [-c FILE] [-exit NAME]` | entry | the same, for exits already in the config |
 | `fastlane carriers` | both | lists the carriers, their risk, and whether they are allowed |
 | `fastlane carriers approve NAME` / `revoke NAME` | both | allows or forbids a risky carrier |
 | `fastlane carriers seal NAME` | both | adds FastLane's encryption to an `frp` or `backhaul` carrier made with v1.2.0 or older |
 | `fastlane invite NAME [-c FILE]` | exit | creates another client and prints its invite (reloads the service) |
+| `fastlane invite list [-json]` / `show NAME` | exit | the clients; prints an invite again |
+| `fastlane invite revoke NAME [-y]` | exit | that client cannot connect any more; secrets it shared with others are replaced |
+| `fastlane backup [-o FILE] [-pass-file FILE]` | both | saves the configuration, always encrypted with a password |
+| `fastlane restore FILE [-pass-file FILE] [-y]` | both | puts it back; the current one is kept (`restore-config`) |
 | `fastlane service [-c FILE]` | both | installs and starts the systemd service `fastlane.service` |
 | `fastlane panel-passwd [-c FILE]` | entry | sets a new panel password (or enables the panel) |
 | `fastlane update [-version vX.Y.Z] [-y]` | both | installs a release after checking its `SHA256SUMS` (and signature), restarts the service, and puts the old version back if the new one does not stay up |
@@ -553,12 +562,32 @@ fastlane status
 journalctl -u fastlane -f
 ```
 
+**Is everything all right?** On either server:
+```bash
+sudo fastlane doctor
+```
+
 **Another client on an exit** (e.g. a second Iran server, or a tester):
 ```bash
 sudo fastlane invite iran2
 ```
+Take it back:
+```bash
+sudo fastlane invite revoke iran2
+```
+Some carriers (`web-tls`, `golden-gre`, `lightway`, `xray`, `frp`, `backhaul`) share one secret between all clients. Revoking
+replaces it, so the other clients need a new invite for these (`fastlane invite show NAME`); their other carriers go on. Put it in with
+*Replace invite* in the panel (exit → *Manage*): if it does not work, the old one comes back by itself.
 
-**Upgrade** both servers. Your configuration is kept. From v1.2.0 or older, read [docs/migration.md](docs/migration.md) first (Persian; [summary in English](CHANGELOG.md)):
+**Backup**, encrypted with a password you choose. Keep the file on another machine:
+```bash
+sudo fastlane backup -o fastlane.backup
+```
+```bash
+sudo fastlane restore fastlane.backup
+```
+
+**Upgrade** both servers. Your configuration is kept. From v1.2.0 or older, read [docs/en/migration.md](docs/en/migration.md) first:
 ```bash
 sudo fastlane update
 ```
@@ -613,6 +642,8 @@ sudo sysctl -w net.ipv4.icmp_echo_ignore_all=0     # exit only: answer ping agai
 
 ## 14. Troubleshooting
 
+Start with `sudo fastlane doctor` on both servers. Messages and what they mean: [docs/en/troubleshooting.md](docs/en/troubleshooting.md).
+
 | Problem | What to check |
 |---|---|
 | `unexpected end of JSON input` or "invite is incomplete" when pasting the invite | The invite was cut off. Versions before v1.0.2 read at most 4096 characters per line from the terminal, and long invites are longer than that. Upgrade both servers and make a new invite (new invites are about half as long). With the old version, run `stty -icanon; sudo fastlane; stty icanon`. From v1.0.2 the wizard also accepts the path of a file containing the invite. |
@@ -636,7 +667,7 @@ sudo sysctl -w net.ipv4.icmp_echo_ignore_all=0     # exit only: answer ping agai
 ## 15. Security notes
 
 * **Invites contain private keys.** Send them over a private channel. Anyone with an invite can use that exit
-  as that client. To revoke one, remove the client from the exit config and restart.
+  as that client. To revoke one: `sudo fastlane invite revoke NAME`.
 * An invite is checked field by field before it is used. **Up to v1.2.0 a crafted invite could run commands as root on the
   entry**; use invites only from exits you trust until both servers are updated.
 * The Noise carriers change their keys every 3 to 6 minutes; WireGuard and SSH do so by themselves.
@@ -644,7 +675,7 @@ sudo sysctl -w net.ipv4.icmp_echo_ignore_all=0     # exit only: answer ping agai
   Noise IK and WireGuard keys.
 * Keys and passwords are kept encrypted in `config.secrets.json`, apart from `config.json`; the key is next to it, mode 600.
   This keeps them out of a config you copy or show to someone; it does not stop whoever is root on the server.
-* How to report a problem and check a release: [SECURITY.md](SECURITY.md).
+* How to report a problem and check a release: [SECURITY.md](SECURITY.md). The threat model: [docs/en/threat-model.md](docs/en/threat-model.md).
 * The DNS and ICMP tunnels hide the traffic's form, not its existence. A censor that checks whether a server
   is a real DNS resolver could still flag them.
 * The panel is HTTPS with a self-signed certificate (or Let's Encrypt with a domain). Keep the password strong,
@@ -727,7 +758,7 @@ Layout:
 | `lane/internal/` | tunnels (`rakhsh`, `sayeh`, `link`, `web`, `carrier`), failover (`sup`), panel, config |
 | `lane/third_party/` | Golden-GRE, khaymali, Lightway (pinned submodules) |
 | `lane/DESIGN.md` | design notes |
-| `docs/` | plan, threat model, test results |
+| `docs/` | architecture, carriers and AUP, troubleshooting, threat model, migration (Persian; English in `docs/en/`), plan and test results (Persian) |
 | other `*.md` in the root | earlier research and comparison reports, not part of releases |
 
 ---

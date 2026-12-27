@@ -1,5 +1,7 @@
 # Security
 
+[فارسی](SECURITY.fa.md)
+
 ## Reporting a problem
 Please do not open a public issue. Use *Security → Report a vulnerability* on GitHub
 (https://github.com/amirhosseintowfighi/tunnel/security/advisories/new). Say which version, what an attacker needs, and
@@ -21,7 +23,7 @@ openssl base64 -d -A -in SHA256SUMS.sig -out sig && openssl dgst -sha256 -verify
 While that file holds no key, releases are not signed and the checksum is all there is.
 
 ## What to expect
-What FastLane protects against, and what not: [docs/threat-model.md](docs/threat-model.md) (Persian). In short:
+What FastLane protects against, and what not: [docs/en/threat-model.md](docs/en/threat-model.md). In short:
 - whoever is root on a server has every key on it;
 - `vxlan`, `gre`, `6to4` and `4in6` are **not encrypted**, nor is a `backhaul` carrier made with v1.2.0 or older until it
   is sealed; carriers like these run only once you approved them;

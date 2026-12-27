@@ -20,7 +20,7 @@ func TestWatchdog(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var hung atomic.Bool
-	go watchdog(ctx, 10*time.Millisecond, func() string {
+	go watchdog(ctx, 60*time.Millisecond, func() string {
 		if hung.Load() {
 			return "exit de is stuck"
 		}
@@ -32,7 +32,7 @@ func TestWatchdog(t *testing.T) {
 		n, _ := l.Read(b)
 		return string(b[:n])
 	}
-	if s := read(5 * time.Second); s != "WATCHDOG_USEC=180000000" {
+	if s := read(5 * time.Second); s != "WATCHDOG_USEC=60000" {
 		t.Fatalf("first message %q", s)
 	}
 	if s := read(5 * time.Second); s != "WATCHDOG=1" {

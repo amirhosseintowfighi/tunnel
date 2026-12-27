@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-Security release. Read [docs/migration.md](docs/migration.md) before updating from v1.2.0 or older.
+Security release. Read [docs/en/migration.md](docs/en/migration.md) ([فارسی](docs/migration.md)) before updating from v1.2.0 or older.
 
 ### Changed in a way you may notice
 - **Web terminal:** it can be turned on only on the server (`sudo fastlane terminal on`, for 24 hours unless you say
@@ -24,6 +24,7 @@ Security release. Read [docs/migration.md](docs/migration.md) before updating fr
   a request to confirm. `probe` skips them without `-allow-risky`.
 - **`frp` and `backhaul`:** new invites with them need this version on the entry too.
 - Plans with absurd limits are refused.
+- `fastlane invite NAME` refuses a name that is taken. A password typed for `panel-passwd` is not printed again.
 
 ### Security
 - **A crafted invite could run commands as root on the entry** (v1.2.0 and older): a field of a `golden-gre` carrier went
@@ -33,6 +34,18 @@ Security release. Read [docs/migration.md](docs/migration.md) before updating fr
 - The Noise carriers change keys every 3 to 6 minutes, so a stolen session key opens minutes of traffic, not all of it.
 
 ### Added
+- **Try before use.** *Test first* in the panel, and the wizard, measure an invite before anything is saved.
+- **Changes with a way back.** Choosing a carrier measures it first and watches it for 8 seconds; *Replace invite* gives an
+  exit a new invite. If the new one does not work, the earlier one comes back by itself.
+- **Clients of an exit:** `fastlane invite list`, `show NAME` and `revoke NAME`. Revoking also replaces the secrets that a
+  carrier shares between clients.
+- `fastlane doctor`: checks this server and says what is wrong and what to do.
+- `fastlane backup` and `fastlane restore`: encrypted, in the format of the panel's backups.
+- `-json` for `status`, `doctor` and `invite list`.
+- **Watchdog:** systemd restarts the service when it hangs (needs the unit of `sudo fastlane service`).
+- A carrier that breaks again and again is set aside until it has been stable for 10 minutes.
+- **Plan profiles:** save a plan under a name and use it when selling the next port.
+- Architecture, carriers and troubleshooting in Persian and English.
 - `fastlane carriers` to list, approve, revoke and seal carriers; the same approval in the panel.
 - The probe, `status` and the panel call a carrier weak or cut when it answers but moves next to no data.
 - Setup tests what the kernel can do and says in plain words which module is missing.

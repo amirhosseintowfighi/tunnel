@@ -33,6 +33,7 @@ func cmdRun(args []string) {
 	fs, cp := cfgFlag("run", args)
 	// Not at once: an updater of v1.2.0 may still put its own version back, which
 	// reads the secrets from the config itself.
+	wd := fs.Duration("watchdog", watchdogTime, "systemd restarts the service after hanging this long")
 	after := fs.Duration("secure-after", 10*time.Minute, "move the secrets of an old config to their own file after running this long")
 	fs.Parse(args)
 	if !ops.IsRoot() {
@@ -61,9 +62,9 @@ func cmdRun(args []string) {
 	case "exit":
 		warnRisky(f, log.Printf)
 		go secureLater(ctx, *after, f, func() error { return config.Secure(*cp) })
-		runExit(ctx, *cp)
+		runExit(ctx, *cp, *wd)
 	case "entry":
-		runEntry(ctx, *cp, f, *after)
+		runEntry(ctx, *cp, f, *after, *wd)
 	default:
 		die("config has no role")
 	}
@@ -86,12 +87,12 @@ func secureLater(ctx context.Context, d time.Duration, f *config.File, secure fu
 }
 
 // runExit restarts the server on SIGHUP so new invites take effect.
-func runExit(ctx context.Context, path string) {
+func runExit(ctx context.Context, path string, wd time.Duration) {
 	defer restorePing() // a stopped exit answers ping again
 	hup := make(chan os.Signal, 1)
 	signal.Notify(hup, syscall.SIGHUP)
 	var stopping atomic.Int64 // since when the carriers have been stopping for a reload
-	go watchdog(ctx, 30*time.Second, func() string {
+	go watchdog(ctx, wd, func() string {
 		if t := stopping.Load(); t != 0 && time.Since(time.Unix(t, 0)) > 2*time.Minute {
 			return "the carriers do not stop for a reload"
 		}
@@ -206,7 +207,7 @@ func readSysctl(k string) string {
 	return strings.TrimSpace(string(b))
 }
 
-func runEntry(ctx context.Context, path string, f *config.File, secureAfter time.Duration) {
+func runEntry(ctx context.Context, path string, f *config.File, secureAfter, wd time.Duration) {
 	ops.Sysctl("net.ipv4.ip_forward", "1")
 	ops.Sysctl("net.ipv4.conf.all.rp_filter", "2")
 	if err := ops.Masquerade("fastlane_entry", "", `oifname "fl*" masquerade`); err != nil {
@@ -222,7 +223,7 @@ func runEntry(ctx context.Context, path string, f *config.File, secureAfter time
 	m := panel.NewManager(path, statusDir, f, logf)
 	go secureLater(ctx, secureAfter, f, m.Secure)
 	m.Start(ctx)
-	go watchdog(ctx, 30*time.Second, m.Stuck)
+	go watchdog(ctx, wd, m.Stuck)
 	if p := f.Client.Panel; p != nil && p.Listen != "" {
 		ps := &panel.Server{M: m, Logs: ring, Cfg: *p, Version: version}
 		go func() {

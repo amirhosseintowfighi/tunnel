@@ -15,7 +15,7 @@ import (
 // asks for it itself, not the unit, so that a version without it (after a
 // rollback) is not killed.
 
-const watchdogTime = 3 * time.Minute
+const watchdogTime = 3 * time.Minute // -watchdog changes it, for the tests
 
 func sdNotify(sock, state string) error {
 	if strings.HasPrefix(sock, "@") {
@@ -32,17 +32,17 @@ func sdNotify(sock, state string) error {
 
 // watchdog runs until ctx ends. stuck returns what does not work any more; it
 // may also hang itself, which has the same effect.
-func watchdog(ctx context.Context, every time.Duration, stuck func() string) {
+func watchdog(ctx context.Context, limit time.Duration, stuck func() string) {
 	sock := os.Getenv("NOTIFY_SOCKET")
 	if sock == "" {
 		return // not started by systemd, or by a unit without NotifyAccess
 	}
 	os.Unsetenv("NOTIFY_SOCKET") // not for the helper programs
-	if err := sdNotify(sock, "WATCHDOG_USEC="+strconv.FormatInt(watchdogTime.Microseconds(), 10)); err != nil {
+	if err := sdNotify(sock, "WATCHDOG_USEC="+strconv.FormatInt(limit.Microseconds(), 10)); err != nil {
 		log.Printf("watchdog: %v", err)
 		return
 	}
-	t := time.NewTicker(every)
+	t := time.NewTicker(limit / 6)
 	defer t.Stop()
 	last := ""
 	for {

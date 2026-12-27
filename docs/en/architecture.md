@@ -1,0 +1,79 @@
+# Architecture
+
+[فارسی](../architecture.md)
+
+## At a glance
+
+```
+user ─► a port or subnet on the entry (Iran)
+            │  nftables: DNAT to the tunnel address  |  ip rule: routing of a subnet
+            ▼
+        supervisor (sup) ── which carrier is active?
+            │
+   ┌────────┼─────────┬──────────┐      all connected at once, each a network device (fl1fl, fl1web, ...)
+ fastlane  sayeh   noise-dns  web-tls ...
+   └────────┼─────────┴──────────┘
+            ▼
+        exit (abroad) ── NAT ─► the internet, or a service on the exit itself
+```
+
+Each carrier is a complete layer-3 tunnel with a subnet of its own. Changing the carrier only changes a route, so it takes
+about a second.
+
+## Parts (`lane/internal`)
+
+| Package | What it does |
+|---|---|
+| `config` | the config and its migration, invites and the check of every field, approvals of risky carriers |
+| `secure`, `backup` | encryption of secrets and backups |
+| `sup` | keeps the carriers up, measures them, chooses, changes with a way back |
+| `carrier` | brings up each carrier on both sides; `link` is the shared session and the Noise key change |
+| `dgram`, `web`, `sayeh`, `sshcarrier`, `raw`, `facade` | the engines of the carriers |
+| `forward` | rules of the ports, plans, pools and traffic counters, with nftables |
+| `panel` | API, web panel, accounts, bot, backups, probe |
+| `addon`, `update`, `unpack` | pinned downloads, updates, safe unpacking |
+| `ops`, `sysinfo`, `speed`, `metrics` | the system, speed tests, history |
+
+## Choosing a carrier
+
+- **Alive:** a small TCP connection inside every carrier each 10 seconds. Two failures mean down, and the traffic moves at once.
+- **Speed:** small and large tests within a daily budget. Another carrier must be 1.2 times faster.
+- **Shaky carriers:** one that breaks three times in 10 minutes while in use is set aside. Until it has gone 10 minutes
+  without a break it is used only if nothing else works. Otherwise the traffic would jump back and forth.
+- **Your choice:** the carrier is measured first, then the traffic moves and is watched for 8 seconds. If it breaks, the
+  earlier choice comes back.
+
+## Changes with a way back
+
+| Action | Before | If it fails |
+|---|---|---|
+| Add an exit | *Test first* measures everything and saves nothing | — |
+| Replace an invite | the invite is checked | with no carrier up after 40 seconds, the old one comes back |
+| Change the carrier | it is measured | the earlier choice comes back |
+| Update | checksum and signature | a version that does not stay up for 15 seconds is undone |
+| Restore a backup | the whole file is checked | the config before it is kept with the suffix `.bak` |
+
+## Watchdog
+
+Every 30 seconds the service tells systemd that it is well, but only while the loop of every exit does its work. After 3
+minutes of silence systemd restarts it. The program turns the watchdog on, not the unit, so a version that does not know it
+is not killed after a rollback.
+
+## Files
+
+| Path | Content |
+|---|---|
+| `/etc/fastlane/config.json` | settings (0600), no secrets |
+| `/etc/fastlane/config.secrets.json` and `.key` | the encrypted secrets and their key (0600) |
+| `/var/lib/fastlane` | history, activity log, backups |
+| `/run/fastlane` | the current state, for `fastlane status` |
+| `/usr/local/lib/fastlane/bin` | the helper programs of some carriers |
+
+## What leaves the server
+
+There is no telemetry. FastLane connects only to:
+
+- your own servers, with speed tests inside the tunnels between them;
+- GitHub, for updates and helper programs, when you ask for them;
+- Telegram, a webhook, Cloudflare, Let's Encrypt and other panels, only if you set them up;
+- the sites you give to `fastlane sni-scan` (a fixed list if you give none).

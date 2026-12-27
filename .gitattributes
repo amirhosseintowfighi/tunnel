@@ -1,0 +1,6 @@
+# Kept in the repository as research notes, but not part of what is released:
+# GitHub's source archives leave these out.
+/PXCloud-Tunnel-analysis.md       export-ignore
+/Rakhsh-and-Sepand-deep-dive.md   export-ignore
+/Tunnel-comparison-report.md      export-ignore
+/bench                            export-ignore

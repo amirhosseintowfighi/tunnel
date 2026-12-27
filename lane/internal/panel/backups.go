@@ -8,9 +8,6 @@ package panel
 import (
 	"bytes"
 	"context"
-	"crypto/aes"
-	"crypto/cipher"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,67 +22,13 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/crypto/scrypt"
-
+	"lane/internal/backup"
 	"lane/internal/config"
 	"lane/internal/notify"
 )
 
-type encBackup struct {
-	Enc   int    `json:"fastlane_backup_enc"`
-	KDF   string `json:"kdf"`
-	N     int    `json:"n"`
-	R     int    `json:"r"`
-	P     int    `json:"p"`
-	Salt  []byte `json:"salt"`
-	Nonce []byte `json:"nonce"`
-	Data  []byte `json:"data"`
-}
-
-func encryptBackup(plain []byte, pass string) ([]byte, error) {
-	e := encBackup{Enc: 1, KDF: "scrypt", N: 1 << 15, R: 8, P: 1, Salt: make([]byte, 16), Nonce: make([]byte, 12)}
-	rand.Read(e.Salt)
-	rand.Read(e.Nonce)
-	key, err := scrypt.Key([]byte(pass), e.Salt, e.N, e.R, e.P, 32)
-	if err != nil {
-		return nil, err
-	}
-	blk, _ := aes.NewCipher(key)
-	g, _ := cipher.NewGCM(blk)
-	e.Data = g.Seal(nil, e.Nonce, plain, []byte("fastlane-backup-1"))
-	return json.MarshalIndent(e, "", " ")
-}
-
-func decryptBackup(b []byte, pass string) ([]byte, error) {
-	var e encBackup
-	if json.Unmarshal(b, &e) != nil || e.Enc != 1 || e.KDF != "scrypt" {
-		return nil, errors.New("not an encrypted FastLane backup")
-	}
-	if e.N < 1<<10 || e.N > 1<<20 || e.R < 1 || e.R > 32 || e.P < 1 || e.P > 4 || len(e.Nonce) != 12 {
-		return nil, errors.New("bad backup header")
-	}
-	key, err := scrypt.Key([]byte(pass), e.Salt, e.N, e.R, e.P, 32)
-	if err != nil {
-		return nil, err
-	}
-	blk, _ := aes.NewCipher(key)
-	g, _ := cipher.NewGCM(blk)
-	plain, err := g.Open(nil, e.Nonce, e.Data, []byte("fastlane-backup-1"))
-	if err != nil {
-		return nil, errors.New("wrong backup password")
-	}
-	return plain, nil
-}
-
-func isEncrypted(b []byte) bool {
-	return bytes.Contains(b[:min(len(b), 200)], []byte(`"fastlane_backup_enc"`))
-}
-
 // backupJSON is the plain backup of the current configuration.
-func (s *Server) backupJSON() []byte {
-	b, _ := json.MarshalIndent(map[string]any{"fastlane_backup": 1, "created": time.Now().Unix(), "version": s.Version, "config": s.M.File()}, "", " ")
-	return b
-}
+func (s *Server) backupJSON() []byte { return backup.Plain(s.M.File(), s.Version) }
 
 func (s *Server) backupDir() string { return filepath.Join(s.M.dataDir, "backups") }
 
@@ -125,7 +68,7 @@ func (s *Server) sealOldBackups(pass string) error {
 		if err != nil {
 			return err
 		}
-		if b, err = encryptBackup(b, pass); err != nil {
+		if b, err = backup.Encrypt(b, pass); err != nil {
 			return err
 		}
 		if err := os.WriteFile(p+".enc", b, 0o600); err != nil {
@@ -150,7 +93,7 @@ func (s *Server) makeBackup(why string) (backupFile, error) {
 		return backupFile{}, errNoBackupPass
 	}
 	name := "fastlane-backup-" + time.Now().Format("20060102-150405") + ".json.enc"
-	data, err := encryptBackup(s.backupJSON(), cfg.Pass)
+	data, err := backup.Encrypt(s.backupJSON(), cfg.Pass)
 	if err != nil {
 		return backupFile{}, err
 	}
@@ -347,7 +290,7 @@ func (s *Server) backupRoutes(api *http.ServeMux) {
 			errOut(w, 400, errors.New("give a password of 8 characters at least for the backup: it holds every key and password of this server"))
 			return
 		}
-		b, err := encryptBackup(s.backupJSON(), pass)
+		b, err := backup.Encrypt(s.backupJSON(), pass)
 		if err != nil {
 			errOut(w, 500, err)
 			return

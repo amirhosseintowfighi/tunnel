@@ -26,17 +26,31 @@ func AskLong(prompt string) string {
 	return s
 }
 
-func readLong() string {
+// AskSecret asks for a password without showing it.
+func AskSecret(prompt string) string {
+	fmt.Printf("  %s?%s %s: ", Mag, Reset, prompt)
+	s, hidden := readRaw(unix.ECHO)
+	if hidden {
+		fmt.Println()
+	}
+	return s
+}
+
+func readLong() string { s, _ := readRaw(0); return s }
+
+// readRaw reads a line from a terminal without its line editing and without
+// the features in off; it reports false if stdin is no terminal.
+func readRaw(off uint32) (string, bool) {
 	fd := int(os.Stdin.Fd())
 	old, err := unix.IoctlGetTermios(fd, unix.TCGETS)
 	if err != nil { // not a terminal (piped input): no line limit
-		return readLine()
+		return readLine(), false
 	}
 	t := *old
-	t.Lflag &^= unix.ICANON
+	t.Lflag &^= unix.ICANON | off
 	t.Cc[unix.VMIN], t.Cc[unix.VTIME] = 1, 0
 	if unix.IoctlSetTermios(fd, unix.TCSETS, &t) != nil {
-		return readLine()
+		return readLine(), false
 	}
 	restore := func() { unix.IoctlSetTermios(fd, unix.TCSETS, old) }
 	defer restore()
@@ -55,7 +69,7 @@ func readLong() string {
 		}
 	}()
 	defer signal.Stop(sig)
-	return editLine(readLine())
+	return editLine(readLine()), true
 }
 
 // editLine applies backspaces typed while the terminal did no line editing.

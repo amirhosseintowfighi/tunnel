@@ -31,8 +31,12 @@ func usage() {
   fastlane [setup]                      interactive wizard (exit server / entry / tester)
   fastlane run    [-c config]           run exit server or entry supervisor (systemd uses this)
   fastlane probe  [-c config | --invite FL2:... ] [--isp NAME] [--out report.json] [-allow-risky]
-  fastlane status                       show active carrier, speeds, switches
+  fastlane status [-json]               show active carrier, speeds, switches
+  fastlane doctor [-json] [-c config]   check this server and say what is wrong; changes nothing
   fastlane invite NAME [-c config]      (exit) add another client, print its invite
+  fastlane invite list [-json] | show NAME | revoke NAME   (exit) the clients; a revoked one cannot connect any more
+  fastlane backup [-o FILE] [-pass-file FILE]   save the configuration, encrypted with a password
+  fastlane restore FILE [-pass-file FILE] [-y]  put it back (the current one is kept: restore-config)
   fastlane service [-c config]          install + start the systemd unit
   fastlane panel-passwd [-c config]     (entry) set / reset the web panel password
   fastlane update [-version vX.Y.Z] [-y]  install a release (signature and SHA256SUMS checked); rolls back if it does not stay up
@@ -67,7 +71,13 @@ func main() {
 	case "probe":
 		cmdProbe(args)
 	case "status":
-		cmdStatus()
+		cmdStatus(args)
+	case "doctor":
+		cmdDoctor(args)
+	case "backup":
+		cmdBackup(args)
+	case "restore":
+		cmdRestore(args)
 	case "invite":
 		cmdInvite(args)
 	case "panel-passwd":

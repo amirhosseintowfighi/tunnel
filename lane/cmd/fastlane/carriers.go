@@ -176,6 +176,10 @@ func applyConfig(f *config.File, path string) {
 	if f.Role == "exit" {
 		how = "reload"
 	}
+	apply(how, path)
+}
+
+func apply(how, path string) {
 	if path != defaultConfig || !ops.IsRoot() || exec.Command("systemctl", "is-active", "-q", "fastlane").Run() != nil {
 		ui.Info("to use it: systemctl %s fastlane", how)
 		return

@@ -1,7 +1,6 @@
 package panel
 
 import (
-	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -9,7 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"lane/internal/config"
+	"lane/internal/backup"
 	"lane/internal/ops"
 )
 
@@ -19,34 +18,17 @@ func (s *Server) systemRoutes(api *http.ServeMux) {
 	s.backupRoutes(api)
 	s.remoteRoutes(api)
 	api.HandleFunc("POST /api/backup/restore", func(w http.ResponseWriter, r *http.Request) {
-		var req struct {
-			Backup int         `json:"fastlane_backup"`
-			Config config.File `json:"config"`
-		}
 		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 8<<20))
 		if err != nil {
 			errOut(w, 400, err)
 			return
 		}
-		if isEncrypted(raw) {
-			if raw, err = decryptBackup(raw, r.Header.Get("X-Backup-Pass")); err != nil {
-				errOut(w, 400, err)
-				return
-			}
+		f, err := backup.Open(raw, r.Header.Get("X-Backup-Pass"), m.File().Schema)
+		if err == nil && f.Role != "entry" {
+			err = errors.New("this backup is not of an Iran (entry) server")
 		}
-		if json.Unmarshal(raw, &req) != nil || req.Backup != 1 {
-			errOut(w, 400, errors.New("not a FastLane backup file"))
-			return
-		}
-		f := req.Config
-		f.Migrate()
-		f.Schema = m.File().Schema // as this server keeps it
-		if err := f.Complete(); err != nil {
+		if err != nil {
 			errOut(w, 400, err)
-			return
-		}
-		if f.Role != "entry" || f.Client == nil {
-			errOut(w, 400, errors.New("this backup is not of an Iran (entry) server"))
 			return
 		}
 		if f.Client.Panel == nil || f.Client.Panel.PassHash == "" {

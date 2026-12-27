@@ -11,22 +11,23 @@ import (
 	"testing"
 	"time"
 
+	"lane/internal/backup"
 	"lane/internal/config"
 )
 
 func TestBackupEncryption(t *testing.T) {
 	plain := []byte(`{"fastlane_backup":1,"config":{"role":"entry"}}`)
-	enc, err := encryptBackup(plain, "long enough pass")
+	enc, err := backup.Encrypt(plain, "long enough pass")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !isEncrypted(enc) || bytes.Contains(enc, []byte("entry")) {
+	if !backup.IsEncrypted(enc) || bytes.Contains(enc, []byte("entry")) {
 		t.Fatal("not encrypted")
 	}
-	if _, err := decryptBackup(enc, "wrong password!"); err == nil {
+	if _, err := backup.Decrypt(enc, "wrong password!"); err == nil {
 		t.Fatal("wrong password accepted")
 	}
-	got, err := decryptBackup(enc, "long enough pass")
+	got, err := backup.Decrypt(enc, "long enough pass")
 	if err != nil || !bytes.Equal(got, plain) {
 		t.Fatalf("round trip: %v %s", err, got)
 	}
@@ -55,7 +56,7 @@ func TestScheduledBackupsAPI(t *testing.T) {
 		t.Fatal("settings")
 	}
 	b, _ := os.ReadFile(old + ".enc")
-	if p, err := decryptBackup(b, "backup-pass-123"); err != nil || string(p) != `{"fastlane_backup":1}` {
+	if p, err := backup.Decrypt(b, "backup-pass-123"); err != nil || string(p) != `{"fastlane_backup":1}` {
 		t.Fatalf("old backup: %q %v", p, err)
 	}
 	if _, err := os.Stat(old); err == nil {
@@ -86,7 +87,7 @@ func TestScheduledBackupsAPI(t *testing.T) {
 	res, _ = c.Get(ts.URL + "/api/backups/file?name=" + names[2])
 	enc, _ := io.ReadAll(res.Body)
 	res.Body.Close()
-	if _, err := decryptBackup(enc, "backup-pass-123"); err != nil {
+	if _, err := backup.Decrypt(enc, "backup-pass-123"); err != nil {
 		t.Fatalf("downloaded backup: %v", err)
 	}
 	if res, _ := c.Get(ts.URL + "/api/backups/file?name=../../etc/passwd"); res.StatusCode != 400 {

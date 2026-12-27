@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"log"
@@ -237,10 +238,18 @@ func oneLine(s string, n int) string {
 	return string(r)
 }
 
-func cmdStatus() {
+func cmdStatus(args []string) {
+	fs := flag.NewFlagSet("status", flag.ExitOnError)
+	asJSON := fs.Bool("json", false, "print JSON")
+	fs.Parse(args)
 	st, err := sup.ReadStatus(statusDir)
 	if err != nil || len(st) == 0 {
 		die("no status in %s (is `fastlane run` active on this host?)", statusDir)
+	}
+	if *asJSON {
+		b, _ := json.MarshalIndent(st, "", "  ")
+		fmt.Println(string(b))
+		return
 	}
 	for _, s := range st {
 		since := "-"

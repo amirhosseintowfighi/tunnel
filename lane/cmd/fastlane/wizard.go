@@ -8,14 +8,14 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
-	"golang.org/x/crypto/bcrypt"
 	"net/netip"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
+
+	"golang.org/x/crypto/bcrypt"
 
 	"lane/internal/carrier"
 	"lane/internal/cloudflare"
@@ -421,35 +421,6 @@ func printInvite(s *config.Server, id config.Identity) {
 	ui.Info("Note: one client at a time per exit; a tester should use its own exit instance.")
 }
 
-func cmdInvite(args []string) {
-	fs, cp := cfgFlag("invite", args)
-	fs.Parse(args)
-	if fs.NArg() < 1 {
-		die("usage: fastlane invite NAME [-c config]")
-	}
-	f, err := config.Load(*cp)
-	if err != nil || f.Server == nil {
-		die("this must run on an exit: %v", err)
-	}
-	id, err := newIdentity(fs.Arg(0))
-	if err != nil {
-		die("%v", err)
-	}
-	if len(f.Server.Clients) > 0 {
-		id.PublicIP, id.PublicIP6 = f.Server.Clients[0].PublicIP, f.Server.Clients[0].PublicIP6
-	}
-	f.Server.Clients = append(f.Server.Clients, id)
-	if err := f.Save(*cp); err != nil {
-		die("%v", err)
-	}
-	if out, err := exec.Command("systemctl", "reload", "fastlane").CombinedOutput(); err != nil {
-		ui.Warn("could not reload service (%v %s) - restart fastlane to accept the new client", err, strings.TrimSpace(string(out)))
-	} else {
-		ui.OK("service reloaded")
-	}
-	printInvite(f.Server, id)
-}
-
 // ---- entry ------------------------------------------------------------------
 
 func wizardEntry(path string, existing *config.File) {
@@ -717,9 +688,10 @@ func cmdPanelPasswd(args []string) {
 		}
 		f.Client.Panel = p
 	}
-	pass := ui.Ask("New password (empty = generate one)", "")
+	pass, shown := ui.AskSecret("New password (empty = generate one)"), "as entered"
 	if pass == "" {
 		pass = randHex(8)
+		shown = pass
 	}
 	if len(pass) < 8 {
 		die("use at least 8 characters")
@@ -732,6 +704,6 @@ func cmdPanelPasswd(args []string) {
 	if err := f.Save(*cp); err != nil {
 		die("%v", err)
 	}
-	ui.OK("panel: https://%s  user %s  password %s", panelHost(f.Client.Panel.Listen), f.Client.Panel.User, pass)
+	ui.OK("panel: https://%s  user %s  password %s", panelHost(f.Client.Panel.Listen), f.Client.Panel.User, shown)
 	ui.Info("restart to apply: systemctl restart fastlane")
 }

@@ -638,8 +638,10 @@ sudo sysctl -w net.ipv4.icmp_echo_ignore_all=0     # exit only: answer ping agai
 
 ## 16. What was tested, and limits
 
+Last run 2026-12-27; commands, environment and numbers are in [docs/validation.md](docs/validation.md).
+
 **Tested** in a lab (Linux network namespaces, plus an nftables model of the Iranian filter):
-* Unit tests for every package.
+* Unit tests, with the race detector (a few small packages have none).
 * End-to-end tests:
   * the wizard on both sides;
   * the panel's login, API and security checks;
@@ -648,22 +650,23 @@ sudo sysctl -w net.ipv4.icmp_echo_ignore_all=0     # exit only: answer ping agai
   * speed-test on/off and the budget;
   * user traffic;
   * two exits routing two user subnets.
-* Every tunnel except `golden-gre` and `gre` came up and carried traffic.
+* Every tunnel except `golden-gre`, `gre`, `6to4` and `4in6` came up and carried traffic.
 * With the filter model:
   * plain UDP and TLS tunnels died;
   * the DNS and ICMP tunnels kept working;
   * when port 53 was also blocked, traffic moved to `noise-icmp` in about 18 seconds.
-* Lab throughput, which only shows the software is not the bottleneck: roughly 60–1200 Mbit/s depending on the tunnel.
+* Lab throughput, which only shows the software is not the bottleneck: from about 200 Mbit/s (`khaymali`) to several
+  Gbit/s, depending on the tunnel.
+* Over a simulated long path (`test/e2e_wan.sh`: 42 ms and 1% loss each way, 300 Mbit/s limit) ten tunnels reached
+  about 230–300 Mbit/s down and 90–205 Mbit/s up.
 * Over a lossy, policed link (`LOSSY=1 test/e2e_all.sh`: 1% random loss each way, 100 Mbit/s limit), every
-  tunnel kept working at about 50–110 Mbit/s. The `fastlane` family is lowest there, because its
+  tunnel kept working at about 40–130 Mbit/s. The `fastlane` family is lowest there, because its
   error correction spends about 30% of the bandwidth on repair data.
 
 **Not tested:**
 * Any real Iranian network. Use `fastlane probe` from inside Iran.
-* `golden-gre` and `gre` end to end: the test kernel had no GRE/FOU modules.
+* `golden-gre`, `gre`, `6to4` and `4in6` end to end: the test kernel lacks these link types.
 * arm64 builds only on a build server, never on a real ARM server.
-* Delay: the test kernel can't add latency, so the effect of long round trips (Iran–Europe is about
-  100–250 ms) on each tunnel was not measured in the lab.
 
 **Limits:**
 * One invite (client) can only be connected from one machine at a time.
@@ -704,11 +707,15 @@ Layout:
 | `lane/internal/` | tunnels (`rakhsh`, `sayeh`, `link`, `web`, `carrier`), failover (`sup`), panel, config |
 | `lane/third_party/` | Golden-GRE, khaymali, Lightway (pinned submodules) |
 | `lane/DESIGN.md` | design notes |
-| `*.md` in the root | earlier research and comparison reports |
+| `docs/` | plan, threat model, test results |
+| other `*.md` in the root | earlier research and comparison reports, not part of releases |
 
 ---
 
 ## 18. Licenses and third-party software
+
+FastLane is licensed under the **GNU AGPL v3** ([LICENSE](LICENSE)). The licences of everything a release contains
+are in [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES). `pasarguard-pro/` is a separate program with its own MIT licence.
 
 The release bundles these programs, built from the pinned submodules in `lane/third_party/`:
 

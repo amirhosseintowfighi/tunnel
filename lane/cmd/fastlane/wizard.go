@@ -143,6 +143,17 @@ func wizardExit(path string, existing *config.File) {
 		}
 		return out
 	})
+	if ops.IsRoot() {
+		sel = slices.DeleteFunc(sel, func(i int) bool {
+			t := config.Catalog[i]
+			err := carrier.Preflight(t.Proto)
+			if err == nil {
+				return false
+			}
+			ui.Fail("%s cannot run on this server: %v", t.Name, err)
+			return !ui.Confirm("Offer "+t.Name+" anyway?", false)
+		})
+	}
 	if len(sel) == 0 {
 		die("no carrier is left")
 	}
@@ -488,6 +499,9 @@ func wizardEntry(path string, existing *config.File) {
 	ui.OK("exit %s (%s), %d carriers: %s", e.Name, e.Host, len(e.Carriers), carrierNames(e))
 	accepted := askRisky(e.Carriers)
 	for _, c := range e.Carriers {
+		if err := carrier.Preflight(c.Proto); err != nil && ops.IsRoot() {
+			ui.Warn("%s cannot run on this server: %v", c.Name, err)
+		}
 		switch {
 		case slices.Contains(accepted, c.Name):
 			e.Approved = e.Approved.Set(c, true, "setup")

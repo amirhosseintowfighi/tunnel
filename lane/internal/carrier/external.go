@@ -360,6 +360,41 @@ func khaymaliServer(ctx context.Context, sc config.ServerCarrier, bind, dev, srv
 	return nil
 }
 
+// Preflight tells why a carrier cannot run on this machine, before anything is
+// set up: missing kernel modules and programs. nil means nothing is known to
+// be missing. It needs root.
+func Preflight(proto string) error {
+	if _, err := os.Stat("/dev/net/tun"); err != nil {
+		return errors.New("there is no /dev/net/tun: enable TUN/TAP in the control panel of the VPS, or run: modprobe tun")
+	}
+	switch proto {
+	case "vxlan", "gre":
+		return ops.CanLink(proto)
+	case "4in6":
+		return ops.CanLink("ip6gre")
+	case "6to4":
+		if err := ops.CanLink("sit"); err != nil {
+			return err
+		}
+		return ops.CanLink("ip6gre")
+	case "golden-gre":
+		if _, err := FindBin("golden-gre-relay"); err != nil {
+			return errors.New("Golden-GRE is not installed (it ships in the FastLane release; reinstall with install.sh)")
+		}
+		if !ops.HasModule("fou") {
+			return ops.MissingModule("fou")
+		}
+		return ops.CanLink("gre")
+	case "khaymali":
+		_, err := FindBin("khaymali")
+		return err
+	case "lightway":
+		_, err := FindBin("lightway-server")
+		return err
+	}
+	return nil
+}
+
 // ---- golden-gre ------------------------------------------------------------
 
 // Golden-GRE is configured through its own files and scripts
@@ -441,7 +476,7 @@ func kernelLink(ctx context.Context, proto, dev, local, remote string, port, id 
 		_, err = ops.Run("ip", "link", "add", dev, "type", "gre", "remote", remote, "local", local, "key", fmt.Sprint(id), "ttl", "64")
 	}
 	if err != nil {
-		return fmt.Errorf("%s: %w", proto, err)
+		return ops.ExplainLink(proto, err)
 	}
 	if err = ops.SetupTun(dev, cidr, 1400); err != nil {
 		return err
@@ -582,7 +617,7 @@ func sixToFour(ctx context.Context, dev, localV4, remoteV4, cidr string, greKey 
 	ops.Run("ip", "link", "del", dev)
 	ops.Run("ip", "link", "del", sit)
 	if _, err = ops.Run("ip", "link", "add", sit, "type", "sit", "local", localV4, "remote", remoteV4, "ttl", "64"); err != nil {
-		return fmt.Errorf("6to4 sit: %w", err)
+		return ops.ExplainLink("sit", err)
 	}
 	if _, err = ops.Run("ip", "addr", "add", local6+"/64", "dev", sit); err != nil {
 		return err
@@ -591,7 +626,7 @@ func sixToFour(ctx context.Context, dev, localV4, remoteV4, cidr string, greKey 
 		return err
 	}
 	if _, err = ops.Run("ip", "link", "add", dev, "type", "ip6gre", "local", local6, "remote", remote6, "ttl", "64", "encaplimit", "none"); err != nil {
-		return fmt.Errorf("6to4 ip6gre: %w", err)
+		return ops.ExplainLink("ip6gre", err)
 	}
 	if err = ops.SetupTun(dev, cidr, 1280); err != nil {
 		return err
@@ -614,7 +649,7 @@ func fourInSix(ctx context.Context, dev, local6, remote6, cidr string, lg Logf) 
 	}
 	ops.Run("ip", "link", "del", dev)
 	if _, err := ops.Run("ip", "link", "add", dev, "type", "ip6gre", "local", local6, "remote", remote6, "ttl", "64", "encaplimit", "none"); err != nil {
-		return fmt.Errorf("4in6 ip6gre: %w", err)
+		return ops.ExplainLink("ip6gre", err)
 	}
 	if err := ops.SetupTun(dev, cidr, 1280); err != nil {
 		return err

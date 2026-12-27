@@ -188,6 +188,9 @@ func StartClient(parent context.Context, e config.Exit, c config.Carrier, logf L
 		finish()
 		return h, nil
 	case "golden-gre":
+		if err := Preflight(proto(c)); err != nil {
+			return fail(err)
+		}
 		local, remote, err := v4Ends(e.ID.PublicIP, e.Host)
 		if err != nil {
 			return fail(err)
@@ -593,6 +596,9 @@ func (x *exitServer) run(ctx context.Context, sc config.ServerCarrier, lg Logf) 
 		}
 		switch p {
 		case "golden-gre":
+			if err = Preflight(p); err != nil {
+				break
+			}
 			err = goldenGRE(ctx, x.s.Index, devName, local, remote, srvIP+"/30", sc.Wire, sc.GREKey, sc.Secret, lg)
 		case "6to4":
 			err = sixToFour(ctx, devName, local, remote, srvIP+"/30", sc.GREKey, false, lg)

@@ -555,7 +555,7 @@ func (x *exitServer) wire(ctx context.Context, sc config.ServerCarrier, part int
 }
 
 func (x *exitServer) listen(ctx context.Context, port int) (net.Listener, error) {
-	l, err := net.Listen("tcp", net.JoinHostPort(x.bind, fmt.Sprint(port)))
+	l, err := ops.ListenTCP(ctx, net.JoinHostPort(x.bind, fmt.Sprint(port)))
 	if err == nil {
 		spawn(ctx, func() { <-ctx.Done(); l.Close() })
 	}

@@ -49,7 +49,7 @@ ok $([ "$($C -o /dev/null -w '%{http_code}' $U/assets/estedad-arabic.woff2)" = 2
 echo "### services on the exit"
 ip netns exec lsrv bash -c "cd $T && head -c 8000000 /dev/urandom > big && exec -a fl-e2e-web python3 -m http.server 8080 --bind 0.0.0.0" >/dev/null 2>&1 &
 ip netns exec lsrv iperf3 -s -D -p 5201
-sleep 1
+for i in $(seq 1 60); do [ "$(ip netns exec lsrv ss -Hltn | grep -cE ':(8080|5201) ')" -ge 2 ] && break; sleep 0.5; done
 
 echo "### 1. forward a port to the exit"
 R=$(P forwards '{"exit":"de","ports":"8080","proto":"tcp","label":"web"}'); echo "  $R"

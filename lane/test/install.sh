@@ -78,7 +78,8 @@ echo "### $V with its own unit, and the secrets moved out"
 sh "$T/signed.sh" "$T/r/$F" > "$T/out" 2>&1; ok $? "installed again"
 fastlane service > "$T/out" 2>&1; stable "$V"; ok $? "runs in the confined unit"
 grep -q ProtectSystem /etc/systemd/system/fastlane.service; ok $? "unit confined: $(systemd-analyze security --no-pager fastlane 2>/dev/null | tail -1 | sed 's/.*level/exposure level/')"
-sleep 3; n=$(journalctl -u fastlane --since -15s --no-pager | grep -iE 'not started|not running|read-only file system|not permitted|permission denied' | grep -v 'Unknown device type'); [ -z "$n" ]; ok $? "no carrier misses a right ${n:0:600}"
+lacks="Unknown device type"; modinfo ip_gre > /dev/null 2>&1 || lacks="this kernel has no ip_gre module"
+sleep 3; n=$(journalctl -u fastlane --since -15s --no-pager | grep -iE 'not started|not running|read-only file system|not permitted|permission denied' | grep -vF "$lacks"); [ -z "$n" ]; ok $? "no carrier misses a right ${n:0:600}"
 mkdir -p /etc/systemd/system/fastlane.service.d
 printf '[Service]\nExecStart=\nExecStart=/usr/local/bin/fastlane run -c %s -secure-after 1s\n' "$C" > /etc/systemd/system/fastlane.service.d/t.conf
 systemctl daemon-reload; systemctl restart fastlane; sleep 5

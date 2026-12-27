@@ -677,7 +677,7 @@ Last run 2026-12-27; commands, environment and numbers are in [docs/validation.m
 * Lab throughput, which only shows the software is not the bottleneck: from about 200 Mbit/s (`khaymali`) to several
   Gbit/s, depending on the tunnel.
 * Over a simulated long path (`LOSS=1 test/e2e_wan.sh`: 42 ms and 1% loss each way, 300 Mbit/s limit) ten tunnels reached
-  about 220–300 Mbit/s down and 70–210 Mbit/s up.
+  about 230–300 Mbit/s down and 60–200 Mbit/s up.
 * Over a lossy, policed link (`LOSSY=1 test/e2e_all.sh`: 1% random loss each way, 100 Mbit/s limit), every
   tunnel kept working at about 40–140 Mbit/s. The `fastlane` family is among the lowest there, because its
   error correction spends about 30% of the bandwidth on repair data.

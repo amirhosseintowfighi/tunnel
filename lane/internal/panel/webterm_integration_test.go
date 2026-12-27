@@ -39,6 +39,7 @@ func dialTerm(c *http.Client, base, origin, ticket string) (*websocket.Conn, err
 }
 
 func TestWebTerminal(t *testing.T) {
+	t.Setenv("INVOCATION_ID", "") // GitHub's runner is a service itself; the way out of a unit is tested in test/install.sh
 	webterm.Shell = "/bin/sh"
 	t.Setenv("FASTLANE_TEST_SECRET", "must-not-be-seen")
 	ts, c, m := setup(t)

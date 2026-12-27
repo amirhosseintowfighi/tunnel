@@ -132,7 +132,7 @@ It doesn't install a service or change routing for good:
 sudo fastlane probe --invite 'FL2:...' --isp "MCI Tehran"
 ```
 It brings up every tunnel in the invite and measures latency, loss and download/upload speed. It prints
-✔ or ✘ for each tunnel and writes `fastlane-report.json`. The report holds only measurements, no keys;
+✔ (good), ! (weak) or ✘ for each tunnel, also when a tunnel connects but almost no traffic gets through, and writes `fastlane-report.json`. The report holds only measurements, no keys;
 ask the tester to send it back.
 
 Use a **separate invite** for the tester (`fastlane invite tester` on the exit), and make sure nothing else
@@ -281,8 +281,10 @@ you out of SSH.
 Carriers 14–16 need the entry's public IPv4 (the exit addresses its return packets to it); the wizard asks.
 `fastlane-spoof` only works where the servers' provider lets them send packets with a forged source address, and
 `6to4` / `4in6` need the `sit` / `ip6gre` kernel modules and (for `4in6`) a public IPv6 on both servers.
-`xray`, `frp` and `backhaul` run an external program per carrier: FastLane still frames and encrypts its own
-packets inside, so the external program is only camouflage/transport, never the security boundary. The binaries
+`xray`, `frp` and `backhaul` run an external program per carrier. Inside `frp` and `backhaul` FastLane encrypts with its
+own keys (Noise), so the external program is transport only. That holds for carriers made after v1.2.0; older ones
+relied on the program alone, and **`backhaul` was not encrypted at all**. Turn it on for them with `fastlane carriers seal`
+([migration](docs/migration.md)). `xray` relies on its own VLESS + Reality encryption. The binaries
 are downloaded once into `/usr/local/lib/fastlane/bin`, each verified against a pinned SHA-256, and never bundled.
 For `xray`, pick a disguise site (Reality SNI) that is reachable from Iran, supports TLS 1.3 + HTTP/2 and is
 unrelated to you — find one with `fastlane sni-scan`.
@@ -295,8 +297,10 @@ unrelated to you — find one with `fastlane sni-scan`.
 * The plain UDP/TCP tunnels are often faster where they aren't blocked.
 * What really works depends on the ISP and changes over time. Test with `fastlane probe`.
 
-`vxlan`, `gre`, `6to4` and `4in6` carry no encryption. Use them only on clean paths, or when the traffic inside is already
-encrypted.
+**Carriers that need your approval.** `vxlan`, `gre`, `6to4` and `4in6` carry no encryption: use them only when the traffic
+inside is encrypted already. `fastlane-raw` and `fastlane-spoof` can break the terms (AUP) of your provider; spoofing is
+forbidden almost everywhere. They stay off until you accept the warning in setup, in the panel, or with
+`sudo fastlane carriers approve NAME`, on **each** of the two servers.
 
 ---
 
@@ -492,6 +496,9 @@ sudo fastlane panel-passwd && sudo systemctl restart fastlane
 | `fastlane status` | entry | active tunnel, speeds, switches, the state of every tunnel |
 | `fastlane probe --invite FL2:... [--isp NAME] [--out FILE]` | anywhere | one-time test of every tunnel in an invite |
 | `fastlane probe [-c FILE] [-exit NAME]` | entry | the same, for exits already in the config |
+| `fastlane carriers` | both | lists the carriers, their risk, and whether they are allowed |
+| `fastlane carriers approve NAME` / `revoke NAME` | both | allows or forbids a risky carrier |
+| `fastlane carriers seal NAME` | both | adds FastLane's encryption to an `frp` or `backhaul` carrier made with v1.2.0 or older |
 | `fastlane invite NAME [-c FILE]` | exit | creates another client and prints its invite (reloads the service) |
 | `fastlane service [-c FILE]` | both | installs and starts the systemd service `fastlane.service` |
 | `fastlane panel-passwd [-c FILE]` | entry | sets a new panel password (or enables the panel) |
@@ -613,7 +620,7 @@ sudo sysctl -w net.ipv4.icmp_echo_ignore_all=0     # exit only: answer ping agai
 | `fastlane-dns` / `noise-dns` / `sayeh-dns` don't work | Something else is using UDP 53 on the exit: `ss -ulpn 'sport = :53'`. Disable `systemd-resolved`'s stub listener or the other DNS service. |
 | ICMP tunnels don't work | Some providers block ICMP. Make sure ping to the exit is allowed in their firewall. |
 | The exit's tunnel address doesn't answer ping (`golden-gre` stays down) | Versions before v1.0.4 ignored every ping on an exit with ICMP tunnels, including pings through the tunnels. Upgrade the exit. |
-| `golden-gre` / `gre` don't come up | The kernel lacks `ip_gre` / `fou`: `modprobe ip_gre fou`. Some container VPSes (OpenVZ/LXC) don't allow them. The exit must know the entry's correct public IP. |
+| `golden-gre` / `gre` / `vxlan` / `6to4` / `4in6` don't come up | Setup, `fastlane status` and the log say which kernel module is missing and what to do. Container VPSes (OpenVZ/LXC) cannot load modules. The exit must know the entry's correct public IP. |
 | A tunnel shows `[needs ...]` in the wizard | Its program is missing from `/usr/local/lib/fastlane/bin/`; reinstall with `install.sh`. |
 | "exit number already used" | Every exit used by the same entry needs its own number; set the exit up again with another number. |
 | Panel doesn't open | Open TCP 2244 on the Iran server; use **https**://. Check the log for `web panel on ...`. |
@@ -630,7 +637,9 @@ sudo sysctl -w net.ipv4.icmp_echo_ignore_all=0     # exit only: answer ping agai
 
 * **Invites contain private keys.** Send them over a private channel. Anyone with an invite can use that exit
   as that client. To revoke one, remove the client from the exit config and restart.
-* Invites are data only: a crafted invite cannot run commands on the entry.
+* An invite is checked field by field before it is used. **Up to v1.2.0 a crafted invite could run commands as root on the
+  entry**; use invites only from exits you trust until both servers are updated.
+* The Noise carriers change their keys every 3 to 6 minutes; WireGuard and SSH do so by themselves.
 * All tunnels except `vxlan`, `gre`, `6to4` and `4in6` are encrypted and authenticate the other side: certificate pinning,
   Noise IK and WireGuard keys.
 * Keys and passwords are kept encrypted in `config.secrets.json`, apart from `config.json`; the key is next to it, mode 600.

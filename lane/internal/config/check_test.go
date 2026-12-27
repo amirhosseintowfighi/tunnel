@@ -122,3 +122,23 @@ func FuzzLoad(f *testing.F) {
 		}
 	})
 }
+
+// Every key the generators can make must pass, whatever character it starts with.
+func TestKeysOfEveryKindPass(t *testing.T) {
+	for i := range 64 {
+		raw := make([]byte, 32)
+		raw[0] = byte(i << 2)
+		for enc, set := range map[*base64.Encoding]func(c *Carrier, k string){
+			base64.RawURLEncoding: func(c *Carrier, k string) {
+				c.Name, c.Proto, c.Xray = "xray", "xray", &XrayParams{UUID: "6ba7b810-9dad-11d1-80b4-00c04fd430c8", PublicKey: k, ShortID: "ab12", SNI: "www.example.com"}
+			},
+			base64.StdEncoding: func(c *Carrier, k string) { c.Name, c.Proto, c.Wire, c.ServerPub = "sayeh", "sayeh", "udp", k },
+		} {
+			c := Carrier{Short: "x", Port: 443, Subnet: "10.77.1.0/30"}
+			set(&c, enc.EncodeToString(raw))
+			if err := c.Check(); err != nil {
+				t.Errorf("%s: %v", enc.EncodeToString(raw), err)
+			}
+		}
+	}
+}

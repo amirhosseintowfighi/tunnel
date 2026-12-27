@@ -6,7 +6,8 @@ Please do not open a public issue. Use *Security → Report a vulnerability* on 
 how to reproduce it. Do not send invites, keys or a real `config.json`.
 
 ## Supported versions
-Only the latest release gets fixes. v1.2.0 and older contain known vulnerabilities; see [CHANGELOG.md](CHANGELOG.md).
+Only the latest release gets fixes. **v1.2.0 and older let a crafted invite run commands as root on the
+entry server**, and contain other known vulnerabilities; see [CHANGELOG.md](CHANGELOG.md).
 
 ## Checking a release
 ```bash
@@ -22,5 +23,6 @@ While that file holds no key, releases are not signed and the checksum is all th
 ## What to expect
 What FastLane protects against, and what not: [docs/threat-model.md](docs/threat-model.md) (Persian). In short:
 - whoever is root on a server has every key on it;
-- `vxlan`, `gre`, `6to4` and `4in6` are **not encrypted**;
+- `vxlan`, `gre`, `6to4` and `4in6` are **not encrypted**, nor is a `backhaul` carrier made with v1.2.0 or older until it
+  is sealed; carriers like these run only once you approved them;
 - FastLane sends no telemetry. It contacts GitHub (updates, add-ons) and the services you set up yourself.

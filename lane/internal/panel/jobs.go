@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -237,6 +238,7 @@ func (m *Manager) StartCompare(exit string, secs int) (string, error) {
 	if !ok {
 		return "", fmt.Errorf("exit %q is not running", exit)
 	}
+	st.Carriers = slices.DeleteFunc(st.Carriers, func(c sup.CState) bool { return c.Blocked })
 	ctx, cancel := context.WithTimeout(m.context(), 5*time.Minute)
 	j := &Job{ID: newID(), Kind: "compare", Exit: exit, Secs: secs, Streams: 4, Phase: "ping", Started: time.Now(), cancel: cancel}
 	for _, c := range st.Carriers {

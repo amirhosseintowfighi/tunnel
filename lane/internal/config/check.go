@@ -67,6 +67,10 @@ func (c Carrier) Check() error {
 // loose are the fields that hold more than one word.
 var loose = map[string]bool{"CACert": true, "CertPEM": true, "KeyPEM": true, "SSHKey": true, "SSHPub": true}
 
+// dashed are base64url values, one in 64 of which starts with "-". They are only
+// ever written into JSON, never on a command line.
+var dashed = map[string]bool{"PublicKey": true}
+
 // safeStrings checks the characters of every string in the struct v.
 func safeStrings(v reflect.Value, bad func(string, ...any) error) error {
 	for i := range v.NumField() {
@@ -83,7 +87,7 @@ func safeStrings(v reflect.Value, bad func(string, ...any) error) error {
 		if loose[name] {
 			re = pemRe
 		}
-		if s := f.String(); len(s) > 64<<10 || !re.MatchString(s) || strings.HasPrefix(s, "-") && !loose[name] {
+		if s := f.String(); len(s) > 64<<10 || !re.MatchString(s) || strings.HasPrefix(s, "-") && !loose[name] && !dashed[name] {
 			return bad("characters that do not belong in %s", strings.ToLower(name))
 		}
 	}

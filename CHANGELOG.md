@@ -19,13 +19,32 @@ Security release. Read [docs/migration.md](docs/migration.md) before updating fr
   (encrypted) and `config.secrets.key`. Copy all three files if you copy the config by hand.
 - A two-step code works once. New recovery codes have 16 characters; old ones keep working.
 
+- **Risky carriers need your approval:** `vxlan`, `gre`, `6to4`, `4in6` (not encrypted), `fastlane-raw` and
+  `fastlane-spoof` (AUP). New ones stay off until the warning is accepted on each server. Those already in use go on, with
+  a request to confirm. `probe` skips them without `-allow-risky`.
+- **`frp` and `backhaul`:** new invites with them need this version on the entry too.
+- Plans with absurd limits are refused.
+
+### Security
+- **A crafted invite could run commands as root on the entry** (v1.2.0 and older): a field of a `golden-gre` carrier went
+  into a file that a shell script reads. Every field of an invite is checked now.
+- **`backhaul` carried traffic without encryption**, although the README said otherwise, and `frp` did not authenticate
+  the exit. New carriers are encrypted by FastLane (Noise NNpsk0); for old ones run `fastlane carriers seal`.
+- The Noise carriers change keys every 3 to 6 minutes, so a stolen session key opens minutes of traffic, not all of it.
+
 ### Added
+- `fastlane carriers` to list, approve, revoke and seal carriers; the same approval in the panel.
+- The probe, `status` and the panel call a carrier weak or cut when it answers but moves next to no data.
+- Setup tests what the kernel can do and says in plain words which module is missing.
 - `fastlane update -file ARCHIVE` and `install.sh ARCHIVE`: install without reaching GitHub.
 - `fastlane terminal`, `fastlane addon`, `fastlane restore-config`.
 - Releases can be signed (ECDSA P-256): as soon as the release key is in the repository, the installer and the updater
   refuse a release without a valid signature. Releases carry SBOMs and build provenance.
 
 ### Fixed
+- One plan with a limit nftables cannot take stopped the rules of every port.
+- An exit carrier that found its TCP port in use right after a restart waited 5 seconds; now it takes the port as soon as
+  it is free, and names the program that holds it.
 - 27 known vulnerabilities reachable from v1.2.0 (Go standard library and modules).
 - The API token of another panel was sent before that panel's certificate was known.
 - The first packets of a `fastlane` session could be lost if they came just before the other side was ready.

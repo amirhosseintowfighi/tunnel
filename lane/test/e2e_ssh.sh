@@ -3,7 +3,7 @@
 # up -> user TCP rides the SSH pool.
 set -u
 cd "$(dirname "$0")/.."
-BIN=$PWD/bin/fastlane; T=$(mktemp -d)
+BIN=${BIN:-$PWD/bin/fastlane}; T=$(mktemp -d)
 cleanup(){ pkill -x fastlane 2>/dev/null; for n in hcli hmid hsrv; do ip netns del $n 2>/dev/null; done; rm -rf /run/fastlane; }
 cleanup; trap cleanup EXIT
 for n in hcli hmid hsrv; do ip netns add $n; ip netns exec $n ip link set lo up; done
@@ -40,6 +40,7 @@ except Exception: print('  FAIL');exit(1)" || rc=1
 echo "### 4. host-key pin: wrong pin must be refused"
 kill $EPID 2>/dev/null; wait $EPID 2>/dev/null; sleep 2   # free the TUN, keep the exit running
 python3 -c "import json;d=json.load(open('$T/entry.json'));d['client']['exits'][0]['carriers'][0]['server_pin']=''+('b'*43);json.dump(d,open('$T/bad.json','w'),indent=2)"
+for x in json key; do cp $T/entry.secrets.$x $T/bad.secrets.$x; done
 ip netns exec hcli timeout 12 $BIN run -c $T/bad.json > $T/bad.log 2>&1 &
 BPID=$!; sleep 8; kill $BPID 2>/dev/null; wait $BPID 2>/dev/null
 grep -q 'pin mismatch' $T/bad.log && echo "  wrong pin refused: OK" || { echo "  wrong pin NOT refused"; rc=1; }

@@ -11,7 +11,7 @@ cleanup(){ pkill -x fastlane 2>/dev/null; for n in lcli lmid lsrv; do ip netns d
 pkill -x fastlane 2>/dev/null; for n in lcli lmid lsrv; do ip netns del $n 2>/dev/null; done; trap cleanup EXIT
 strip(){ sed 's/\x1b\[[0-9;]*m//g'; }
 # each "server" gets its own copy of the binary, since uninstall deletes it
-cp bin/fastlane $T/fl-exit; cp bin/fastlane $T/fl-entry
+BIN=${BIN:-$PWD/bin/fastlane}; cp $BIN $T/fl-exit; cp $BIN $T/fl-entry
 for n in lcli lmid lsrv; do ip netns add $n; ip netns exec $n ip link set lo up; done
 ip link add c0 type veth peer name m0; ip link set c0 netns lcli; ip link set m0 netns lmid
 ip link add m1 type veth peer name s0; ip link set m1 netns lmid; ip link set s0 netns lsrv
@@ -42,5 +42,5 @@ for n in lsrv lcli; do
   echo "  $n: links=$L nft=$N rules=$R ping_off=$P"; [ "$L$N$R$P" = 0000 ] || FAIL=1
 done
 P=$(pgrep -x fastlane | wc -l); echo "  fastlane processes: $P"; [ "$P" = 0 ] || FAIL=1
-for f in $T/fl-exit $T/fl-entry $T/exit.json $T/entry.json; do [ -e $f ] && { echo "  still there: $f"; FAIL=1; }; done
+for f in $T/fl-exit $T/fl-entry $T/exit.json $T/entry.json $T/exit.secrets.json $T/exit.secrets.key $T/entry.secrets.json $T/entry.secrets.key; do [ -e $f ] && { echo "  still there: $f"; FAIL=1; }; done
 [ $FAIL = 0 ] && echo "  PASS: nothing left" || { echo "  FAIL"; exit 1; }

@@ -2,7 +2,7 @@
 # Two exits ("locations") behind one entry; users of subnet A leave through exit 1, subnet B through exit 2.
 set -u
 cd "$(dirname "$0")/.."
-BIN=$PWD/bin/fastlane; T=$(mktemp -d)
+BIN=${BIN:-$PWD/bin/fastlane}; T=$(mktemp -d)
 cleanup(){ pkill -x fastlane 2>/dev/null; for n in lcli lsrv1 lsrv2; do ip netns del $n 2>/dev/null; done; rm -rf /run/fastlane; }
 cleanup; trap cleanup EXIT
 for n in lcli lsrv1 lsrv2; do ip netns add $n; ip netns exec $n ip link set lo up; done
@@ -28,7 +28,12 @@ sed 's/\x1b\[[0-9;]*m//g' $T/entry.log | grep ACTIVE
 echo "--- policy rules on entry"; ip -n lcli rule | grep 10.8
 # simulate users: addresses from each user subnet
 ip -n lcli addr add 10.8.0.5/32 dev lo; ip -n lcli addr add 10.8.1.5/32 dev lo
-t(){ ip netns exec lcli ping -c1 -W2 -I $1 $2 >/dev/null 2>&1 && echo "OK  " || echo "fail"; }
-echo "--- user 10.8.0.5 (-> exit 'de'):  to 203.0.113.1: $(t 10.8.0.5 203.0.113.1)   to 203.0.113.2: $(t 10.8.0.5 203.0.113.2)"
-echo "--- user 10.8.1.5 (-> exit 'nl'):  to 203.0.113.1: $(t 10.8.1.5 203.0.113.1)   to 203.0.113.2: $(t 10.8.1.5 203.0.113.2)"
+bad=0
+[ $(grep -c 'ACTIVE carrier' $T/entry.log) -ge 2 ] || { echo "not both exits came up"; bad=1; }
+# t FROM TO yes|no: does FROM reach TO, as it should?
+t(){ local r=no; for i in 1 2 3; do ip netns exec lcli ping -c1 -W2 -I $1 $2 >/dev/null 2>&1 && { r=yes; break; }; done
+  echo "--- user $1 reaches $2: $r (should be: $3)"; [ $r = $3 ] || bad=1; }
+# 10.8.0.0/24 leaves through 'de' (which has 203.0.113.1), 10.8.1.0/24 through 'nl' (203.0.113.2)
+t 10.8.0.5 203.0.113.1 yes; t 10.8.0.5 203.0.113.2 no; t 10.8.1.5 203.0.113.1 no; t 10.8.1.5 203.0.113.2 yes
 echo "--- status"; ip netns exec lcli $BIN status | sed 's/\x1b\[[0-9;]*m//g'
+[ $bad = 0 ] && echo PASS || { echo FAIL; exit 1; }

@@ -3,7 +3,7 @@
 #   lcli = Iran (entry) server, lmid = the internet, lsrv = exit "de", lsrv2 = exit "nl"
 set -u
 cd "$(dirname "$0")/.."
-BIN=$PWD/bin/fastlane; T=$(mktemp -d)
+BIN=${BIN:-$PWD/bin/fastlane}; T=$(mktemp -d)
 NS="lcli lmid lsrv lsrv2"
 cleanup(){ pkill -x fastlane 2>/dev/null; pkill -f 'fl-e2e-web' 2>/dev/null; for n in $NS; do ip netns del $n 2>/dev/null; done; rm -rf /run/fastlane; }
 cleanup; trap cleanup EXIT

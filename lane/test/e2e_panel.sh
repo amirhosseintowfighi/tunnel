@@ -4,7 +4,7 @@
 #   lcli = Iran (entry) server, lmid = the internet, lsrv = exit server
 set -u
 cd "$(dirname "$0")/.."
-BIN=$PWD/bin/fastlane; T=$(mktemp -d)
+BIN=${BIN:-$PWD/bin/fastlane}; T=$(mktemp -d)
 cleanup(){ pkill -x fastlane 2>/dev/null; pkill -f 'fl-e2e-web' 2>/dev/null; pkill iperf3 2>/dev/null; for n in lcli lmid lsrv; do ip netns del $n 2>/dev/null; done; rm -rf /run/fastlane /etc/netns/lsrv; }
 cleanup; trap cleanup EXIT
 for n in lcli lmid lsrv; do ip netns add $n; ip netns exec $n ip link set lo up; done
@@ -197,7 +197,10 @@ ok $(J "1 if [h.get('ip') for h in d['route']][-1:]==['10.0.2.2'] and len(d['rou
 ok $(J "1 if d['verdicts'] and d['verdicts'][0]['level']=='ok' else 0" < $T/doc.json) "doctor: verdicts"
 
 echo "### 13. backup"
-$C -o $T/backup.json $U/api/backup
+ok $([ "$($C -o /dev/null -w '%{http_code}' $U/api/backup)" = 400 ] && echo 1) "no backup without a password"
+$C -o $T/backup.enc -H 'X-FastLane: 1' -d '{"pass":"backup-pass-123"}' $U/api/backup
+ok $(grep -q fastlane_backup_enc $T/backup.enc && ! grep -q pass_hash $T/backup.enc && echo 1) "backup is encrypted"
+python3 test/backup_open.py $T/backup.enc backup-pass-123 > $T/backup.json
 ok $(J "1 if d['fastlane_backup']==1 and len(d['config']['client']['forwards'])>=1 else 0" < $T/backup.json) "backup holds the config and forwards"
 
 echo "### 14. stop: rules removed"

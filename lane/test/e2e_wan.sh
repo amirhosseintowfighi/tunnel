@@ -2,11 +2,13 @@
 # Speed of the carriers over a long, lossy link (what a loopback test cannot show).
 #   LOSS=1 DELAY=42ms RATE=300 ONLY=1,9 test/e2e_wan.sh
 set -u
+# LEAST=5: what every carrier must reach, in Mbit/s, for the test to pass
+for b in xray frpc frps backhaul; do [ -n "${WANT:-}" ] || [ -x /usr/local/lib/fastlane/bin/$b ] || { echo "SKIP: $b is not installed (fastlane addon fetch)"; exit 77; }; done
 cd "$(dirname "$0")/.."
 BIN=${BIN:-$PWD/bin/fastlane}; T=$(mktemp -d)
 cleanup(){ kill ${RES:-} ; pkill -f openssl.s_server; pkill -x fastlane; pkill -x wanlink; pkill -f '/fastlane/bin/'; for n in lcli lsrv; do ip netns del $n; done; rm -rf /run/fastlane "$T"; }
 trap 'cleanup 2>/dev/null' EXIT; cleanup 2>/dev/null; mkdir -p $T
-${GO:-go} build -o $T/wanlink ./test/wanlink || exit 1
+[ -n "${WANLINK:-}" ] && cp "$WANLINK" $T/wanlink || ${GO:-go} build -o $T/wanlink ./test/wanlink || exit 1
 for n in lcli lsrv; do ip netns add $n; ip -n $n link set lo up; done
 $T/wanlink -a wa -b wb -delay ${DELAY:-42ms} -loss ${LOSS:-0} -rate ${RATE:-300} -queue ${QUEUE:-60ms} &
 sleep 0.5
@@ -38,7 +40,8 @@ if [ -n "${BASE:-}" ]; then ip netns exec lsrv iperf3 -s -1 -D; ip netns exec lc
 for i in $(seq ${REPEAT:-1}); do
   FASTLANE_DEBUG=${DEBUG:-} ip netns exec lcli $BIN probe --invite "$INV" --out $T/report$i.json 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | grep -E "${PAT:-✔|✘}"
 done > $T/out
-[ ${REPEAT:-1} = 1 ] && cat $T/out || python3 - $T/report*.json <<'P'
+[ ${REPEAT:-1} = 1 ] && { cat $T/out; python3 test/check_report.py $T/report1.json ${LEAST:-5} "$WANT"; exit; }
+python3 - $T/report*.json <<'P'
 import json,sys
 r={}
 for f in sys.argv[1:]:

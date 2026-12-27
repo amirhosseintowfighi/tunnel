@@ -4,7 +4,7 @@
 #   -> panel login + API -> block UDP/53 -> automatic failover -> pin via panel
 set -u
 cd "$(dirname "$0")/.."
-BIN=$PWD/bin/fastlane; T=$(mktemp -d)
+BIN=${BIN:-$PWD/bin/fastlane}; T=$(mktemp -d)
 cleanup(){ pkill -x fastlane 2>/dev/null; for n in lcli lmid lsrv; do ip netns del $n 2>/dev/null; done; rm -rf /run/fastlane; }
 cleanup; trap cleanup EXIT
 for n in lcli lmid lsrv; do ip netns add $n; ip netns exec $n ip link set lo up; done

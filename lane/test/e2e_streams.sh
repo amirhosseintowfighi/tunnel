@@ -5,8 +5,8 @@
 # exit restart. Needs xray, frpc, frps and backhaul in /usr/local/lib/fastlane/bin.
 set -u
 cd "$(dirname "$0")/.."
-BIN=$PWD/bin/fastlane; T=$(mktemp -d); rc=0
-for b in xray frpc frps backhaul; do [ -x /usr/local/lib/fastlane/bin/$b ] || { echo "SKIP: $b is not installed"; exit 0; }; done
+BIN=${BIN:-$PWD/bin/fastlane}; T=$(mktemp -d); rc=0
+for b in xray frpc frps backhaul; do [ -x /usr/local/lib/fastlane/bin/$b ] || { echo "SKIP: $b is not installed (fastlane addon fetch)"; exit 77; }; done
 cleanup(){ pkill -x fastlane 2>/dev/null; sleep 1; pkill -f openssl.s_server 2>/dev/null; for n in tcli tmid tsrv; do ip netns del $n 2>/dev/null; done; rm -rf /run/fastlane /etc/netns/tsrv; }
 cleanup; trap cleanup EXIT
 strip(){ sed 's/\x1b\[[0-9;]*m//g'; }

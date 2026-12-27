@@ -1,0 +1,44 @@
+#!/bin/bash
+# Run the end-to-end tests: sudo test/run.sh [-o DIR] [NAME...]     (all by default)
+#   BIN=/path/to/fastlane   the program to test (default bin/fastlane)
+#   JOBS=2                  how many at once
+#   ALLOW_SKIP="kernel"     tests that may be skipped without failing the run
+# Writes DIR/NAME.log and DIR/summary.tsv (name, result, seconds, reason). A test
+# passes only with exit code 0; 77 means skipped. Any failure, and any skip that
+# is not allowed, fails the run.
+set -u
+cd "$(dirname "$0")/.." || exit
+OUT=out/e2e; [ "${1:-}" = -o ] && { OUT=$2; shift 2; }
+BIN=$(realpath "${BIN:-bin/fastlane}"); export BIN
+[ "$(id -u)" = 0 ] || { echo "run as root"; exit 2; }
+[ -x "$BIN" ] || { echo "$BIN: build it first"; exit 2; }
+for c in ip nft iperf3 python3 openssl curl unshare; do command -v $c >/dev/null || { echo "$c is missing"; exit 2; }; done
+declare -A T=(
+  [fastlane]=e2e_fastlane [panel]=e2e_panel [pool]=e2e_pool [raw]=e2e_raw [ssh]=e2e_ssh [streams]=e2e_streams
+  [uninstall]=e2e_uninstall [multi]=e2e_multi [all]=e2e_all [lossy]="LOSSY=1 e2e_all" [filter]="FILTER=1 e2e_all"
+  [kernel]="KERNEL=1 e2e_all" [wan]=e2e_wan)
+[ $# -gt 0 ] || set -- fastlane panel streams pool raw ssh uninstall multi all lossy filter kernel wan
+mkdir -p "$OUT"; OUT=$(realpath "$OUT"); rm -f "$OUT"/*.res
+one(){ local n=$1 s=$SECONDS e=() w rc r why=
+  for w in ${T[$n]}; do case $w in *=*) e+=("$w");; *) w=$w.sh; break;; esac; done
+  env "${e[@]}" timeout --foreground -k 10 600 test/iso.sh "$PWD/test/$w" > "$OUT/$n.log" 2>&1; rc=$?
+  case $rc in 0) r=pass;; 77) r=skip; why=$(grep -m1 SKIP "$OUT/$n.log");; 124) r=FAIL why="longer than 10 minutes";; *) r=FAIL why="exit code $rc";; esac
+  printf '%s\t%s\t%s\t%s\n' "$n" $r $((SECONDS-s)) "$why" | tee "$OUT/$n.res"
+}
+trap 'kill $(jobs -p) 2>/dev/null' EXIT
+last=()
+for n in "$@"; do
+  [ -n "${T[$n]:-}" ] || { echo "no such test: $n (${!T[*]})"; exit 2; }
+  [ $n = wan ] && { last+=(wan); continue; }   # measures speed: alone, at the end
+  while [ "$(jobs -rp | wc -l)" -ge "${JOBS:-2}" ]; do wait -n; done
+  one $n &
+done
+wait; for n in "${last[@]}"; do one $n; done
+cat "$OUT"/*.res > "$OUT/summary.tsv"; rm -f "$OUT"/*.res
+bad=0
+while IFS=$'\t' read -r n r s why; do
+  [ $r = pass ] && continue
+  [ $r = skip ] && [[ " ${ALLOW_SKIP:-} " == *" $n "* ]] && { echo "skipped (allowed): $n: $why"; continue; }
+  bad=1; echo "::group::$r $n: $why"; tail -60 "$OUT/$n.log"; echo "::endgroup::"
+done < "$OUT/summary.tsv"
+[ $bad = 0 ] && echo "ALL GOOD" || { echo "FAILED"; exit 1; }

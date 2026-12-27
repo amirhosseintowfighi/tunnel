@@ -69,6 +69,7 @@ type Manager struct {
 	pool      pools
 	poolView  map[int][]MemberView
 	docs      doctors
+	trial     trials
 	dns       *dnsfo.Manager
 }
 

@@ -26,6 +26,51 @@ func (s *Server) exitRoutes(api *http.ServeMux) {
 		}
 		return err
 	})
+	// like pin, but only if the carrier works; otherwise all stays as it was
+	exitAct("switch", func(n string, w http.ResponseWriter, r *http.Request) error {
+		var req struct{ Carrier string }
+		if err := body(r, &req); err != nil {
+			return err
+		}
+		sp, err := m.Sup(n)
+		if err == nil {
+			err = sp.Switch(m.context(), req.Carrier)
+		}
+		return err
+	})
+	exitAct("invite", func(n string, w http.ResponseWriter, r *http.Request) error {
+		e, err := inviteIn(w, r)
+		if err != nil {
+			return err
+		}
+		return m.ReplaceInvite(n, e)
+	})
+	api.HandleFunc("POST /api/probe", func(w http.ResponseWriter, r *http.Request) {
+		e, err := inviteIn(w, r)
+		var id string
+		if err == nil {
+			id, err = m.StartProbe(e)
+		}
+		if err != nil {
+			errOut(w, 400, err)
+			return
+		}
+		jsonOut(w, 200, map[string]string{"id": id})
+	})
+	api.HandleFunc("GET /api/probe/{id}", func(w http.ResponseWriter, r *http.Request) {
+		p, ok := m.GetProbe(r.PathValue("id"))
+		if !ok {
+			errOut(w, 404, errors.New("no such probe"))
+			return
+		}
+		jsonOut(w, 200, p)
+	})
+	api.HandleFunc("POST /api/probe/{id}/cancel", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := m.GetProbe(r.PathValue("id")); ok {
+			m.StopProbe()
+		}
+		jsonOut(w, 200, okJSON)
+	})
 	exitAct("test", func(n string, w http.ResponseWriter, r *http.Request) error {
 		sp, err := m.Sup(n)
 		if err == nil {
@@ -108,4 +153,13 @@ func (s *Server) exitRoutes(api *http.ServeMux) {
 		}
 		reply(w, err)
 	})
+}
+
+// inviteIn reads {"invite": "FL2:..."}.
+func inviteIn(w http.ResponseWriter, r *http.Request) (config.Exit, error) {
+	var req struct{ Invite string }
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 256<<10)).Decode(&req) != nil {
+		return config.Exit{}, errors.New("bad request")
+	}
+	return config.DecodeInvite(req.Invite)
 }

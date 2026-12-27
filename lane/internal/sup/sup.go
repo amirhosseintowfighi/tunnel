@@ -45,8 +45,9 @@ type slot struct {
 	st     CState
 	fails  int
 	nextUp time.Time
-	tries  int  // restarts since it last worked, for the backoff
-	busy   bool // a start is in progress
+	tries  int         // restarts since it last worked, for the backoff
+	busy   bool        // a start is in progress
+	drops  []time.Time // when it broke while in use, see shaky
 
 	fullAt time.Time // last large speed test
 	early  float64   // how fast that one was over its first bytes, see speedRound
@@ -76,12 +77,13 @@ type Sup struct {
 
 	bg      sync.WaitGroup // restarts in progress
 	saidOut bool           // "no carrier is working" was logged
+	beat    time.Time      // the last turn of the main loop, see Stuck
 }
 
 func New(cfg config.Client, e config.Exit, statusDir string, logf carrier.Logf) *Sup {
 	s := &Sup{exit: e, dir: statusDir, table: 100 + e.Index, set: SettingsFrom(cfg),
 		kick: make(chan struct{}, 1), testNow: make(chan struct{}, 1),
-		st: State{Exit: e.Name, Host: e.Host, Sources: e.Sources, Dests: e.Dests}}
+		beat: time.Now(), st: State{Exit: e.Name, Host: e.Host, Sources: e.Sources, Dests: e.Dests}}
 	s.logf = func(f string, a ...any) {
 		msg := config.Redact(fmt.Sprintf(f, a...))
 		logf("[%s] %s", e.Name, msg)
@@ -182,6 +184,9 @@ func (s *Sup) Run(ctx context.Context) {
 	s.planRound(s.set) // fills s.plan for the status page
 	s.mu.Unlock()
 	for {
+		s.mu.Lock()
+		s.beat = time.Now()
+		s.mu.Unlock()
 		select {
 		case <-started:
 			// every carrier had its chance: compare them. Until now traffic
@@ -278,6 +283,9 @@ func (s *Sup) healthRound(ctx context.Context) {
 				sl.fails++
 				if sl.fails >= 2 || exited {
 					if sl.st.Up {
+						if s.active == sl {
+							sl.dropped(time.Now())
+						}
 						s.mu.Unlock()
 						s.logf("carrier %s stopped answering", sl.c.Name)
 						s.mu.Lock()

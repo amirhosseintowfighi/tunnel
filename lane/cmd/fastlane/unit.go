@@ -27,6 +27,8 @@ ExecStart=%s run -c %s
 ExecReload=/bin/kill -HUP $MAINPID
 Restart=always
 RestartSec=3
+# FastLane turns on the watchdog itself, see cmd/fastlane/watchdog.go
+NotifyAccess=main
 LimitNOFILE=65536
 
 NoNewPrivileges=yes

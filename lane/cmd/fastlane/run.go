@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"runtime/debug"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -89,6 +90,13 @@ func runExit(ctx context.Context, path string) {
 	defer restorePing() // a stopped exit answers ping again
 	hup := make(chan os.Signal, 1)
 	signal.Notify(hup, syscall.SIGHUP)
+	var stopping atomic.Int64 // since when the carriers have been stopping for a reload
+	go watchdog(ctx, 30*time.Second, func() string {
+		if t := stopping.Load(); t != 0 && time.Since(time.Unix(t, 0)) > 2*time.Minute {
+			return "the carriers do not stop for a reload"
+		}
+		return ""
+	})
 	var s *config.Server
 	for ctx.Err() == nil {
 		f, err := config.Load(path)
@@ -107,8 +115,10 @@ func runExit(ctx context.Context, path string) {
 		select {
 		case <-hup:
 			log.Printf("SIGHUP: reloading configuration")
+			stopping.Store(time.Now().Unix())
 			cancel()
 			<-done
+			stopping.Store(0)
 			time.Sleep(500 * time.Millisecond)
 		case err := <-done:
 			cancel()
@@ -212,6 +222,7 @@ func runEntry(ctx context.Context, path string, f *config.File, secureAfter time
 	m := panel.NewManager(path, statusDir, f, logf)
 	go secureLater(ctx, secureAfter, f, m.Secure)
 	m.Start(ctx)
+	go watchdog(ctx, 30*time.Second, m.Stuck)
 	if p := f.Client.Panel; p != nil && p.Listen != "" {
 		ps := &panel.Server{M: m, Logs: ring, Cfg: *p, Version: version}
 		go func() {

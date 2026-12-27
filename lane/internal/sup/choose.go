@@ -20,34 +20,71 @@ func score(c CState) float64 {
 	return s
 }
 
+// value is what a carrier is worth when choosing one.
+func (s *Sup) value(sl *slot, set Settings) float64 {
+	if !set.SpeedOn { // no speed data: prefer the lowest latency
+		return latencyScore(sl.st)
+	}
+	return sl.st.Score
+}
+
+// A carrier that breaks again and again while it is in use costs every user
+// their connections each time it is taken back. After shakyDrops of those
+// within shakyFor, it is used only if nothing else works, until it has not
+// broken for shakyFor.
+const (
+	shakyDrops = 3
+	shakyFor   = 10 * time.Minute
+)
+
+func (sl *slot) dropped(now time.Time) {
+	sl.drops = append(sl.drops, now)
+	if len(sl.drops) > shakyDrops {
+		sl.drops = sl.drops[1:]
+	}
+}
+
+func (sl *slot) shaky(now time.Time) bool {
+	n := len(sl.drops)
+	return n >= shakyDrops && sl.drops[n-1].Sub(sl.drops[n-shakyDrops]) <= shakyFor && now.Sub(sl.drops[n-1]) < shakyFor
+}
+
+// pick returns the carrier that should be in use, nil if none works. Called
+// with mu held.
+func (s *Sup) pick(set Settings, now time.Time) *slot {
+	var best, spare *slot
+	better := func(sl, than *slot) bool {
+		return than == nil || !set.Ordered && s.value(sl, set) > s.value(than, set)
+	}
+	for _, sl := range s.slots {
+		if !sl.st.Up || sl.h == nil {
+			continue
+		}
+		if s.st.Pinned == sl.c.Name {
+			return sl
+		}
+		if sl.shaky(now) {
+			if better(sl, spare) {
+				spare = sl
+			}
+		} else if better(sl, best) {
+			best = sl
+		}
+	}
+	if best == nil {
+		return spare
+	}
+	return best
+}
+
 // choose points the routes at the best carrier.
 func (s *Sup) choose() {
 	s.mu.Lock()
 	set := s.set
 	pinned := s.st.Pinned
-	val := func(sl *slot) float64 { return sl.st.Score }
-	if !set.SpeedOn { // no speed data: prefer the lowest latency
-		val = func(sl *slot) float64 { return latencyScore(sl.st) }
-	}
-	var best *slot
-	for i, sl := range s.slots {
-		if !sl.st.Up || sl.h == nil {
-			continue
-		}
-		if s.st.Pinned == sl.c.Name {
-			best = sl
-			break
-		}
-		if set.Ordered {
-			if best == nil {
-				best = s.slots[i]
-			}
-			continue
-		}
-		if best == nil || val(sl) > val(best) {
-			best = sl
-		}
-	}
+	now := time.Now()
+	val := func(sl *slot) float64 { return s.value(sl, set) }
+	best := s.pick(set, now)
 	cur := s.active
 	curOK := cur != nil && cur.st.Up && cur.h != nil
 	switch {
@@ -62,7 +99,7 @@ func (s *Sup) choose() {
 	case best == cur:
 		s.mu.Unlock()
 		return
-	case curOK && s.st.Pinned != best.c.Name && !set.Ordered && val(best) < val(cur)*set.Hysteresis:
+	case curOK && !cur.shaky(now) && s.st.Pinned != best.c.Name && !set.Ordered && val(best) < val(cur)*set.Hysteresis:
 		s.mu.Unlock() // not enough better to be worth a switch
 		return
 	}
@@ -83,6 +120,8 @@ func (s *Sup) choose() {
 		if first {
 			why = "first to come up"
 		}
+	} else if cur.shaky(now) {
+		why = cur.c.Name + " keeps breaking"
 	} else if !set.SpeedOn {
 		why = fmt.Sprintf("lower latency (%.0f ms)", best.st.RTTms)
 	} else {

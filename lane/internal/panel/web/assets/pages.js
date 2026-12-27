@@ -185,22 +185,84 @@ function bindExitActions(root) {
   $$('[data-speed]', root).forEach(a => a.addEventListener('click', () => { Speed.exit = a.dataset.speed; }));
 }
 
+// probeTable shows what a probe of an invite found so far.
+function probeTable(p) {
+  const over = p.phase === 'done' || p.phase === 'cancelled';
+  const rows = p.rows.map(r => {
+    const tested = !!r.speed_at && !r.speed_at.startsWith('0001');
+    const [cls, txt] = r.blocked ? ['warn', t('risk_off')] : !r.up && !r.note && !over ? ['', t('pr_wait')] : !r.up ? ['bad', t('h_down')] :
+      !tested && !over ? ['', t('testing')] : r.verdict === 'cut' ? ['bad', t('v_cut')] : r.verdict === 'weak' ? ['warn', t('v_weak')] : ['ok', t('open')];
+    return `<tr><td><b class="ltr">${esc(r.name)}</b></td><td><span class="tag ${cls}">${txt}</span></td>
+      <td class="num">${r.up ? fmtN(r.rtt_ms, 0) + ' ms' : ''}</td><td class="num">${r.up && tested ? `↓ ${fmtN(r.down_mbps)}${GAP}↑ ${fmtN(r.up_mbps)}` : ''}</td></tr>`;
+  }).join('');
+  const sum = p.phase === 'done' ? (p.good + p.weak ? t('pr_good', p.good, p.rows.length) : t('pr_none')) : p.phase === 'cancelled' ? '' : t('pr_run');
+  return `<div class="scroll"><table class="tbl"><tbody>${rows}</tbody></table></div><p class="${p.phase === 'done' && !(p.good + p.weak) ? 'msg err' : 'mute'}" role="status">${sum}</p>`;
+}
+
 function addExitModal() {
   modal(`<h2>${t('add_exit')}</h2><p>${t('no_exits')}</p>
     <form class="form" id="af">
       <div class="field"><label for="ai">${t('invite')}</label><textarea id="ai" required spellcheck="false"></textarea></div>
       <div class="row2"><div class="field"><label for="an">${t('exit_id')}</label><input type="text" id="an" dir="ltr"></div>
       <div class="field"><label for="al">${t('display_name')}</label><input type="text" id="al"></div></div>
+      <div id="apr"></div>
       <div class="msg err" id="am"></div>
-      <div class="foot"><button type="button" class="btn" id="ac">${t('cancel')}</button><button class="btn pri">${t('add_exit')}</button></div>
+      <div class="foot"><button type="button" class="btn" id="ac">${t('cancel')}</button><button type="button" class="btn" id="at">${icon('gauge')}${t('pr_test')}</button><button class="btn pri" id="aok">${t('add_exit')}</button></div>
     </form>`, m => {
-    $('#ac', m).onclick = closeOverlay;
+    let id = '';
+    const alive = b => document.contains(b);
+    const stop = x => post(`probe/${x}/cancel`).catch(() => {});
+    $('#ac', m).onclick = () => { if (id) stop(id); closeOverlay(); };
+    $('#at', m).onclick = async () => {
+      const inv = $('#ai', m).value.trim(), btn = $('#at', m), out = $('#apr', m), msg = $('#am', m);
+      if (!inv) return $('#ai', m).focus();
+      msg.textContent = ''; btn.disabled = true;
+      try {
+        const mine = id = (await post('probe', { invite: inv })).id;
+        for (;;) {
+          let p;
+          for (let n = 0; !p; n++) try { p = await api('probe/' + mine); } catch (er) { if (n > 4) throw er; await new Promise(r => setTimeout(r, 1000)); }
+          if (!alive(btn)) { if (id === mine) stop(mine); return; }
+          if (id !== mine) break;
+          out.innerHTML = probeTable(p);
+          if (p.phase === 'done' || p.phase === 'cancelled') { id = ''; break; }
+          await new Promise(r => setTimeout(r, 1000));
+        }
+      } catch (er) { msg.textContent = er.message; id = ''; }
+      btn.disabled = false;
+    };
     $('#af', m).onsubmit = async e => {
       e.preventDefault();
+      const ok = $('#aok', m), msg = $('#am', m); ok.disabled = true; id = '';
       try {
         await post('exits', { invite: $('#ai', m).value.trim(), name: $('#an', m).value.trim(), label: $('#al', m).value.trim() });
         closeOverlay(); toast(t('exit_added')); refresh();
-      } catch (er) { $('#am', m).textContent = er.message; }
+      } catch (er) { msg.textContent = er.message; ok.disabled = false; }
+    };
+  });
+}
+
+// replaceModal gives an exit a new invite; the server goes back by itself if it does not work.
+function replaceModal(name) {
+  modal(`<h2>${t('ri_title', esc(exitLabel(exitByName(name))))}</h2><p>${t('ri_hint')}</p>
+    <form class="form" id="rf">
+      <div class="field"><label for="ri">${t('invite')}</label><textarea id="ri" required spellcheck="false"></textarea></div>
+      <p class="mute" id="rw" role="status"></p><div class="msg err" id="rm"></div>
+      <div class="foot"><button type="button" class="btn" id="rc">${t('cancel')}</button><button class="btn pri" id="ro">${t('ri_go')}</button></div>
+    </form>`, m => {
+    $('#rc', m).onclick = closeOverlay;
+    $('#rf', m).onsubmit = async e => {
+      e.preventDefault();
+      const b = $('#ro', m), msg = $('#rm', m), wait = $('#rw', m);
+      b.disabled = true; msg.textContent = ''; wait.textContent = t('ri_wait');
+      try {
+        await post(`exits/${encodeURIComponent(name)}/invite`, { invite: $('#ri', m).value.trim() });
+        if (document.contains(b)) closeOverlay();
+        toast(t('ri_done')); refresh();
+      } catch (er) {
+        if (!document.contains(b)) return toast(er.message, true);
+        msg.textContent = er.message; wait.textContent = ''; b.disabled = false;
+      }
     };
   });
 }
@@ -260,19 +322,29 @@ function exitDrawer(name) {
           <button class="btn" id="mtest" ${e.health === 'off' ? 'disabled' : ''}>${icon('gauge')}${t('test_all')}</button>
           <button class="btn" data-power="${esc(e.name)}" data-on="${e.disabled ? 1 : 0}">${icon('power')}${e.disabled ? t('turn_on') : t('turn_off')}</button>
           <button class="btn" id="mreset">${t('reset_stats')}</button>
+          <button class="btn" id="minv">${t('ri_btn')}</button>
           <span style="flex:1"></span><button class="btn danger" id="mdel">${icon('trash')}${t('remove_exit')}</button></div></section>`;
     }, {
       bind: (c, tab) => {
         const enc = encodeURIComponent(name);
         bindExitActions(c);
         if (tab === 'doc') bindDoctor(c, name);
-        if (tab === 'ov') $$('[data-pin]', c).forEach(b => b.onclick = () => act(() => post(`exits/${enc}/pin`, { carrier: b.dataset.pin })));
+        if (tab === 'ov') $$('[data-pin]', c).forEach(b => b.onclick = async () => {
+          if (!b.dataset.pin) return act(() => post(`exits/${enc}/switch`, { carrier: '' }));
+          $$('[data-pin]', c).forEach(x => { x.disabled = true; });
+          b.textContent = t('sw_try');
+          await act(() => post(`exits/${enc}/switch`, { carrier: b.dataset.pin }), t('sw_done', b.dataset.pin));
+          if (!document.contains(b)) return;
+          $$('[data-pin]', c).forEach(x => { x.disabled = false; });
+          b.textContent = t('use_this');
+        });
         if (tab === 'ov') $$('[data-risk]', c).forEach(b => b.onclick = () => riskModal(name, b.dataset.risk));
         if (tab === 'lim') $('#ls', c).onclick = () => act(() => post(`exits/${enc}/limits`, { rate_mbit: +$('#lr', c).value || 0, quota_gb: +$('#lq', c).value || 0 }), t('saved'));
         if (tab === 'route') $('#rsv', c).onclick = () => act(() => post(`exits/${enc}/routing`, { sources: $('#rs', c).value, dests: $('#rd', c).value }), t('saved'));
         if (tab === 'man') {
           $('#mls', c).onclick = () => act(() => post(`exits/${enc}/label`, { label: $('#ml', c).value }), t('saved'));
           $('#mtest', c).onclick = () => act(() => post(`exits/${enc}/test`), t('test_all') + ' ✓');
+          $('#minv', c).onclick = () => replaceModal(name);
           $('#mreset', c).onclick = async () => { if (await confirmBox(t('reset_stats_q'), t('reset_stats'))) act(() => post('traffic/reset', { what: 'exit.' + name }), t('saved')); };
           $('#mdel', c).onclick = async () => {
             if (!(await confirmBox(t('remove_exit_q', exitLabel(exitByName(name))), t('remove'), true))) return;
@@ -356,6 +428,7 @@ function exitOverview(e) {
     <td class="num">${c.down_mbps ? `↓ ${fmtN(c.down_mbps)}${GAP}↑ ${fmtN(c.up_mbps)}` : '—'}</td>
     <td class="end">${c.up && c.name !== e.pinned ? `<button class="btn sm" data-pin="${esc(c.name)}">${t('use_this')}</button>` : ''}${c.risk ? ` <button class="btn sm${c.blocked || c.unconfirmed ? '' : ' ghost'}" data-risk="${esc(c.name)}">${c.blocked || c.unconfirmed ? t('risk_review') : t('risk_stop')}</button>` : ''}</td></tr>
     ${c.unconfirmed ? `<tr class="note"><td colspan="5" style="padding-top:0"><span class="tag warn">${t('risk_confirm')}</span></td></tr>` : ''}
+    ${c.shaky ? `<tr class="note"><td colspan="5" style="padding-top:0"><span class="tag warn">${t('shaky')}</span></td></tr>` : ''}
     ${c.note && !c.blocked ? `<tr class="note"><td colspan="5" class="faint" style="font-size:13.5px;padding-top:0">${esc(c.note)}</td></tr>` : ''}`).join('');
   return `<div class="grid g3" style="gap:10px">
       <div class="panel body"><span class="mute">${t('today')}</span><div class="big">${B(e.today.rx + e.today.tx)}</div><div class="faint num">↓ ${Bt(e.today.rx)}${GAP}↑ ${Bt(e.today.tx)}</div></div>

@@ -31,6 +31,7 @@ type CState struct {
 	Risk      string    `json:"risk,omitempty"`        // see config.Carrier.Risk
 	Blocked   bool      `json:"blocked,omitempty"`     // risky and not approved: it does not run
 	Earlier   bool      `json:"unconfirmed,omitempty"` // risky, runs because it did before approvals existed
+	Shaky     bool      `json:"shaky,omitempty"`       // broke several times in a row: used only if nothing else works
 	Restarts  int       `json:"restarts"`
 	CheckedAt time.Time `json:"checked_at"`
 	SpeedAt   time.Time `json:"speed_at"`
@@ -74,7 +75,9 @@ func (s *Sup) Snapshot() State {
 	st := s.st
 	st.Carriers = nil
 	for _, sl := range s.slots {
-		st.Carriers = append(st.Carriers, sl.st)
+		c := sl.st
+		c.Shaky = sl.shaky(time.Now())
+		st.Carriers = append(st.Carriers, c)
 	}
 	st.Carriers = append(st.Carriers, s.blocked...)
 	for i := range st.Carriers {

@@ -89,9 +89,16 @@ func cmdProbe(args []string) {
 			}
 		}
 	}
+	f, err := config.Load(*cp)
+	measure(exits, *isp, *out, err != nil || !f.NoTune)
+}
+
+// measure probes the exits, writes the report and returns how many carriers
+// are of use (good or weak).
+func measure(exits []config.Exit, isp, out string, tune bool) (use int) {
 	ctx, stop := sigctx()
 	defer stop()
-	if f, err := config.Load(*cp); err != nil || !f.NoTune {
+	if tune {
 		ops.TuneNetwork() // measure what the service will reach
 	}
 	quiet := func(string, ...any) {}
@@ -101,7 +108,7 @@ func cmdProbe(args []string) {
 	for _, e := range exits {
 		ui.Banner()
 		fmt.Printf("  Probing exit %s%s%s (%s): %d carriers, this takes about %d seconds\n\n", ui.Bold, e.Name, ui.Reset, e.Host, len(e.Carriers), 25+len(e.Carriers)*5)
-		rep := report{Time: time.Now(), ISP: *isp, Exit: e.Name, Host: e.Host}
+		rep := report{Time: time.Now(), ISP: isp, Exit: e.Name, Host: e.Host}
 		type r struct {
 			h  *carrier.Handle
 			st sup.CState
@@ -148,7 +155,9 @@ func cmdProbe(args []string) {
 		}
 		fmt.Println()
 		b, _ := json.MarshalIndent(rep, "", "  ")
-		os.WriteFile(*out, b, 0o644)
-		fmt.Printf("\n  Report written to %s%s%s (contains measurements only, no keys) - please send it back.\n\n", ui.Bold, *out, ui.Reset)
+		os.WriteFile(out, b, 0o644)
+		fmt.Printf("\n  Report written to %s%s%s (contains measurements only, no keys) - please send it back.\n\n", ui.Bold, out, ui.Reset)
+		use += good + weak
 	}
+	return use
 }

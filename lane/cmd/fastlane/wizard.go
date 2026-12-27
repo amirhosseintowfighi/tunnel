@@ -548,7 +548,17 @@ func wizardEntry(path string, existing *config.File) {
 		c.DNS = d
 	}
 
-	ui.Step(6, total, "Saving")
+	ui.Step(6, total, "Test, then save")
+	if ui.Confirm("Measure all carriers right now, before anything is saved?", true) {
+		if !ops.IsRoot() {
+			ui.Warn("measuring needs root")
+		} else if measure([]config.Exit{e}, "", "/tmp/fastlane-report.json", !f.NoTune) == 0 {
+			ui.Warn("no carrier works. Does the exit run (fastlane doctor there), and does its provider's firewall let the ports in?")
+			if !ui.Confirm("Add the exit anyway?", true) {
+				die("nothing was saved")
+			}
+		}
+	}
 	c.Exits = append(c.Exits, e)
 	if existing != nil && existing.Role != "entry" {
 		backupConfig(path)
@@ -566,10 +576,7 @@ func wizardEntry(path string, existing *config.File) {
 			ui.Bold, ui.Reset, panelHost(c.Panel.Listen), ui.Bold, c.Panel.User, ui.Reset, ui.Bold, panelPass, ui.Reset, ui.Dim, ui.Reset)
 	}
 
-	ui.Step(7, total, "Test and start")
-	if ui.Confirm("Measure all carriers right now?", true) {
-		cmdProbe([]string{"-c", path, "-exit", e.Name, "-out", "/tmp/fastlane-report.json"})
-	}
+	ui.Step(7, total, "Start it")
 	if ui.Confirm("Install and start the systemd service?", true) {
 		installService(path)
 		ui.Info("watch it with: fastlane status")

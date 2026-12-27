@@ -14,10 +14,10 @@ BIN=$(realpath "${BIN:-bin/fastlane}"); export BIN
 [ -x "$BIN" ] || { echo "$BIN: build it first"; exit 2; }
 for c in ip nft iperf3 python3 openssl curl unshare; do command -v $c >/dev/null || { echo "$c is missing"; exit 2; }; done
 declare -A T=(
-  [fastlane]=e2e_fastlane [panel]=e2e_panel [pool]=e2e_pool [raw]=e2e_raw [ssh]=e2e_ssh [streams]=e2e_streams
+  [fastlane]=e2e_fastlane [panel]=e2e_panel [pool]=e2e_pool [raw]=e2e_raw [ssh]=e2e_ssh [ops]=e2e_ops [streams]=e2e_streams
   [uninstall]=e2e_uninstall [multi]=e2e_multi [all]=e2e_all [lossy]="LOSSY=1 e2e_all" [filter]="FILTER=1 e2e_all"
   [kernel]="KERNEL=1 e2e_all" [wan]=e2e_wan)
-[ $# -gt 0 ] || set -- fastlane panel streams pool raw ssh uninstall multi all lossy filter kernel wan
+[ $# -gt 0 ] || set -- fastlane panel ops streams pool raw ssh uninstall multi all lossy filter kernel wan
 mkdir -p "$OUT"; OUT=$(realpath "$OUT"); rm -f "$OUT"/*.res
 one(){ local n=$1 s=$SECONDS e=() w rc r why=
   for w in ${T[$n]}; do case $w in *=*) e+=("$w");; *) w=$w.sh; break;; esac; done

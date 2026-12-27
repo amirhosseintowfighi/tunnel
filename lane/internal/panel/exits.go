@@ -16,6 +16,7 @@ func (m *Manager) AddExit(e config.Exit) error {
 	if !config.NameRe.MatchString(e.Name) {
 		return errors.New("invalid exit name: use letters, digits, dot, dash or underscore (40 at most)")
 	}
+	m.StopProbe()
 	m.mu.Lock()
 	for _, x := range m.f.Client.Exits {
 		if x.Name == e.Name {

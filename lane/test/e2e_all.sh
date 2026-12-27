@@ -71,7 +71,7 @@ INV=$(grep -o 'FL[12]:[A-Za-z0-9_-]*' $T/wiz-exit.out | head -1)
 ip netns exec lsrv $BIN run -c $T/exit.json > $T/exit.log 2>&1 &
 sleep 3
 echo "### probe (filter=${FILTER:-0})"
-printf "$risky" | FASTLANE_DEBUG=${DEBUG:-} ip netns exec lcli $BIN probe -allow-risky --invite "$INV" --out $T/report.json 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | grep -E "${PAT:-✔|✘}"
+printf "$risky" | FASTLANE_DEBUG=${DEBUG:-} ip netns exec lcli $BIN probe -allow-risky --invite "$INV" --out $T/report.json 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | grep -E "${PAT:-✔|✘| ! |carriers are}"
 grep -E 'not started|exited' $T/exit.log | sed 's/\x1b\[[0-9;]*m//g' | head
 if [ -n "${ONLY:-}" ]; then exit; fi
 # without a filter every carrier must carry traffic; with loss, less is asked of them

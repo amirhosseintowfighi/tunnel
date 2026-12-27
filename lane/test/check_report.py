@@ -21,6 +21,9 @@ for n in good + cut:
         bad.append(f"{n} should work: {s} {c.get('note', '')}")
     if n in cut and c.get("up") and max(down, up) >= 1:
         bad.append(f"{n} should be cut by the filter: {s}")
+    v = c.get("verdict")
+    if n in good and v not in ("good", "weak") or n in cut and v not in ("cut", "down"):
+        bad.append(f"{n} is called {v}: {s}")
 bad += [f"{n}: in neither list" for n in res]
 print("\n".join("  WRONG " + b for b in bad) if bad else "PASS")
 sys.exit(bool(bad))

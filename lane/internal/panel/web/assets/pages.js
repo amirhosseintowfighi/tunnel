@@ -351,7 +351,7 @@ function bindDoctor(c, name) {
 function exitOverview(e) {
   const rows = (e.carriers || []).map(c => `<tr>
     <td><b class="ltr">${esc(c.name)}</b><div class="faint ltr" style="font-size:13.5px">${esc(c.proto)}${c.wire ? '/' + esc(c.wire) : ''}${c.dev ? GAP + esc(c.dev) : ''}</div></td>
-    <td>${c.blocked ? `<span class="tag warn">${t('risk_off')}</span>` : c.up ? `<span class="tag ok">${c.name === e.active ? t('in_use') : t('open')}</span>` : `<span class="tag ${e.health === 'off' ? '' : 'bad'}">${e.health === 'off' ? t('off') : t('h_down')}</span>`}</td>
+    <td>${c.blocked ? `<span class="tag warn">${t('risk_off')}</span>` : c.up ? `<span class="tag ${c.verdict === 'cut' ? 'bad' : c.verdict === 'weak' ? 'warn' : 'ok'}">${c.name === e.active ? t('in_use') : t('open')}${c.verdict === 'cut' || c.verdict === 'weak' ? `<br>${t('v_' + c.verdict)}` : ''}</span>` : `<span class="tag ${e.health === 'off' ? '' : 'bad'}">${e.health === 'off' ? t('off') : t('h_down')}</span>`}</td>
     <td class="num">${c.up ? fmtN(c.rtt_ms, 0) + ' ms' : '—'}<div class="faint" style="font-size:13.5px">${c.up ? fmtN(c.loss_pct, 0) + '% ' + t('loss') : ''}</div></td>
     <td class="num">${c.down_mbps ? `↓ ${fmtN(c.down_mbps)}${GAP}↑ ${fmtN(c.up_mbps)}` : '—'}</td>
     <td class="end">${c.up && c.name !== e.pinned ? `<button class="btn sm" data-pin="${esc(c.name)}">${t('use_this')}</button>` : ''}${c.risk ? ` <button class="btn sm${c.blocked || c.unconfirmed ? '' : ' ghost'}" data-risk="${esc(c.name)}">${c.blocked || c.unconfirmed ? t('risk_review') : t('risk_stop')}</button>` : ''}</td></tr>

@@ -256,6 +256,12 @@ func cmdStatus() {
 			if c.Up {
 				state = ui.Green + "up" + ui.Reset
 			}
+			switch c.Rating() {
+			case sup.Weak:
+				state = ui.Yel + "weak" + ui.Reset
+			case sup.Cut:
+				state = ui.Red + "cut" + ui.Reset
+			}
 			if c.Blocked {
 				state = ui.Yel + "off" + ui.Reset
 			}

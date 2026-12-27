@@ -37,6 +37,7 @@ type CState struct {
 	UpMbps    float64   `json:"up_mbps"`
 	Score     float64   `json:"score"`
 	Note      string    `json:"note,omitempty"`
+	Verdict   string    `json:"verdict"`               // good | weak | cut | down, see Rating
 	Risk      string    `json:"risk,omitempty"`        // see config.Carrier.Risk
 	Blocked   bool      `json:"blocked,omitempty"`     // risky and not approved: it does not run
 	Earlier   bool      `json:"unconfirmed,omitempty"` // risky, runs because it did before approvals existed
@@ -225,6 +226,9 @@ func (s *Sup) Snapshot() State {
 		st.Carriers = append(st.Carriers, sl.st)
 	}
 	st.Carriers = append(st.Carriers, s.blocked...)
+	for i := range st.Carriers {
+		st.Carriers[i].Verdict = st.Carriers[i].Rating()
+	}
 	st.Events = append([]Event(nil), s.st.Events...)
 	st.Speed = s.plan
 	st.Speed.On, st.Speed.Budget, st.Speed.Used = s.set.SpeedOn, s.set.Budget, s.usedLocked()
@@ -349,7 +353,11 @@ func Bring(ctx context.Context, e config.Exit, c config.Carrier, logf carrier.Lo
 }
 
 // Rate measures latency, loss and throughput of a carrier that Bring found up.
-func Rate(h *carrier.Handle, st CState) CState { st, _, _ = rate(h, st, 0, 0, true); return st }
+func Rate(h *carrier.Handle, st CState) CState {
+	st, _, _ = rate(h, st, 0, 0, true)
+	st.Verdict = st.Rating()
+	return st
+}
 
 // rate measures one carrier. With capBytes > 0 the download stops after that
 // many bytes; it returns the speed over the first mark bytes and the bytes the

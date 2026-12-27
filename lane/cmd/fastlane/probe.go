@@ -117,18 +117,36 @@ func cmdProbe(args []string) {
 			}()
 		}
 		wg.Wait()
+		good, weak, cut := 0, 0, 0
 		for i, c := range e.Carriers {
 			st := sup.Rate(res[i].h, res[i].st)
 			if res[i].h != nil {
 				res[i].h.Stop()
 			}
 			rep.Results = append(rep.Results, st)
-			if st.Up {
-				fmt.Printf("  %s✔%s %-12s rtt %.0f ms  loss %.0f%%  down %.1f Mbit/s  up %.1f Mbit/s\n", ui.Green, ui.Reset, c.Name, st.RTTms, st.LossPct, st.DownMbps, st.UpMbps)
-			} else {
-				fmt.Printf("  %s✘%s %-12s %s\n", ui.Red, ui.Reset, c.Name, st.Note)
+			nums := fmt.Sprintf("rtt %.0f ms  loss %.0f%%  down %.1f Mbit/s  up %.1f Mbit/s", st.RTTms, st.LossPct, st.DownMbps, st.UpMbps)
+			switch st.Verdict {
+			case sup.Good:
+				good++
+				fmt.Printf("  %s✔%s %-14s %s\n", ui.Green, ui.Reset, c.Name, nums)
+			case sup.Weak:
+				weak++
+				fmt.Printf("  %s!%s %-14s %s  - weak\n", ui.Yel, ui.Reset, c.Name, nums)
+			case sup.Cut:
+				cut++
+				fmt.Printf("  %s✘%s %-14s %s  - connects, but almost no traffic gets through\n", ui.Red, ui.Reset, c.Name, nums)
+			default:
+				fmt.Printf("  %s✘%s %-14s %s\n", ui.Red, ui.Reset, c.Name, oneLine(st.Note, 160))
 			}
 		}
+		fmt.Printf("\n  %d of %d carriers are good", good, len(e.Carriers))
+		if weak > 0 {
+			fmt.Printf(", %d weak", weak)
+		}
+		if cut > 0 {
+			fmt.Printf(", %d connect but are cut (a filter on the path, most likely)", cut)
+		}
+		fmt.Println()
 		b, _ := json.MarshalIndent(rep, "", "  ")
 		os.WriteFile(*out, b, 0o644)
 		fmt.Printf("\n  Report written to %s%s%s (contains measurements only, no keys) - please send it back.\n\n", ui.Bold, *out, ui.Reset)

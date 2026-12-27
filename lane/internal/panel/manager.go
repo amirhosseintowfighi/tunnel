@@ -1129,7 +1129,9 @@ func (m *Manager) Exits() []ExitView {
 			}
 			all++
 			if c.Up {
-				up++
+				if c.Verdict != sup.Cut {
+					up++
+				}
 				if c.Name == v.Active {
 					activeUp = true
 				}

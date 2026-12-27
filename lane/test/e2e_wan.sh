@@ -40,7 +40,7 @@ sleep 3
 echo "### loss ${LOSS:-0}% each way, delay ${DELAY:-42ms} each way, ${RATE:-300} Mbit/s"
 if [ -n "${BASE:-}" ]; then ip netns exec lsrv iperf3 -s -1 -D; ip netns exec lcli iperf3 -c 10.0.2.2 -R -P ${BASE} -t 4 | grep -E "receiver"; fi
 for i in $(seq ${REPEAT:-1}); do
-  printf "$Y" | FASTLANE_DEBUG=${DEBUG:-} ip netns exec lcli $BIN probe -allow-risky --invite "$INV" --out $T/report$i.json 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | grep -E "${PAT:-✔|✘}"
+  printf "$Y" | FASTLANE_DEBUG=${DEBUG:-} ip netns exec lcli $BIN probe -allow-risky --invite "$INV" --out $T/report$i.json 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | grep -E "${PAT:-✔|✘| ! |carriers are}"
 done > $T/out
 [ ${REPEAT:-1} = 1 ] && { cat $T/out; python3 test/check_report.py $T/report1.json ${LEAST:-5} "$WANT"; exit; }
 python3 - $T/report*.json <<'P'

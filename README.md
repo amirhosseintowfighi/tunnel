@@ -758,7 +758,7 @@ Layout:
 | `lane/internal/` | tunnels (`rakhsh`, `sayeh`, `link`, `web`, `carrier`), failover (`sup`), panel, config |
 | `lane/third_party/` | Golden-GRE, khaymali, Lightway (pinned submodules) |
 | `lane/DESIGN.md` | design notes |
-| `docs/` | architecture, carriers and AUP, troubleshooting, threat model, migration (Persian; English in `docs/en/`), plan and test results (Persian) |
+| `docs/` | architecture, carriers and AUP, troubleshooting, threat model, migration, releasing (Persian; English in `docs/en/`), plan and test results (Persian) |
 | other `*.md` in the root | earlier research and comparison reports, not part of releases |
 
 ---

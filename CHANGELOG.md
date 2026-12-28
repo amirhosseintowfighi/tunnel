@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.3.0
 
 Security release. Read [docs/en/migration.md](docs/en/migration.md) ([فارسی](docs/migration.md)) before updating from v1.2.0 or older.
 
@@ -52,7 +52,8 @@ Security release. Read [docs/en/migration.md](docs/en/migration.md) ([فارسی
 - `fastlane update -file ARCHIVE` and `install.sh ARCHIVE`: install without reaching GitHub.
 - `fastlane terminal`, `fastlane addon`, `fastlane restore-config`.
 - Releases can be signed (ECDSA P-256): as soon as the release key is in the repository, the installer and the updater
-  refuse a release without a valid signature. Releases carry SBOMs and build provenance.
+  refuse a release without a valid signature. Releases carry SBOMs and build provenance, and become the latest only after
+  they were installed and updated to on clean machines.
 
 ### Fixed
 - One plan with a limit nftables cannot take stopped the rules of every port.

@@ -3,9 +3,18 @@ name: release
 # Every push builds FastLane (with the bundled Golden-GRE, khaymali and Lightway)
 # for linux amd64/arm64, runs the checks and the end-to-end tests on the built
 # archives, and installs, updates and rolls back a real service with them.
-# A tag like v1.0.0 then also publishes a GitHub release: the archives,
-# SHA256SUMS with its signature, install.sh, SBOMs and build provenance.
+#
+# A release: Actions, release, "Run workflow" on main, with the version (or push
+# a tag like v1.0.0). The archives, SHA256SUMS with its signature, install.sh,
+# SBOMs and build provenance are published as a pre-release first. Only after it
+# was installed and updated to on clean machines does it become the latest
+# release. Versions like v1.3.0-rc.1 stay pre-releases.
 on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to release, like v1.3.0 or v1.3.0-rc.1'
+        required: true
   push:
     tags: ['v*']
     branches: ['**']
@@ -14,9 +23,27 @@ permissions:
   contents: read
 
 env:
-  VERSION: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('ci-{0}', github.sha) }}
+  VERSION: ${{ inputs.version || startsWith(github.ref, 'refs/tags/') && github.ref_name || format('ci-{0}', github.sha) }}
 
 jobs:
+  # first, so that a release that cannot be signed fails in seconds
+  preflight:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Can this version be released?
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
+        env:
+          RELEASE_KEY: ${{ secrets.RELEASE_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          lane/scripts/check-release.sh "$VERSION"
+          [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || exit 0
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::releases are made from main"; exit 1; }
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$VERSION" > /dev/null 2>&1; then echo "::error::$VERSION exists already"; exit 1; fi
+
   checks:
     runs-on: ubuntu-24.04
     steps:
@@ -36,7 +63,7 @@ jobs:
           go mod verify
           go mod tidy -diff
           scripts/notices.sh --check
-          shellcheck -S warning install.sh scripts/*.sh test/run.sh test/iso.sh test/install.sh test/fuzz.sh test/e2e_ops.sh
+          shellcheck -S warning install.sh scripts/*.sh test/run.sh test/iso.sh test/install.sh test/fuzz.sh test/release.sh test/e2e_ops.sh
           for f in internal/panel/web/assets/{app,pages,settings,boot}.js; do node --check "$f"; done
       - name: Tests with the race detector
         working-directory: lane
@@ -49,6 +76,7 @@ jobs:
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 
   build:
+    needs: preflight
     strategy:
       fail-fast: false
       matrix:
@@ -140,8 +168,8 @@ jobs:
           path: lane/out/e2e
 
   release:
-    needs: [checks, build, test]
-    if: startsWith(github.ref, 'refs/tags/')
+    needs: [preflight, checks, build, test]
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-24.04
     permissions:
       contents: write # the release
@@ -150,22 +178,19 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          submodules: recursive # the crates of khaymali and Lightway, for the SBOM
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: dist
           pattern: fastlane-*
           merge-multiple: true
-      - name: Checksums and signature
-        env:
-          RELEASE_KEY: ${{ secrets.RELEASE_KEY }}
-        run: |
-          sed "s/^DEFAULT=$/DEFAULT=$VERSION/" lane/install.sh > dist/install.sh
-          grep -qx "DEFAULT=$VERSION" dist/install.sh
-          (cd dist && sha256sum fastlane-*.tar.gz install.sh > SHA256SUMS)
-          lane/scripts/sign-release.sh "$PWD/dist"
       - name: Unpack for the SBOM
-        run: for a in amd64 arm64; do mkdir -p sbom/$a && tar -xzf dist/fastlane-*-$a.tar.gz -C sbom/$a; done
+        run: |
+          for a in amd64 arm64; do
+            mkdir -p sbom/$a && tar -xzf dist/fastlane-*-$a.tar.gz -C sbom/$a
+            for r in khaymali lightway; do mkdir -p sbom/$a/src/$r && cp lane/third_party/$r/Cargo.lock sbom/$a/src/$r/; done
+          done
       - uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0.24.4
         with:
           path: sbom/amd64
@@ -180,31 +205,68 @@ jobs:
           output-file: dist/sbom-linux-arm64.spdx.json
           upload-artifact: false
           upload-release-assets: false
+      - name: Checksums and signature
+        env:
+          RELEASE_KEY: ${{ secrets.RELEASE_KEY }}
+        run: |
+          sed "s/^DEFAULT=$/DEFAULT=$VERSION/" lane/install.sh > dist/install.sh
+          grep -qx "DEFAULT=$VERSION" dist/install.sh
+          (cd dist && sha256sum fastlane-*.tar.gz install.sh sbom-*.spdx.json > SHA256SUMS)
+          lane/scripts/sign-release.sh "$PWD/dist"
       - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
         with:
           subject-path: |
             dist/fastlane-*.tar.gz
             dist/install.sh
-      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+      - name: Publish as a pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          lane/scripts/release-notes.sh "$VERSION" > notes.md
+          if gh release view "$VERSION" > /dev/null 2>&1; then # made by hand, together with the tag
+            gh release edit "$VERSION" --prerelease --notes-file notes.md
+            gh release upload "$VERSION" dist/* --clobber
+          else
+            gh release create "$VERSION" dist/* --target "$GITHUB_SHA" --title "$VERSION" --prerelease --notes-file notes.md
+          fi
+
+  # what people download, on machines that never saw the build
+  verify:
+    needs: release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          files: |
-            dist/fastlane-*.tar.gz
-            dist/SHA256SUMS*
-            dist/install.sh
-            dist/sbom-*.spdx.json
-          fail_on_unmatched_files: true
-          generate_release_notes: true
-          body: |
-            Install (Linux amd64/arm64, root):
+          persist-credentials: false
+      - name: Checksums and provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$VERSION" --dir got
+          cd got
+          sha256sum -c SHA256SUMS
+          for f in fastlane-*-${{ matrix.arch }}.tar.gz install.sh; do gh attestation verify "$f" --repo "$GITHUB_REPOSITORY"; done
+      - name: Install, update from v1.2.0, roll back
+        run: |
+          sudo rm -f /usr/local/bin/fastlane # the Ruby tool in GitHub's image
+          sudo lane/test/release.sh "$VERSION"
 
-            ```
-            curl -fsSL https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/install.sh | sudo sh
-            sudo fastlane
-            ```
-
-            Update: `sudo fastlane update`. Before updating from v1.2.0 or older, read `docs/migration.md`.
-            Provenance: `gh attestation verify fastlane-*.tar.gz --repo ${{ github.repository }}`.
-
-            Includes Golden-GRE (Apache-2.0), khaymali (MIT) and Lightway (AGPL-3.0, source: `lane/third_party/lightway` at the pinned commit); their licenses are in `LICENSES/`.
-            Tested end to end on GitHub's servers in network namespaces with a model of the filter, not on real Iranian networks.
-            Use `fastlane probe --invite ...` from inside Iran to measure real behavior.
+  latest:
+    needs: verify
+    if: ${{ !contains(inputs.version || github.ref_name, '-') }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Make it the latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "$VERSION" --repo "$GITHUB_REPOSITORY" --prerelease=false --latest

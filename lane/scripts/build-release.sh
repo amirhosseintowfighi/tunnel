@@ -79,5 +79,7 @@ Its Cargo.lock fixes the source of every crate, wolfSSL (GPL-3.0) included.
 THIRD_PARTY_NOTICES covers what is compiled into fastlane, rust/ the crates in
 khaymali and Lightway.
 EOF
-tar -C "$S" -czf "out/fastlane-$V-linux-$A.tar.gz" fastlane lib LICENSES
+# no names, times or order of this machine in the archive
+tar -C "$S" --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$(git log -1 --format=%ct)" -cf - fastlane lib LICENSES |
+  gzip -9n > "out/fastlane-$V-linux-$A.tar.gz"
 echo "==> out/fastlane-$V-linux-$A.tar.gz"

@@ -745,7 +745,7 @@ The end-to-end tests need `nftables`, `iproute2`, `iperf3` and `python3-cryptogr
 counts as skipped, not as passed.
 
 **Releases:**
-* Pushing a tag `vX.Y.Z` runs `.github/workflows/release.yml`.
+* Releases are made from the *Actions* page: [docs/en/release.md](docs/en/release.md).
 * It builds amd64 and arm64, runs all tests on the result, and publishes the release with `SHA256SUMS`, `install.sh`,
   SBOMs and build provenance.
 * Every branch push does the same without publishing.

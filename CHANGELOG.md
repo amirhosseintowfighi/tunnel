@@ -56,6 +56,9 @@ Security release. Read [docs/en/migration.md](docs/en/migration.md) ([فارسی
   they were installed and updated to on clean machines.
 
 ### Fixed
+- A carrier did not start if another program had its TCP port on a local address only (a proxy on `127.0.0.1:443`). It uses
+  the server's own address then.
+- Choosing a carrier while another one was down took effect up to 4 seconds after the panel said so.
 - One plan with a limit nftables cannot take stopped the rules of every port.
 - An exit carrier that found its TCP port in use right after a restart waited 5 seconds; now it takes the port as soon as
   it is free, and names the program that holds it.

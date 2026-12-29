@@ -211,6 +211,8 @@ func checkExit(l *findings, s *config.Server, active bool) {
 	host := "127.0.0.1"
 	if ip := net.ParseIP(s.Bind); ip != nil && !ip.IsUnspecified() {
 		host = s.Bind
+	} else if ip := carrier.OwnIP(s.Host); ip != "" { // another program may have the port on 127.0.0.1
+		host = ip
 	}
 	for _, c := range s.Carriers {
 		if !tcpPort(c.Carrier) || !s.Approved.Allow(c.Carrier) {

@@ -126,6 +126,16 @@ func v4Ends(mine, peer string) (local, remote string, err error) {
 	return local, remote, nil
 }
 
+// OwnIP is the address of this server that its clients reach (host is its public
+// address or name), "" if there is none.
+func OwnIP(host string) string {
+	ip, _, err := v4Ends(host, "1.1.1.1")
+	if err != nil {
+		return ""
+	}
+	return ip
+}
+
 func isLocalIP(ip string) bool {
 	as, _ := net.InterfaceAddrs()
 	for _, a := range as {

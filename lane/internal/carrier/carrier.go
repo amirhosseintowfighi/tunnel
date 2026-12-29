@@ -476,7 +476,7 @@ type dnsShare struct {
 func (x *exitServer) listenUDP(port int) (net.PacketConn, error) {
 	pc, err := ops.ListenPacket("udp4", net.JoinHostPort(x.bind, fmt.Sprint(port)))
 	if errors.Is(err, syscall.EADDRINUSE) && x.bind == "0.0.0.0" {
-		if ip, _, e := v4Ends(x.s.Host, "1.1.1.1"); e == nil {
+		if ip := OwnIP(x.s.Host); ip != "" {
 			if pc, e := ops.ListenPacket("udp4", net.JoinHostPort(ip, fmt.Sprint(port))); e == nil {
 				return pc, nil
 			}
@@ -554,8 +554,18 @@ func (x *exitServer) wire(ctx context.Context, sc config.ServerCarrier, part int
 	return pc, nil
 }
 
-func (x *exitServer) listen(ctx context.Context, port int) (net.Listener, error) {
+// listen opens a TCP port of the exit. As with listenUDP, a program that has
+// the port on a local address only (a proxy on 127.0.0.1:443) is not in the way.
+func (x *exitServer) listen(ctx context.Context, port int, lg Logf) (net.Listener, error) {
 	l, err := ops.ListenTCP(ctx, net.JoinHostPort(x.bind, fmt.Sprint(port)))
+	if errors.Is(err, syscall.EADDRINUSE) && x.bind == "0.0.0.0" {
+		if ip := OwnIP(x.s.Host); ip != "" {
+			if own, e := net.Listen("tcp", net.JoinHostPort(ip, fmt.Sprint(port))); e == nil {
+				lg("%v; using only %s", err, own.Addr())
+				l, err = own, nil
+			}
+		}
+	}
 	if err == nil {
 		spawn(ctx, func() { <-ctx.Done(); l.Close() })
 	}
@@ -698,13 +708,13 @@ func (x *exitServer) run(ctx context.Context, sc config.ServerCarrier, lg Logf) 
 		if err != nil {
 			return err
 		}
-		l, err := x.listen(ctx, sc.Port)
+		l, err := x.listen(ctx, sc.Port, lg)
 		if err != nil {
 			return err
 		}
 		return web.Serve(ctx, l, cert, []byte(sc.Secret), dev, lg)
 	case "ssh":
-		l, err := x.listen(ctx, sc.Port)
+		l, err := x.listen(ctx, sc.Port, lg)
 		if err != nil {
 			return err
 		}

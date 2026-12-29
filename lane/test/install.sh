@@ -76,13 +76,15 @@ stable v1.2.0; ok $? "v1.2.0 runs again"
 
 echo "### $V with its own unit, and the secrets moved out"
 sh "$T/signed.sh" "$T/r/$F" > "$T/out" 2>&1; ok $? "installed again"
-# who has port 443 around the restart, to explain an "address already in use"
-( for _ in $(seq 50); do echo "-- $(date +%T.%N | cut -c1-10)"; ss -Hatnpeo 'sport = :443'; ss -HaMnpeo 'sport = :443' | sed 's/^/mptcp /'; sleep 0.2; done ) > "$T/443" 2>&1 &
+# a program with port 443 on a local address only, as some runners have one, must not stop web-tls
+systemctl stop fastlane
+python3 -c "import socket,time;s=socket.socket();s.setsockopt(1,2,1);s.bind(('127.0.0.3',443));s.listen();time.sleep(600)" & LOCAL=$!
+sleep 1; kill -0 $LOCAL; ok $? "a local program has 127.0.0.3:443"
 fastlane service > "$T/out" 2>&1; stable "$V"; ok $? "runs in the confined unit"
 grep -q ProtectSystem /etc/systemd/system/fastlane.service; ok $? "unit confined: $(systemd-analyze security --no-pager fastlane 2>/dev/null | tail -1 | sed 's/.*level/exposure level/')"
 lacks="Unknown device type"; modinfo ip_gre > /dev/null 2>&1 || lacks="this kernel has no ip_gre module"
 sleep 3; n=$(journalctl -u fastlane --since -15s --no-pager | grep -iE 'not started|not running|read-only file system|not permitted|permission denied' | grep -vF "$lacks"); [ -z "$n" ]; ok $? "no carrier misses a right ${n:0:600}"
-case $n in *"already in use"*) uname -r; journalctl -u fastlane --since -25s --no-pager -o short-precise | cut -c1-200; awk '/^-- /{t=$0; next} $0!=l{print t, $0; l=$0}' "$T/443";; esac
+journalctl -u fastlane --since -25s --no-pager | grep -q "using only $IP:443"; ok $? "web-tls listens beside the local program"
 mkdir -p /etc/systemd/system/fastlane.service.d
 printf '[Service]\nExecStart=\nExecStart=/usr/local/bin/fastlane run -c %s -secure-after 1s\n' "$C" > /etc/systemd/system/fastlane.service.d/t.conf
 systemctl daemon-reload; systemctl restart fastlane; sleep 5
@@ -102,6 +104,7 @@ kill -STOP "$p"; for _ in $(seq 30); do sleep 1; q=$(systemctl show -p MainPID -
 rm -r /etc/systemd/system/fastlane.service.d; systemctl daemon-reload; systemctl restart fastlane; stable "$V"; ok $? "runs"
 fastlane doctor -json > "$T/doc"; python3 -c "import json,sys;[print('        '+c['level'],c['text'][:150]) for c in json.load(open('$T/doc'))['checks'] if c['level']!='ok']"
 grep -q '"check": *"service"' "$T/doc" && grep -q '"bad": 0' "$T/doc"; ok $? "doctor finds nothing broken"
+kill $LOCAL
 inv(){ fastlane invite "$1" 2>/dev/null | grep -o 'FL2:[A-Za-z0-9_-]*' | head -1; }
 [ -n "$(inv second)" ]; ok $? "another client can be invited"
 # keys must not get into the log or a process list

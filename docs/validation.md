@@ -84,6 +84,10 @@ doctor و حذف. **گیت‌هاب ساختگی بود:** یک وب‌سرور 
 [اجرای 52185893772](https://github.com/amirhosseintowfighi/tunnel/actions/runs/52185893772)، فاز ۳، کامیت `cd4f8fd`، ‏amd64 و arm64: checks، build، نصب ۴۵/۴۵، و هر ۱۴ تست سرتاسری (همراه kernel) موفق شدند،
 بدون skip و در اولین اجرا.
 
+اجرای بعدی، [52622646779](https://github.com/amirhosseintowfighi/tunnel/actions/runs/52622646779) (`0fa7d8e`)، روی arm64 **قرمز شد**: ops، ۱ از ۳۱. باگ واقعی بود: وقتی حاملی قطع بود، انتخاب دستی و برگشت تا حدود ۴ ثانیه
+دیرتر اعمال می‌شد، ولی پنل همان لحظه می‌گفت ترافیک جابه‌جا شده است. حالا همان لحظه اعمال می‌شود و تست واحد دارد.
+هنگام بررسی معلوم شد `test/run.sh` با پوشهٔ خروجی غیرقابل‌نوشتن «ALL GOOD» می‌گفت؛ این هم رفع شد. CI پوشهٔ درست داشت و نتیجه‌هایش معتبر است.
+
 فاز ۲:
 
 [اجرای 52156928264](https://github.com/amirhosseintowfighi/tunnel/actions/runs/52156928264)، کامیت `f1afeba`، ‏amd64 و arm64: checks (با race، govulncheck و fuzz)، build، نصب ۳۹/۳۹، و هر ۱۳ تست

@@ -72,6 +72,9 @@ type Sup struct {
 	plan    SpeedInfo
 	capLog  time.Time
 
+	turn sync.Mutex // held while choosing: the main loop and a pin both do it
+	over bool       // Run cleans up: no more routes
+
 	// OnSwitch, if set before Run, is called after the active carrier changes.
 	OnSwitch func()
 
@@ -151,6 +154,9 @@ func (s *Sup) Run(ctx context.Context) {
 			}
 		}
 		wg.Wait()
+		s.turn.Lock()
+		s.over = true
+		s.turn.Unlock()
 		ops.ClearPolicy(s.table)
 		os.Remove(filepath.Join(s.dir, s.exit.Name+".json"))
 	}()

@@ -3,6 +3,9 @@ package sup
 import (
 	"testing"
 	"time"
+
+	"lane/internal/carrier"
+	"lane/internal/config"
 )
 
 func TestShakyCarrierIsAvoided(t *testing.T) {
@@ -62,5 +65,23 @@ func TestStuck(t *testing.T) {
 	s.set.Check = 5 * time.Minute // a slow check is not a stuck one
 	if s.Stuck(now.Add(6*time.Minute)) != 0 {
 		t.Fatal("the check interval is not taken into account")
+	}
+}
+
+// The caller tells people that the traffic moved, so it must have.
+func TestPinMovesTheTrafficAtOnce(t *testing.T) {
+	s := New(config.Client{}, config.Exit{Name: "x", Carriers: []config.Carrier{{Name: "a"}, {Name: "b"}}}, "", t.Logf)
+	for _, sl := range s.slots {
+		sl.h, sl.st.Up = &carrier.Handle{}, true
+	}
+	// no main loop runs here: it is as if it were busy
+	for _, n := range []string{"b", "a", "b"} {
+		if err := s.Pin(n); err != nil || s.Snapshot().Active != n {
+			t.Fatalf("pinned %s (%v), the traffic uses %q", n, err, s.Snapshot().Active)
+		}
+	}
+	s.over = true
+	if s.Pin("a"); s.Snapshot().Active != "b" {
+		t.Fatal("a route was set after the clean-up")
 	}
 }

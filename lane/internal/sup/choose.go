@@ -79,6 +79,11 @@ func (s *Sup) pick(set Settings, now time.Time) *slot {
 
 // choose points the routes at the best carrier.
 func (s *Sup) choose() {
+	s.turn.Lock()
+	defer s.turn.Unlock()
+	if s.over {
+		return
+	}
 	s.mu.Lock()
 	set := s.set
 	pinned := s.st.Pinned

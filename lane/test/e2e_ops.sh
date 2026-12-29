@@ -67,7 +67,7 @@ sleep 4
 for _ in $(seq 100); do [ "$(active)" = fastlane ] && break; sleep 0.1; done
 filter "$(block "dport != 53 udp sport != 53")"; wait $S
 grep -q 'failed right after' $T/r; ok $? "broke after the switch: $(cut -c1-110 < $T/r)"
-sleep 1; is "$(active)" web-tls "back where it was"
+is "$(active)" web-tls "back where it was"
 is "$($C $U/api/overview | J "d['exits'][0].get('pinned')")" web-tls "pinned as before"
 open_path
 

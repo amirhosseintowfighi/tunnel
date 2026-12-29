@@ -40,6 +40,7 @@ func (s *Sup) Pin(name string) error {
 	} else {
 		s.logf("carrier pinned to %s", name)
 	}
+	s.choose() // now: the main loop may wait seconds for a carrier that is down
 	s.Kick()
 	return nil
 }

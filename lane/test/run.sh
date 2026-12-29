@@ -18,7 +18,7 @@ declare -A T=(
   [uninstall]=e2e_uninstall [multi]=e2e_multi [all]=e2e_all [lossy]="LOSSY=1 e2e_all" [filter]="FILTER=1 e2e_all"
   [kernel]="KERNEL=1 e2e_all" [wan]=e2e_wan)
 [ $# -gt 0 ] || set -- fastlane panel ops streams pool raw ssh uninstall multi all lossy filter kernel wan
-mkdir -p "$OUT"; OUT=$(realpath "$OUT"); rm -f "$OUT"/*.res
+mkdir -p "$OUT" && [ -w "$OUT" ] || { echo "cannot write to $OUT"; exit 2; }; OUT=$(realpath "$OUT"); rm -f "$OUT"/*.res
 one(){ local n=$1 s=$SECONDS e=() w rc r why=
   for w in ${T[$n]}; do case $w in *=*) e+=("$w");; *) w=$w.sh; break;; esac; done
   env "${e[@]}" timeout --foreground -k 10 600 test/iso.sh "$PWD/test/$w" > "$OUT/$n.log" 2>&1; rc=$?
@@ -35,7 +35,7 @@ for n in "$@"; do
 done
 wait; for n in "${last[@]}"; do one $n; done
 cat "$OUT"/*.res > "$OUT/summary.tsv"; rm -f "$OUT"/*.res
-bad=0
+bad=0; [ "$(wc -l < "$OUT/summary.tsv")" = $# ] || { echo "not every test has a result"; bad=1; }
 while IFS=$'\t' read -r n r s why; do
   [ $r = pass ] && continue
   [ $r = skip ] && [[ " ${ALLOW_SKIP:-} " == *" $n "* ]] && { echo "skipped (allowed): $n: $why"; continue; }

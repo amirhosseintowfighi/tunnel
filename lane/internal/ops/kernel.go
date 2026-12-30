@@ -66,18 +66,34 @@ func ExplainLink(kind string, err error) error {
 	return err
 }
 
+// NoModule is the error for a kernel without a module.
+type NoModule struct {
+	Module  string
+	Package string // the distribution's package that has it, if it is known
+	CanLoad bool   // it may work after LoadModule
+	how     string
+}
+
+func (e NoModule) Error() string {
+	return fmt.Sprintf("this kernel has no %s module: %s", e.Module, e.how)
+}
+
 // MissingModule is the error for a kernel without module m.
 func MissingModule(m string) error {
-	how := "this distribution's kernel does not have it; use another carrier or another kernel"
+	e := NoModule{Module: m, how: "this distribution's kernel does not have it; use another carrier or another kernel"}
 	switch {
 	case container():
-		how = "this server is a container (LXC or OpenVZ), which cannot load kernel modules itself: ask the provider to load it on the host, or use another carrier"
+		e.how = "this server is a container (LXC or OpenVZ), which cannot load kernel modules itself: ask the provider to load it on the host, or use another carrier"
 	case inKernelDir(m):
-		how = "it is installed but cannot be loaded; look at: modprobe " + m + "; dmesg | tail"
+		e.CanLoad = true
+		e.how = "it is installed but cannot be loaded; look at: modprobe " + m + "; dmesg | tail"
 	case debian():
-		how = "try: apt install linux-modules-extra-" + release() + "  (or linux-image-generic and a reboot, if the VPS has a cut-down cloud kernel)"
+		if osID() == "ubuntu" {
+			e.Package, e.CanLoad = "linux-modules-extra-"+release(), true
+		}
+		e.how = "try: apt install linux-modules-extra-" + release() + "  (or linux-image-generic and a reboot, if the VPS has a cut-down cloud kernel)"
 	}
-	return fmt.Errorf("this kernel has no %s module: %s", m, how)
+	return e
 }
 
 // HasModule reports whether module m is loaded, built in, or can be loaded.
@@ -113,3 +129,13 @@ func container() bool {
 }
 
 func debian() bool { _, err := os.Stat("/etc/debian_version"); return err == nil }
+
+func osID() string {
+	b, _ := os.ReadFile("/etc/os-release")
+	for _, l := range strings.Split(string(b), "\n") {
+		if v, ok := strings.CutPrefix(l, "ID="); ok {
+			return strings.Trim(v, `"`)
+		}
+	}
+	return ""
+}

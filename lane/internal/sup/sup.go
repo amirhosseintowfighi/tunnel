@@ -84,7 +84,7 @@ type Sup struct {
 }
 
 func New(cfg config.Client, e config.Exit, statusDir string, logf carrier.Logf) *Sup {
-	s := &Sup{exit: e, dir: statusDir, table: 100 + e.Index, set: SettingsFrom(cfg),
+	s := &Sup{exit: e, dir: statusDir, table: ops.Table(e.Index), set: SettingsFrom(cfg),
 		kick: make(chan struct{}, 1), testNow: make(chan struct{}, 1),
 		beat: time.Now(), st: State{Exit: e.Name, Host: e.Host, Sources: e.Sources, Dests: e.Dests}}
 	s.logf = func(f string, a ...any) {

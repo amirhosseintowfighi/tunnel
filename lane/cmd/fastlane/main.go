@@ -33,6 +33,7 @@ func usage() {
   fastlane probe  [-c config | --invite FL2:... ] [--isp NAME] [--out report.json] [-allow-risky]
   fastlane status [-json]               show active carrier, speeds, switches
   fastlane doctor [-json] [-c config]   check this server and say what is wrong; changes nothing
+  fastlane repair [-y] [-only NAME,...] [-dry-run]   repair what the doctor finds and can be repaired safely; asks first
   fastlane invite NAME [-c config]      (exit) add another client, print its invite
   fastlane invite list [-json] | show NAME | revoke NAME   (exit) the clients; a revoked one cannot connect any more
   fastlane backup [-o FILE] [-pass-file FILE]   save the configuration, encrypted with a password
@@ -74,6 +75,8 @@ func main() {
 		cmdStatus(args)
 	case "doctor":
 		cmdDoctor(args)
+	case "repair":
+		cmdRepair(args)
 	case "backup":
 		cmdBackup(args)
 	case "restore":

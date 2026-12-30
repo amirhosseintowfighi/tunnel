@@ -137,6 +137,12 @@ func runExit(ctx context.Context, path string, wd time.Duration) {
 	}
 }
 
+func exitNAT(s *config.Server) error {
+	return ops.Masquerade("fastlane_exit", "", fmt.Sprintf(`ip saddr 10.77.%d.0/24 oifname != "fs*" masquerade`, s.Index))
+}
+
+func entryNAT() error { return ops.Masquerade("fastlane_entry", "", `oifname "fl*" masquerade`) }
+
 func prepareExit(ctx context.Context, s *config.Server) {
 	if s.NAT {
 		ops.Sysctl("net.ipv4.ip_forward", "1")
@@ -144,7 +150,7 @@ func prepareExit(ctx context.Context, s *config.Server) {
 		if out == "" {
 			out = ops.DefaultIface()
 		}
-		if err := ops.Masquerade("fastlane_exit", "", fmt.Sprintf(`ip saddr 10.77.%d.0/24 oifname != "fs*" masquerade`, s.Index)); err != nil {
+		if err := exitNAT(s); err != nil {
 			log.Printf("nat: %v", err)
 		}
 	}
@@ -210,7 +216,7 @@ func readSysctl(k string) string {
 func runEntry(ctx context.Context, path string, f *config.File, secureAfter, wd time.Duration) {
 	ops.Sysctl("net.ipv4.ip_forward", "1")
 	ops.Sysctl("net.ipv4.conf.all.rp_filter", "2")
-	if err := ops.Masquerade("fastlane_entry", "", `oifname "fl*" masquerade`); err != nil {
+	if err := entryNAT(); err != nil {
 		log.Printf("nat: %v", err)
 	}
 	ring := panel.NewRing(500)

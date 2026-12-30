@@ -58,6 +58,9 @@ func PolicyRoute(table int, dev string, froms, tos []string) error {
 	return nil
 }
 
+// Table is the routing table of the exit with that number.
+func Table(index int) int { return 100 + index }
+
 // rulePref gives every table (100 + exit number, up to 199) a block of 100
 // rule priorities of its own, all before the main table's 32766.
 func rulePref(table, i int) int { return 10000 + (table-100)*100 + min(i, 99) }

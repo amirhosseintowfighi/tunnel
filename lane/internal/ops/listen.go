@@ -7,6 +7,8 @@ import (
 	"net"
 	"os/exec"
 	"regexp"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -37,14 +39,40 @@ func ListenTCP(ctx context.Context, addr string) (net.Listener, error) {
 	}
 }
 
-var ssUser = regexp.MustCompile(`users:\(\("([^"]+)",pid=(\d+)`)
+var ssUser = regexp.MustCompile(`"([^"]+)",pid=(\d+)`)
 
-// portUser names the program that listens on the TCP port of addr.
+// portUser names a program that listens on the TCP port of addr.
 func portUser(addr string) string {
 	_, port, _ := net.SplitHostPort(addr)
-	out, _ := exec.Command("ss", "-Hltnp", "sport = :"+port).Output()
-	if m := ssUser.FindSubmatch(out); m != nil {
-		return fmt.Sprintf("%s, process %s", m[1], m[2])
+	if l := PortUsers(port); len(l) > 0 {
+		return fmt.Sprintf("%s, process %d", l[0].Name, l[0].PID)
 	}
 	return ""
+}
+
+// PortUser is a program that listens on a TCP port.
+type PortUser struct {
+	Name string
+	PID  int
+	Addr string
+}
+
+// PortUsers lists the programs that listen on a TCP port of this server.
+func PortUsers(port string) []PortUser {
+	out, _ := exec.Command("ss", "-Hltnp", "sport = :"+port).Output()
+	return parsePortUsers(string(out))
+}
+
+func parsePortUsers(out string) (l []PortUser) {
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 4 {
+			continue
+		}
+		for _, m := range ssUser.FindAllStringSubmatch(line, -1) {
+			pid, _ := strconv.Atoi(m[2])
+			l = append(l, PortUser{m[1], pid, f[3]})
+		}
+	}
+	return l
 }

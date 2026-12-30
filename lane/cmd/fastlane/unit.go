@@ -60,6 +60,14 @@ WantedBy=multi-user.target
 }
 
 func installService(path string) {
+	if err := putService(path); err != nil {
+		ui.Fail("%v", err)
+		return
+	}
+	ui.OK("fastlane.service installed and started (journalctl -u fastlane -f)")
+}
+
+func putService(path string) error {
 	exe, _ := os.Executable()
 	if p, err := filepath.Abs(path); err == nil {
 		path = p // the service does not run in this directory
@@ -67,15 +75,10 @@ func installService(path string) {
 	// systemd refuses to start a unit whose writable paths are missing
 	for _, d := range []string{update.LibDir, "/etc/golden-gre"} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
-			ui.Fail("%v", err)
-			return
+			return err
 		}
 	}
-	if err := putUnit(unitPath, unitText(exe, path)); err != nil {
-		ui.Fail("%v", err)
-		return
-	}
-	ui.OK("fastlane.service installed and started (journalctl -u fastlane -f)")
+	return putUnit(unitPath, unitText(exe, path))
 }
 
 // The tests have a systemctl of their own.

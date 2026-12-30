@@ -19,6 +19,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"lane/internal/fsafe"
 )
 
 // On disk a configuration is three files, all with mode 0600:
@@ -280,28 +282,7 @@ func lock(path string) (func(), error) {
 	return func() { d.Close() }, nil
 }
 
-// writeFile writes a new file and moves it over the old one: a crash or a full
-// disk must never leave a config that is cut off.
-func writeFile(path string, b []byte) error {
-	t, err := os.CreateTemp(filepath.Dir(path), ".config-*") // mode 0600
-	if err != nil {
-		return err
-	}
-	_, err = t.Write(b)
-	if err == nil {
-		err = t.Sync()
-	}
-	if e := t.Close(); err == nil {
-		err = e
-	}
-	if err == nil {
-		err = os.Rename(t.Name(), path)
-	}
-	if err != nil {
-		os.Remove(t.Name())
-	}
-	return err
-}
+func writeFile(path string, b []byte) error { return fsafe.Write(path, b, 0o600) }
 
 // Complete makes sure that f holds its secrets and not references to them.
 func (f *File) Complete() (err error) {

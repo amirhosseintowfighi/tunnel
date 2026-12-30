@@ -5,6 +5,7 @@
 package metrics
 
 import (
+	"bytes"
 	"compress/gzip"
 	"encoding/gob"
 	"os"
@@ -12,6 +13,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"lane/internal/fsafe"
 )
 
 // Point is one interval: mean and peak of the samples that fell in it.
@@ -211,24 +214,15 @@ func (s *Store) Save() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	os.MkdirAll(filepath.Dir(s.path), 0o755)
-	tmp := s.path + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
-	if err != nil {
+	var b bytes.Buffer
+	z := gzip.NewWriter(&b)
+	if err := gob.NewEncoder(z).Encode(disk{s.Series, s.Daily, s.Since, s.Totals}); err != nil {
 		return err
 	}
-	z := gzip.NewWriter(f)
-	err = gob.NewEncoder(z).Encode(disk{s.Series, s.Daily, s.Since, s.Totals})
-	if e := z.Close(); err == nil {
-		err = e
-	}
-	if e := f.Close(); err == nil {
-		err = e
-	}
-	if err != nil {
-		os.Remove(tmp)
+	if err := z.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp, s.path)
+	return fsafe.Write(s.path, b.Bytes(), 0o600)
 }
 
 func (s *Store) load() {

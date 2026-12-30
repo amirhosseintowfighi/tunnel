@@ -22,6 +22,8 @@ import (
 	"strings"
 	"time"
 
+	"lane/internal/fsafe"
+
 	"lane/internal/backup"
 	"lane/internal/config"
 	"lane/internal/notify"
@@ -71,7 +73,7 @@ func (s *Server) sealOldBackups(pass string) error {
 		if b, err = backup.Encrypt(b, pass); err != nil {
 			return err
 		}
-		if err := os.WriteFile(p+".enc", b, 0o600); err != nil {
+		if err := fsafe.Write(p+".enc", b, 0o600); err != nil {
 			return err
 		}
 		t := time.Unix(f.Time, 0)
@@ -101,7 +103,7 @@ func (s *Server) makeBackup(why string) (backupFile, error) {
 		return backupFile{}, err
 	}
 	p := filepath.Join(s.backupDir(), name)
-	if err := os.WriteFile(p, data, 0o600); err != nil {
+	if err := fsafe.Write(p, data, 0o600); err != nil {
 		return backupFile{}, err
 	}
 	keep := cfg.Keep

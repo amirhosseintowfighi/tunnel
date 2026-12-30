@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Security
+- A webhook must be `https://` (`http://` only for the server itself), also after a redirect. One that was set before goes
+  on, with a warning in the log. Downloads of `fastlane update` follow redirects to `https://` only.
+- Failed logins can no longer fill the memory: at most 10000 addresses are remembered. An IPv6 lock holds for the /64.
+
+### Fixed
+- `fastlane update -rollback` checks that the earlier version runs before it stops the service.
+- Programs, backups, traffic counters and statistics are on the disk before the old file is replaced: a power cut could
+  leave an empty one.
+
 ## v1.3.0
 
 Security release. Read [docs/en/migration.md](docs/en/migration.md) ([فارسی](docs/migration.md)) before updating from v1.2.0 or older.

@@ -25,6 +25,8 @@ import (
 	"sync"
 	"time"
 
+	"lane/internal/fsafe"
+
 	"lane/internal/unpack"
 	"lane/internal/update"
 )
@@ -210,12 +212,7 @@ func put(p Program, data []byte, sum, dst string) error {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return err
 	}
-	tmp := dst + ".tmp"
-	if err := os.WriteFile(tmp, bin, 0o755); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	if err := os.Rename(tmp, dst); err != nil {
+	if err := fsafe.Write(dst, bin, 0o755); err != nil {
 		return err
 	}
 	return mark(dst, sum, sha256hex(bin))
@@ -237,7 +234,7 @@ func isProgram(b []byte) error {
 // mark records, next to a program, the hash of the download it came from and
 // its own.
 func mark(dst, archive, bin string) error {
-	return os.WriteFile(dst+".sum", []byte(archive+" "+bin+"\n"), 0o644)
+	return fsafe.Write(dst+".sum", []byte(archive+" "+bin+"\n"), 0o644)
 }
 
 // verifyInstalled returns the hash of the download dst came from, and whether

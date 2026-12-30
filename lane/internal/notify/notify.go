@@ -9,11 +9,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync"
 	"time"
+
+	"lane/internal/safehttp"
 )
 
 // Event is something worth telling the operator about.
@@ -47,7 +50,7 @@ type Sender struct {
 }
 
 func New(node string, logf func(string, ...any)) *Sender {
-	return &Sender{node: node, client: &http.Client{Timeout: 15 * time.Second}, logf: logf}
+	return &Sender{node: node, client: &http.Client{Timeout: 15 * time.Second, CheckRedirect: safehttp.Redirects(3)}, logf: logf}
 }
 
 func (s *Sender) Configure(h *Webhook, t *Telegram) {
@@ -181,7 +184,7 @@ func (s *Sender) tgSend(token, chat, msg string) error {
 		OK          bool   `json:"ok"`
 		Description string `json:"description"`
 	}
-	json.NewDecoder(r.Body).Decode(&j)
+	json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&j)
 	if !j.OK {
 		return fmt.Errorf("telegram: %s", j.Description)
 	}

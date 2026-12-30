@@ -7,9 +7,12 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
+
+	"lane/internal/safehttp"
 
 	"golang.org/x/crypto/bcrypt"
 
@@ -247,8 +250,12 @@ func (s *Server) tokenRoutes(api *http.ServeMux) {
 				p.Webhook = nil
 				return nil
 			}
-			if !strings.HasPrefix(req.URL, "https://") && !strings.HasPrefix(req.URL, "http://") {
-				return errors.New("address must start with https://")
+			u, err := url.Parse(req.URL)
+			if err != nil {
+				return errors.New("bad address")
+			}
+			if err := safehttp.Check(u); err != nil && (p.Webhook == nil || p.Webhook.URL != req.URL) { // an old one may stay
+				return err
 			}
 			sec := req.Secret
 			if sec == "" && p.Webhook != nil {

@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"lane/internal/safehttp"
+
 	"lane/internal/update"
 )
 
@@ -67,8 +69,9 @@ func cmdUpdate(args []string) {
 			}
 			return nil
 		}
-		if _, err := os.Stat(bin + ".prev"); err != nil {
-			fail("no earlier version is kept")
+		prev, err := update.CheckPrev(bin)
+		if err != nil {
+			fail("%v", err)
 		}
 		if service {
 			exec.Command("systemctl", "stop", "fastlane").Run() // it may write the config
@@ -79,7 +82,7 @@ func cmdUpdate(args []string) {
 		if err := undo(); err != nil {
 			fail("%v", err)
 		}
-		logf("earlier version back in place")
+		logf("earlier version %s back in place", prev)
 		if service {
 			exec.Command("systemctl", "restart", "fastlane").Run()
 			logf("service restarted")
@@ -89,7 +92,7 @@ func cmdUpdate(args []string) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
 	defer cancel()
-	c := &http.Client{Timeout: 50 * time.Minute} // the link may be slow
+	c := &http.Client{Timeout: 50 * time.Minute, CheckRedirect: safehttp.Redirects(5)} // the link may be slow
 	if *file == "" && *ver == "" {
 		v, err := latest(ctx, c)
 		if err != nil {
@@ -177,7 +180,7 @@ func latest(ctx context.Context, c *http.Client) (string, error) {
 	var j struct {
 		Tag string `json:"tag_name"`
 	}
-	if r.StatusCode != 200 || json.NewDecoder(r.Body).Decode(&j) != nil || j.Tag == "" {
+	if r.StatusCode != 200 || json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&j) != nil || j.Tag == "" {
 		return "", fmt.Errorf("GitHub answered %d", r.StatusCode)
 	}
 	return j.Tag, nil

@@ -150,6 +150,8 @@ fastlane update -y -file "$T/bad/$B" > "$T/out" 2>&1; [ $? = 1 ] && grep -q "is 
 stable "$V"; ok $? "$V runs"
 
 echo "### back to v1.2.0, which cannot read separate secrets"
+head -c 100000 "$T/old/fastlane" > /usr/local/bin/fastlane.prev; chmod 755 /usr/local/bin/fastlane.prev; p=$(systemctl show -p MainPID --value fastlane)
+fastlane update -rollback > "$T/out" 2>&1; [ $? = 1 ] && [ "$p" = "$(systemctl show -p MainPID --value fastlane)" ] && running "$V"; ok $? "a kept version that is cut off is refused, the service goes on: $(tail -1 "$T/out")"
 cp "$T/old/fastlane" /usr/local/bin/fastlane.prev
 fastlane update -rollback > "$T/out" 2>&1; ok $? "rollback: $(grep -c 'writing them back' "$T/out") note"
 is "$(plain)" plain "secrets written back"

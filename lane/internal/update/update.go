@@ -19,6 +19,8 @@ import (
 	"strings"
 	"time"
 
+	"lane/internal/fsafe"
+
 	"lane/internal/unpack"
 )
 
@@ -173,6 +175,27 @@ func Check(dir, version string) error {
 	return nil
 }
 
+// CheckPrev makes sure that the version kept at bin.prev is a whole program that
+// runs here, before it takes the place of one that does.
+func CheckPrev(bin string) (version string, err error) {
+	p := bin + ".prev"
+	st, err := os.Lstat(p)
+	switch {
+	case err != nil:
+		return "", errors.New("no earlier version is kept")
+	case !st.Mode().IsRegular() || st.Size() == 0 || st.Size() > 256<<20:
+		return "", fmt.Errorf("%s is not a program", p)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, p, "version").Output()
+	v, ok := strings.CutPrefix(strings.TrimSpace(string(out)), "fastlane ")
+	if err != nil || !ok || v == "" || strings.ContainsAny(v, " \n") {
+		return "", fmt.Errorf("the earlier version does not run (%v); nothing was changed", err)
+	}
+	return v, nil
+}
+
 // Swap puts the unpacked release in place of bin (and lib), keeping the old
 // files as *.prev. It returns an undo function.
 func Swap(dir, bin, lib string) (func() error, error) {
@@ -213,21 +236,15 @@ func replace(src, dst string) error {
 	if err != nil {
 		return err
 	}
-	tmp := dst + ".new"
-	if err := os.WriteFile(tmp, b, 0o755); err != nil {
-		os.Remove(tmp)
-		return err
-	}
 	if _, err := os.Stat(dst); err == nil {
 		os.Remove(dst + ".prev")
 		if err := os.Link(dst, dst+".prev"); err != nil {
 			if err := copyFile(dst, dst+".prev"); err != nil {
-				os.Remove(tmp)
 				return err
 			}
 		}
 	}
-	return os.Rename(tmp, dst)
+	return fsafe.Write(dst, b, 0o755)
 }
 
 func copyFile(src, dst string) error {
@@ -235,7 +252,7 @@ func copyFile(src, dst string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(dst, b, 0o755)
+	return fsafe.Write(dst, b, 0o755)
 }
 
 // Healthy waits until the systemd unit has stayed active for hold.

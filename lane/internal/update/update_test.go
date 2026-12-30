@@ -127,3 +127,27 @@ func TestSwapFailureKeepsTheOldRelease(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckPrev(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "fastlane")
+	p := bin + ".prev"
+	for _, c := range []struct{ name, body, want string }{
+		{"good", "#!/bin/sh\necho fastlane v1.2.0\n", ""}, {"empty", "", "not a program"},
+		{"cut off", "\x7fELF\x02\x01", "does not run"}, {"fails", "#!/bin/sh\necho fastlane v1.2.0; exit 1\n", "does not run"},
+		{"something else", "#!/bin/sh\necho hello\n", "does not run"},
+	} {
+		os.WriteFile(p, []byte(c.body), 0o755)
+		v, err := CheckPrev(bin)
+		if c.want == "" && (err != nil || v != "v1.2.0") || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+			t.Errorf("%s: %q %v", c.name, v, err)
+		}
+	}
+	os.Remove(p)
+	if _, err := CheckPrev(bin); err == nil {
+		t.Error("nothing kept")
+	}
+	os.Symlink("/bin/true", p)
+	if _, err := CheckPrev(bin); err == nil || !strings.Contains(err.Error(), "not a program") {
+		t.Errorf("symlink: %v", err)
+	}
+}

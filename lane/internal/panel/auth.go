@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -120,11 +121,58 @@ type lock struct {
 	fails   []time.Time
 	until   time.Time
 	strikes int
+	last    time.Time // the last failure
+}
+
+// maxLocks bounds the memory that failed logins can take.
+const maxLocks = 10000
+
+// lockKey is what a lock holds for: an address, or for IPv6 the /64 it is in,
+// since anyone with one address there has all of them.
+func lockKey(ip string) string {
+	a, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ip
+	}
+	if a = a.Unmap(); a.Is6() {
+		p, _ := a.WithZone("").Prefix(64)
+		return p.String()
+	}
+	return a.String()
+}
+
+// pruneLocks makes room for one more: it forgets addresses that were quiet for a
+// day after their lock ended, and if that is not enough, the one that is free
+// for the longest time or will be next. Called with mu held.
+func (s *Server) pruneLocks(now time.Time) {
+	if len(s.locks) < maxLocks {
+		return
+	}
+	var first string
+	var when time.Time
+	free := func(l *lock) time.Time {
+		if l.until.After(l.last) {
+			return l.until
+		}
+		return l.last
+	}
+	for k, l := range s.locks {
+		t := free(l)
+		if now.Sub(t) > 24*time.Hour {
+			delete(s.locks, k)
+		} else if first == "" || t.Before(when) {
+			first, when = k, t
+		}
+	}
+	if len(s.locks) >= maxLocks {
+		delete(s.locks, first)
+	}
 }
 
 // locked says how long ip must still wait. 5 failures within 10 minutes lock
 // it for 15 minutes; each later lock doubles, up to 24 hours.
 func (s *Server) locked(ip string) time.Duration {
+	ip = lockKey(ip)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	l := s.locks[ip]
@@ -135,10 +183,12 @@ func (s *Server) locked(ip string) time.Duration {
 }
 
 func (s *Server) failed(ip string) {
+	ip = lockKey(ip)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	l := s.locks[ip]
 	if l == nil {
+		s.pruneLocks(time.Now())
 		l = &lock{}
 		s.locks[ip] = l
 	}
@@ -148,7 +198,7 @@ func (s *Server) failed(ip string) {
 			keep = append(keep, t)
 		}
 	}
-	l.fails = append(keep, time.Now())
+	l.fails, l.last = append(keep, time.Now()), time.Now()
 	if len(l.fails) >= 5 {
 		d := 15 * time.Minute << min(l.strikes, 7)
 		l.until = time.Now().Add(min(d, 24*time.Hour))

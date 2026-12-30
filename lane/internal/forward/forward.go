@@ -19,6 +19,8 @@ import (
 	"sync"
 	"time"
 
+	"lane/internal/fsafe"
+
 	"lane/internal/config"
 )
 
@@ -78,11 +80,7 @@ func (e *Engine) Save() error {
 	b, _ := json.MarshalIndent(e.Usage, "", " ")
 	e.mu.Unlock()
 	os.MkdirAll(filepath.Dir(e.path), 0o755)
-	tmp := e.path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, e.path)
+	return fsafe.Write(e.path, b, 0o600)
 }
 
 // U returns a copy of a forward's usage.

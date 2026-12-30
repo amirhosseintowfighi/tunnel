@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +15,8 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"lane/internal/safehttp"
 
 	"lane/internal/config"
 	"lane/internal/dnsfo"
@@ -96,6 +99,9 @@ func (m *Manager) configureNotify() {
 	if p := m.Client().Panel; p != nil {
 		if p.Webhook != nil && p.Webhook.URL != "" {
 			h = &notify.Webhook{URL: p.Webhook.URL, Secret: p.Webhook.Secret}
+			if u, err := url.Parse(h.URL); err == nil && safehttp.Check(u) != nil {
+				m.logf("[notify] the webhook is not https: anyone on the way can read the events")
+			}
 		}
 		if p.Telegram != nil && p.Telegram.BotToken != "" {
 			t = &notify.Telegram{Token: p.Telegram.BotToken, Chat: p.Telegram.ChatID, Lang: p.Telegram.Lang}

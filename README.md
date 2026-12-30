@@ -715,7 +715,6 @@ Last run 2026-12-27; commands, environment and numbers are in [docs/validation.m
 
 **Not tested:**
 * Any real Iranian network. Use `fastlane probe` from inside Iran.
-* Publishing a signed release on GitHub: not done yet. Refusing unsigned and wrongly signed ones is tested.
 
 **Limits:**
 * One invite (client) can only be connected from one machine at a time.
@@ -749,7 +748,7 @@ counts as skipped, not as passed.
 * It builds amd64 and arm64, runs all tests on the result, and publishes the release with `SHA256SUMS`, `install.sh`,
   SBOMs and build provenance.
 * Every branch push does the same without publishing.
-* To sign releases, run `scripts/release-key.sh FILE` once on your own computer and follow what it prints.
+* Releases are signed from v1.3.0 on. How to make one: [docs/en/release.md](docs/en/release.md).
 
 Layout:
 | Path | |

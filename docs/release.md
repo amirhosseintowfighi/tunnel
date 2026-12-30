@@ -42,7 +42,7 @@ lane/scripts/release-key.sh ~/fastlane-release.key
 |---|---|---|
 | gofmt، vet، race، govulncheck، mod verify، fuzz | ✔ | CI |
 | e2e روی دو معماری، با دلیل skip | ✔ | artifact و خلاصهٔ هر اجرا |
-| نصب و به‌روزرسانی با SHA-256 و امضا | ✔ با کلید دورریختنی | `test/install.sh`، `test/release.sh` |
+| نصب و به‌روزرسانی با SHA-256 و امضا | ✔ با کلید واقعی در v1.3.0 | `test/install.sh`، `test/release.sh` |
 | Actionها با SHA پین، دسترسی کمینه | ✔ | `.github/workflows/release.yml` |
 | دانلودهای جانبی پین‌شده با هش | ✔ | `internal/addon` |
 | راز خوانا در `config.json` یا لاگ نیست | ✔ | `test/install.sh` |
@@ -53,6 +53,6 @@ lane/scripts/release-key.sh ~/fastlane-release.key
 | pprof | در برنامه نیست | — |
 | LICENSE و notices در مخزن و بسته | ✔ | `scripts/notices.sh --check` |
 | مستندات فارسی و انگلیسی | ✔ جز CHANGELOG (فقط انگلیسی)، plan و validation (فقط فارسی) | `docs/` |
-| **کلید امضا و ریلیز امضاشده** | **✘ منتظر مالک** | بالا |
+| کلید امضا و ریلیز امضاشده | ✔ v1.3.0 | [اجرای 52777755782](https://github.com/amirhosseintowfighi/tunnel/actions/runs/52777755782) |
 | **تست از داخل ایران** | **✘ اجرا نشد** | [validation.md](validation.md) |
 | شباهت حقوقی موتورها به PXCloud | بررسی حقوقی نشده | D3 در [plan.md](plan.md) |

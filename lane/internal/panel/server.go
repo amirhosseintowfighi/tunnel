@@ -45,6 +45,9 @@ type Server struct {
 	remotes  remotes
 	fleet    fleetState
 	inner    func(http.ResponseWriter, *http.Request, who) // the API as an account, after sign-in
+
+	handlerOnce sync.Once
+	handler     http.Handler
 }
 
 func (s *Server) panelCfg() config.Panel {
@@ -176,8 +179,13 @@ func tokenAllowed(scope, method, path string) bool {
 
 // ---- handler --------------------------------------------------------------------
 
-// Handler returns the panel's HTTP handler.
+// Handler returns the panel's HTTP handler, the same one every time.
 func (s *Server) Handler() http.Handler {
+	s.handlerOnce.Do(func() { s.handler = s.newHandler() })
+	return s.handler
+}
+
+func (s *Server) newHandler() http.Handler {
 	if s.sessions == nil {
 		s.sessions, s.locks = map[string]*session{}, map[string]*lock{}
 	}

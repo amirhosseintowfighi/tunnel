@@ -82,5 +82,18 @@ echo "### 5. the exit restarts: everything comes back"
 kill $XPID; wait $XPID 2>/dev/null; sleep 3; echo "  while it is off: $(pings) answer"
 left=$(ip netns exec tsrv ss -Hltn | grep -cE ':(443|7000|3080) '); [ "$left" = 0 ] || { echo "  $left listeners left behind"; rc=1; }
 run_exit; wait_all 150 || { rc=1; strip < $T/entry.log | tail -30; }
+echo "### 6. local programs have the same ports on 127.0.0.3: the carriers use the server's own address"
+kill $XPID; wait $XPID 2>/dev/null; sleep 3
+PORTS=$(python3 -c "import json;print(*{c['port'] for c in json.load(open('$T/exit.json'))['server']['carriers'] if c['name'] in ('xray','frp','backhaul')})")
+ip netns exec tsrv python3 -c "
+import socket,sys,time
+l=[]
+for p in sys.argv[1:]:
+    s=socket.socket(); s.setsockopt(1,2,1); s.bind(('127.0.0.3',int(p))); s.listen(); l.append(s)
+time.sleep(600)" $PORTS & LOCAL=$!
+sleep 1; kill -0 $LOCAL || rc=1
+run_exit; wait_all 150 || { rc=1; strip < $T/exit.log | tail -20; }
+n=$(ip netns exec tsrv ss -Hltn | grep -c '10\.0\.2\.2:'); echo "  $n ports on 10.0.2.2 only (ports $PORTS)"; [ "$n" = 3 ] || rc=1
+kill $LOCAL
 [ $rc = 0 ] && echo PASS || echo FAIL
 exit $rc

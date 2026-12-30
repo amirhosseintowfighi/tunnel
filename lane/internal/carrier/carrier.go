@@ -560,22 +560,57 @@ func (x *exitServer) wire(ctx context.Context, sc config.ServerCarrier, part int
 	return pc, nil
 }
 
-// listen opens a TCP port of the exit. As with listenUDP, a program that has
-// the port on a local address only (a proxy on 127.0.0.1:443) is not in the way.
+// listen opens a TCP port of the exit.
 func (x *exitServer) listen(ctx context.Context, port int, lg Logf) (net.Listener, error) {
+	l, err := x.listenTCP(ctx, port, lg)
+	if err == nil {
+		spawn(ctx, func() { <-ctx.Done(); l.Close() })
+	}
+	return l, err
+}
+
+// listenTCP: as with listenUDP, a program that has the port on a local address
+// only (a proxy on 127.0.0.1:443) is not in the way.
+func (x *exitServer) listenTCP(ctx context.Context, port int, lg Logf) (net.Listener, error) {
 	l, err := ops.ListenTCP(ctx, net.JoinHostPort(x.bind, fmt.Sprint(port)))
 	if errors.Is(err, syscall.EADDRINUSE) && x.bind == "0.0.0.0" {
 		if ip := OwnIP(x.s.Host); ip != "" {
 			if own, e := net.Listen("tcp", net.JoinHostPort(ip, fmt.Sprint(port))); e == nil {
 				lg("%v; using only %s", err, own.Addr())
-				l, err = own, nil
+				return own, nil
 			}
 		}
 	}
-	if err == nil {
-		spawn(ctx, func() { <-ctx.Done(); l.Close() })
-	}
 	return l, err
+}
+
+// bindFor finds the address for a program that opens the carrier's port itself
+// (xray, frp, backhaul, khaymali, lightway): the usual one, or this server's
+// own if a local program is in the way. It opens the port and lets it go again;
+// if that fails, the error names the program that has it, which these programs
+// would not say.
+func (x *exitServer) bindFor(ctx context.Context, sc config.ServerCarrier, lg Logf) (string, error) {
+	var at net.Addr
+	if sc.Proto == "lightway" && sc.Wire != "tcp" {
+		pc, err := x.listenUDP(sc.Port)
+		if err != nil {
+			return "", err
+		}
+		at = pc.LocalAddr()
+		pc.Close()
+	} else {
+		l, err := x.listenTCP(ctx, sc.Port, lg)
+		if err != nil {
+			return "", err
+		}
+		at = l.Addr()
+		l.Close()
+	}
+	host, _, err := net.SplitHostPort(at.String())
+	if ip := net.ParseIP(host); err != nil || ip == nil || ip.IsUnspecified() {
+		return x.bind, nil
+	}
+	return host, nil
 }
 
 // run starts one carrier and blocks until it fails or ctx ends.
@@ -596,12 +631,19 @@ func (x *exitServer) run(ctx context.Context, sc config.ServerCarrier, lg Logf) 
 		return nil
 	}
 
+	bind := x.bind
+	switch p {
+	case "xray", "frp", "backhaul", "khaymali", "lightway":
+		if bind, err = x.bindFor(ctx, sc, lg); err != nil {
+			return err
+		}
+	}
 	external := true
 	switch p {
 	case "lightway":
-		err = lightwayServer(ctx, sc, x.bind, devName, srvIP, cliIP, lg)
+		err = lightwayServer(ctx, sc, bind, devName, srvIP, cliIP, lg)
 	case "khaymali":
-		err = khaymaliServer(ctx, sc, x.bind, devName, srvIP, x.s.Clients, lg)
+		err = khaymaliServer(ctx, sc, bind, devName, srvIP, x.s.Clients, lg)
 	case "golden-gre", "6to4", "vxlan", "gre":
 		if err = needEntry(); err != nil {
 			break
@@ -734,11 +776,11 @@ func (x *exitServer) run(ctx context.Context, sc config.ServerCarrier, lg Logf) 
 		}
 		return sshcarrier.Serve(ctx, l, sc.SSHHostKey, authKeys, dev, lg)
 	case "xray":
-		return xrayServer(ctx, sc, x.bind, dev, lg)
+		return xrayServer(ctx, sc, bind, dev, lg)
 	case "frp":
-		return frpServer(ctx, sc, x.bind, dev, lg)
+		return frpServer(ctx, sc, bind, dev, lg)
 	case "backhaul":
-		return backhaulServer(ctx, sc, x.bind, dev, lg)
+		return backhaulServer(ctx, sc, bind, dev, lg)
 	}
 	return errors.New("unknown proto " + sc.Proto)
 }

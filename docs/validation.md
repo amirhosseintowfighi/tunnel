@@ -81,6 +81,10 @@ doctor و حذف. **گیت‌هاب ساختگی بود:** یک وب‌سرور 
 
 ## روی گیت‌هاب
 
+[اجرای 52839585918](https://github.com/amirhosseintowfighi/tunnel/actions/runs/52839585918)، ۲۰۲۶-۱۲-۳۰، فاز ۵ بخش ۲، کامیت `7c8ccdb`، ‏amd64 و arm64: **سبز**. checks، build، نصب ۵۲ از ۵۲، `TestKernel` هر ۵ حالت، و هر ۱۵ e2e
+(همراه `kernel` با golden-gre، و `ipsec`) بدون skip. اجرای پیش از آن، [52837105073](https://github.com/amirhosseintowfighi/tunnel/actions/runs/52837105073) (`8b6b68b`)، **قرمز** بود: تست `TestKernel` دستگاه‌های خود کرنل
+(`sit0`، `ip6tnl0`) را باقی‌ماندهٔ ما حساب می‌کرد. خطای تست بود؛ در VM بازتولید و رفع شد.
+
 [اجرای 52829547201](https://github.com/amirhosseintowfighi/tunnel/actions/runs/52829547201)، فاز ۵ بخش ۱، کامیت `06a6053`: build، نصب و e2e روی amd64 و arm64 سبز؛ مرحلهٔ checks
 **قرمز**: race در `TestFleetInstallHandedOver`. خود تست `Handler()` پنل را دو بار می‌ساخت؛ سرویس یک بار می‌سازد. اینجا دیده نشده بود چون این تست با race
 اجرا نشده بود. رفع شد و دو بار پشت‌سرهم با race موفق بود.
@@ -241,7 +245,7 @@ e0658e47bd8a261d30568b6bbdb13fb42fae2c36040d81a7bf6ff97ca1d98269  fastlane-v1.3.
 یک بار `TestKernel/moi` وقتی ۶ تست هم‌زمان در دو VM روی ۴ هسته اجرا می‌شد به مهلت ۱۵ ثانیه نرسید. مهلت تست ۴۰ ثانیه شد و دست‌دهی برای سرور کند
 صبورتر؛ بعد از آن سه بار پشت‌سرهم موفق بود.
 
-**اجرا نشد:** گیت‌هاب و arm64 (بعد از push)؛ سرعت روی سخت‌افزار واقعی؛ ۳۲ خروجی واقعی هم‌زمان (فقط یکتا بودن شناسه‌ها تست شد)؛ `ipsec-esp` از پشت NAT؛ شبکهٔ
+**اجرا نشد:** سرعت روی سخت‌افزار واقعی؛ ۳۲ خروجی واقعی هم‌زمان (فقط یکتا بودن شناسه‌ها تست شد)؛ `ipsec-esp` از پشت NAT؛ شبکهٔ
 ایران. بازتولید، روی ماشینی با این ماژول‌ها:
 `cd lane && sudo modprobe -a esp4 xfrm_interface ip_gre ipip fou mpls_router mpls_iptunnel && sudo go test -v -run TestKernel ./internal/ipsec && sudo test/run.sh ipsec`
 

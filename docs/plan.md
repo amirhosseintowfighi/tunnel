@@ -96,7 +96,7 @@ crateهای Rust؛ چک‌لیست نهایی در [release.md](release.md).
 |---|---|---|
 | ۵.۰ انتشار v1.3.0 | انجام شد: [validation.md](validation.md) | — |
 | ۵.۱ فلیت | پیاده شد: پکیج `fleet` و صفحهٔ سرورها. تست‌ها در [validation.md](validation.md) | اجرا در CI و arm64؛ سرور خارج واقعی؛ راه‌اندازی خروجی و گرفتن invite از راه SSH (در درخواست فاز ۵ نبود) |
-| ۵.۲ xfrm | پیاده شد: پکیج `ipsec` و چهار حامل. تست‌ها در [validation.md](validation.md) | اجرا در CI و arm64؛ سنجش سرعت روی سخت‌افزار واقعی |
+| ۵.۲ xfrm | پیاده شد: پکیج `ipsec` و چهار حامل. تست‌ها در [validation.md](validation.md) | سنجش سرعت روی سخت‌افزار واقعی |
 | ۵.۳ سخت‌سازی | استخراج با سقف (R8)، pin در TLS (R2)، دانلود با هش (R4/R5)، unit محدود (R10)، SBOM و provenance (R11)، بدون `curl -k` (R1) | جدول زیر |
 | ۵.۴ تجربهٔ کاربری | doctor، probe، profileها | توپولوژی، تاریخچهٔ بنچمارک، repair، پورت ۴۴۳ برای حامل‌های بیرونی |
 

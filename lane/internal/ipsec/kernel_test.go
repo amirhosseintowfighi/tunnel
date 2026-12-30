@@ -145,8 +145,8 @@ func TestKernel(t *testing.T) {
 			}
 			cancel()
 			wg.Wait()
-			for _, n := range []string{a, b} {
-				left := sh(t, fmt.Sprintf("ip -n %s xfrm state; ip -n %s xfrm policy; ip -n %s -o link | grep -v ' lo:\\| v0@\\|tunl0\\|gre0\\|gretap0\\|erspan0' || true; ip -n %s fou show 2>/dev/null; ip -n %s -f mpls route 2>/dev/null; ip -n %s route | grep 198.18 || true", n, n, n, n, n, n))
+			for _, n := range []string{a, b} { // links by our names: the kernel adds some of its own (sit0, tunl0)
+				left := sh(t, fmt.Sprintf("ip -n %s xfrm state; ip -n %s xfrm policy; ip -n %s -o link | grep ': f[ls]' || true; ip -n %s fou show 2>/dev/null; ip -n %s -f mpls route 2>/dev/null; ip -n %s route | grep 198.18 || true", n, n, n, n, n, n))
 				if strings.TrimSpace(left) != "" {
 					t.Errorf("left behind in %s:\n%s", n, left)
 				}

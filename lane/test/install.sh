@@ -26,7 +26,11 @@ P
 echo "### the installer refuses what it cannot trust"
 mkdir "$T/r"; cp "$NEW" "$T/r/"; (cd "$T/r" && sha256sum "$F" > SHA256SUMS)
 bad(){ sh "$1" "$2" > "$T/out" 2>&1; local rc=$?; [ $rc != 0 ] && grep -q "$3" "$T/out" && [ ! -e /usr/local/bin/fastlane ]; ok $? "$4: $(tail -1 "$T/out")"; }
-mkdir "$T/b"; cp "$T/r/"* "$T/b/"; echo x >> "$T/b/$F"; bad install.sh "$T/b/$F" checksum "changed archive"
+# the archive is not signed with the release key: that is for the release itself (test/release.sh)
+withkey(){ K=$1 perl -0pe "s/^KEY='[^']*'/KEY='\$ENV{K}'/m" install.sh; }
+withkey '' > "$T/plain.sh"
+if grep -q 'BEGIN PUBLIC KEY' internal/update/release.pub; then bad install.sh "$T/r/$F" "sig is missing" "not signed with the release key"; fi
+mkdir "$T/b"; cp "$T/r/"* "$T/b/"; echo x >> "$T/b/$F"; bad "$T/plain.sh" "$T/b/$F" checksum "changed archive"
 python3 - "$T" "$F" <<'P'
 import tarfile,io,sys,hashlib,os
 T,F=sys.argv[1:]
@@ -39,10 +43,10 @@ def link(t): i=tarfile.TarInfo("lib"); i.type=tarfile.SYMTYPE; i.linkname="/etc"
 mk("up",lambda t:f(t,"../evil")); mk("ln",link); mk("two",lambda t:(f(t,"fastlane"),f(t,"fastlane")))
 mk("lie",lambda t:f(t,"fastlane",b"#!/bin/sh\necho fastlane v0.0.1\n"))
 P
-for d in up ln two; do bad install.sh "$T/$d/$F" "never does" "archive with $d"; done
-bad install.sh "$T/lie/$F" "holds fastlane v0.0.1" "archive of another version"
+for d in up ln two; do bad "$T/plain.sh" "$T/$d/$F" "never does" "archive with $d"; done
+bad "$T/plain.sh" "$T/lie/$F" "holds fastlane v0.0.1" "archive of another version"
 openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$T/key" 2>/dev/null
-K=$(openssl pkey -in "$T/key" -pubout) perl -0pe "s/^KEY=''/KEY='\$ENV{K}'/m" install.sh > "$T/signed.sh"
+openssl pkey -in "$T/key" -pubout > "$T/pub"; withkey "$(cat "$T/pub")" > "$T/signed.sh"
 bad "$T/signed.sh" "$T/r/$F" "sig is missing" "no signature"
 openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$T/other" 2>/dev/null
 sign(){ openssl dgst -sha256 -sign "$1" "$T/r/SHA256SUMS" | openssl base64 -A > "$T/r/SHA256SUMS.sig"; }
@@ -132,7 +136,17 @@ echo "### an update that does not run is undone"
 mkdir "$T/bad"; B="fastlane-v9.9.9-linux-$A.tar.gz"
 printf '#!/bin/sh\ncase $1 in version) echo fastlane v9.9.9;; config-schema) echo 2;; *) exit 1;; esac\n' > "$T/bad/fastlane"; chmod +x "$T/bad/fastlane"
 (cd "$T/bad" && tar -czf "$B" fastlane && sha256sum "$B" > SHA256SUMS)
-fastlane update -y -file "$T/bad/$B" > "$T/out" 2>&1; [ $? = 1 ]; ok $? "$(tail -1 "$T/out")"
+if grep -q 'BEGIN PUBLIC KEY' internal/update/release.pub; then
+  fastlane update -y -file "$T/bad/$B" > "$T/out" 2>&1; [ $? = 1 ] && grep -q "has no signature" "$T/out"; ok $? "unsigned: $(tail -1 "$T/out")"
+  # the same program, but it knows the key of this test
+  printf '{"Replace":{"%s":"%s"}}' "$PWD/internal/update/release.pub" "$T/pub" > "$T/overlay"
+  CGO_ENABLED=0 go build -buildvcs=false -trimpath -overlay "$T/overlay" -ldflags "-s -w -X main.version=$V" -o "$T/testkey" ./cmd/fastlane; ok $? "built with the key of this test"
+  systemctl stop fastlane; install -m 755 "$T/testkey" /usr/local/bin/fastlane; systemctl start fastlane
+  openssl dgst -sha256 -sign "$T/other" "$T/bad/SHA256SUMS" | openssl base64 -A > "$T/bad/SHA256SUMS.sig"
+  fastlane update -y -file "$T/bad/$B" > "$T/out" 2>&1; [ $? = 1 ] && grep -q "not signed by" "$T/out"; ok $? "another key: $(tail -1 "$T/out")"
+  openssl dgst -sha256 -sign "$T/key" "$T/bad/SHA256SUMS" | openssl base64 -A > "$T/bad/SHA256SUMS.sig"
+fi
+fastlane update -y -file "$T/bad/$B" > "$T/out" 2>&1; [ $? = 1 ] && grep -q "is back in place" "$T/out"; ok $? "$(tail -1 "$T/out")"
 stable "$V"; ok $? "$V runs"
 
 echo "### back to v1.2.0, which cannot read separate secrets"

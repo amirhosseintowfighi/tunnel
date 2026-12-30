@@ -162,12 +162,14 @@ jobs:
           sudo rm -f /usr/local/bin/fastlane
           for m in vxlan ip_gre sit ip6_gre; do sudo modprobe $m || echo "::warning::no kernel module $m"; done
       - name: Install, update, roll back, terminal, uninstall
-        run: sudo lane/test/install.sh dist/fastlane-*.tar.gz
+        run: sudo env "PATH=$PATH" lane/test/install.sh dist/fastlane-*.tar.gz
       - name: End-to-end tests
         working-directory: lane
         run: |
           (cd ../dist && sha256sum fastlane-*.tar.gz > SHA256SUMS)
-          sudo sh install.sh ../dist/fastlane-*.tar.gz
+          # not signed yet: only a release is
+          perl -0pe "s/^KEY='[^']*'/KEY=''/m" install.sh > ../dist/unsigned.sh
+          sudo sh ../dist/unsigned.sh ../dist/fastlane-*.tar.gz
           sudo fastlane addon fetch
           go build -o out/wanlink ./test/wanlink
           sudo env "PATH=$PATH" "WANLINK=$PWD/out/wanlink" BIN=/usr/local/bin/fastlane test/run.sh -o out/e2e

@@ -100,7 +100,7 @@ curl -fsSL https://github.com/amirhosseintowfighi/tunnel/releases/latest/downloa
 ```
 The installer:
 * detects amd64 or arm64;
-* downloads the matching package and **verifies its SHA-256 checksum**, and its signature once releases are signed;
+* downloads the matching package and **verifies its SHA-256 checksum**, and, from v1.3.0 on, its signature;
 * installs:
   * `/usr/local/bin/fastlane`;
   * the bundled tunnel programs, in `/usr/local/lib/fastlane/bin/`;

@@ -103,7 +103,7 @@ curl -fsSL https://github.com/amirhosseintowfighi/tunnel/releases/latest/downloa
 ```
 نصب‌کننده:
 * معماری (amd64 یا arm64) را تشخیص می‌دهد؛
-* بسته‌ی مناسب را دانلود می‌کند و **SHA-256 آن را بررسی می‌کند**، و وقتی ریلیزها امضا شوند امضا را هم؛
+* بسته‌ی مناسب را دانلود می‌کند و **SHA-256 آن را بررسی می‌کند**، و از v1.3.0 به بعد امضا را هم؛
 * این‌ها را نصب می‌کند:
   * `/usr/local/bin/fastlane`؛
   * برنامه‌های تانل همراه، در `/usr/local/lib/fastlane/bin/`؛

@@ -7,7 +7,10 @@ REPO=amirhosseintowfighi/tunnel
 # the newest release is asked for.
 DEFAULT=
 # The key releases are signed with (scripts/release-key.sh puts it here).
-KEY=''
+KEY='-----BEGIN PUBLIC KEY-----
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEFLOU5LcVjmni2S4w6SVQ8YSvd0hf
+2/jZ1tj231RiCe1ByMPZH87UW3p2Mxo1PvAstDBiTl7LdDeTEzKcw8/sig==
+-----END PUBLIC KEY-----'
 
 BIN=${FASTLANE_BIN:-/usr/local/bin}
 LIB=${FASTLANE_LIB:-/usr/local/lib/fastlane/bin}

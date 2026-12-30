@@ -99,6 +99,9 @@ doctor و حذف. **گیت‌هاب ساختگی بود:** یک وب‌سرور 
 در preflight ایستاد، چون کلید امضا وجود ندارد. ریلیز خالی latest شد و `releases/latest/download/install.sh` پاسخ ۴۰۴ داد (دیده شد با curl).
 مرحلهٔ `hold` برای جلوگیری از تکرار اضافه شد: با `gh` ساختگی در سه حالت امتحان شد؛ روی گیت‌هاب **اجرا نشد**.
 
+۲۰۲۶-۱۲-۳۰، کلید عمومی مالک در `release.pub` و `install.sh` قرار گرفت. نصب روی systemd واقعی (amd64، محلی): ۵۱ از ۵۱، شامل رد بستهٔ بدون امضا و
+بستهٔ امضاشده با کلید دیگر، هم در نصاب و هم در `fastlane update`.
+
 فاز ۲:
 
 [اجرای 52156928264](https://github.com/amirhosseintowfighi/tunnel/actions/runs/52156928264)، کامیت `f1afeba`، ‏amd64 و arm64: checks (با race، govulncheck و fuzz)، build، نصب ۳۹/۳۹، و هر ۱۳ تست

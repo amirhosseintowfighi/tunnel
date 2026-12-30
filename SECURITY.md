@@ -20,7 +20,7 @@ Releases with a `SHA256SUMS.sig` are signed with the key in `lane/internal/updat
 ```bash
 openssl base64 -d -A -in SHA256SUMS.sig -out sig && openssl dgst -sha256 -verify release.pub -signature sig SHA256SUMS
 ```
-While that file holds no key, releases are not signed and the checksum is all there is.
+Releases before v1.3.0 are not signed; the checksum is all they have.
 
 ## What to expect
 What FastLane protects against, and what not: [docs/en/threat-model.md](docs/en/threat-model.md). In short:

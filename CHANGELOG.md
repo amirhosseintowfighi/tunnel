@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+- **Servers over SSH** (page Servers): add a server with its address and, once, its root password; then prepare it,
+  install or update FastLane, measure it, watch it and change its address. You confirm the host key first. The work goes
+  on when SSH is cut, and a server that cannot download a release gets it from the panel. The signature is checked on
+  the server.
+
 ### Security
 - A webhook must be `https://` (`http://` only for the server itself), also after a redirect. One that was set before goes
   on, with a warning in the log. Downloads of `fastlane update` follow redirects to `https://` only.

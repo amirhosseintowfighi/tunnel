@@ -285,6 +285,9 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--focus);outline-o
   .figs b{font-size:18px}
 }
 .srvcard{grid-template-columns:minmax(0,1fr) auto}
+.srvcard .wide{grid-column:1/-1;margin:8px 0 0}
+.fltask{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px}.fltask .msg{flex-basis:100%;margin:0}
+.flhead{margin:28px 0 20px;padding:18px 26px;display:flex;align-items:center;gap:14px 20px;flex-wrap:wrap}.flhead:first-child{margin-top:0}.flhead h2{margin:0;font-size:21px;font-weight:600}.flhead p{margin:2px 0 0;max-width:62ch}.flhead .acts{margin-inline-start:auto}
 .srvcard .kv{grid-column:1/-1;margin:14px 0 0;padding-top:16px;border-top:1px solid var(--line);display:flex;flex-wrap:wrap;gap:8px 34px}
 .srvcard .kv div{display:flex;gap:10px}
 .srvcard .kv dd{text-align:start}

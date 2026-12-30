@@ -43,6 +43,7 @@ type Server struct {
 	audit    *auditLog
 	bot      *tgBot
 	remotes  remotes
+	fleet    fleetState
 	inner    func(http.ResponseWriter, *http.Request, who) // the API as an account, after sign-in
 }
 
@@ -153,7 +154,7 @@ func (s *Server) tokenScope(r *http.Request) (string, string, bool) {
 // tokenAllowed: what a token with scope may do. No token reaches the
 // panel's own settings, backups, tokens, notifications or updates.
 func tokenAllowed(scope, method, path string) bool {
-	for _, p := range []string{"/api/settings", "/api/backup", "/api/tokens", "/api/telegram", "/api/update", "/api/system", "/api/logout", "/api/users", "/api/me", "/api/audit", "/api/servers", "/api/term"} {
+	for _, p := range []string{"/api/settings", "/api/backup", "/api/tokens", "/api/telegram", "/api/update", "/api/system", "/api/logout", "/api/users", "/api/me", "/api/audit", "/api/servers", "/api/fleet", "/api/term"} {
 		if strings.HasPrefix(path, p) {
 			return false
 		}
@@ -247,6 +248,9 @@ func (s *Server) Handler() http.Handler {
 
 	// the panel may live under a secret path
 	h := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.fleet.serveBlob(w, r) {
+			return
+		}
 		base := strings.TrimRight(s.panelCfg().Path, "/")
 		if base == "" {
 			root.ServeHTTP(w, r)
@@ -466,6 +470,7 @@ func (s *Server) Serve(ctx context.Context) error {
 		if p.Domain != "" {
 			tc.GetCertificate = s.acmeCerts(ctx, p, &cert)
 		}
+		tc.GetCertificate = s.fleet.certFor(tc.GetCertificate)
 		srv.TLSConfig = tc
 		err = srv.Serve(newSniffListener(l, tc))
 		if errors.Is(err, http.ErrServerClosed) {

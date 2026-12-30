@@ -133,6 +133,7 @@ func (s *Server) startBot() {
 	go s.bot.loop(s.M.context())
 	go s.backupLoop(s.M.context())
 	go s.remoteLoop(s.M.context())
+	go s.fleetLoop(s.M.context())
 }
 
 func (b *tgBot) loop(ctx context.Context) {

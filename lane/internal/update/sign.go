@@ -22,6 +22,14 @@ var releasePub string
 // releases without its signature.
 func Signed() bool { return strings.Contains(releasePub, "BEGIN PUBLIC KEY") }
 
+// Key is the public key of the releases (PEM), or empty.
+func Key() string {
+	if !Signed() {
+		return ""
+	}
+	return releasePub
+}
+
 // Verify checks the signature of a SHA256SUMS file: base64 of an ASN.1 ECDSA
 // signature over its SHA-256, as "cosign sign-blob" and "openssl dgst -sign" make.
 func Verify(sums, sig []byte) error {

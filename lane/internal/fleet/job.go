@@ -15,6 +15,9 @@ import (
 // Base is where our files are on a server (tests change it).
 var Base = "/var/lib/fastlane-fleet"
 
+// Bin is where FastLane is (tests change it).
+var Bin = "/usr/local/bin/fastlane"
+
 // Job is a script that runs on a server by itself.
 type Job struct {
 	ID    string

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/netip"
 	"regexp"
 	"strconv"
 	"strings"
@@ -22,8 +23,11 @@ type Release struct {
 
 var versionRe = regexp.MustCompile(`^v\d{1,4}\.\d{1,4}\.\d{1,4}(-rc\.\d{1,4})?$`)
 
+// ValidVersion says whether v is the name of a release.
+func ValidVersion(v string) bool { return versionRe.MatchString(v) }
+
 func (r Release) check() error {
-	if !versionRe.MatchString(r.Version) {
+	if !ValidVersion(r.Version) {
 		return errors.New("a version looks like v1.3.0")
 	}
 	if !strings.Contains(r.Key, "BEGIN PUBLIC KEY") || strings.Contains(r.Key, "'") {
@@ -53,16 +57,17 @@ genuine(){ signed && hash_ok "$F" && hash_ok install.sh; }
 `
 }
 
-// fetch downloads on the server itself. $3 is the address of the release, or
-// with $4 (a certificate) the one-time address of the archive on the panel.
+// fetch downloads on the server itself. $3 is the address of the release. URL,
+// TO and CERT are set instead when the panel hands out the archive.
 const fetchBody = `
 genuine && { echo "$V is here already"; exit 0; }
 get(){ curl -fsS -L --proto '=https' --proto-redir '=https' --max-redirs 5 --connect-timeout 20 --speed-limit 1024 --speed-time 60 --retry 4 --retry-delay 3 --max-filesize "$3" -o "$2.part" "$1" && mv "$2.part" "$2"; }
 command -v curl > /dev/null || { echo "curl is missing: run the check first"; exit 1; }
-if [ $# -gt 3 ]; then
-  printf '%s\n' "$4" > panel.pem
+if [ -n "${URL-}" ]; then
+  printf '%s\n' "$CERT" > panel.pem
   echo "getting $F from the panel"
-  curl -fsS --proto '=https' --cacert panel.pem --connect-timeout 20 --speed-limit 1024 --speed-time 60 --max-filesize 536870912 -o "$F.part" "$3"; mv "$F.part" "$F"
+  printf 'url = "%s"\nresolve = "%s"\n' "$URL" "$TO" | curl -K - -fsS --noproxy '*' --proto '=https' --cacert panel.pem --connect-timeout 10 --speed-limit 1024 --speed-time 60 --max-filesize 536870912 -o "$F.part"
+  mv "$F.part" "$F"
 else
   for f in SHA256SUMS SHA256SUMS.sig install.sh; do get "$3/$V/$f" "$f" 1048576; done
   signed || { echo "SHA256SUMS is not signed by the FastLane release key"; exit 1; }
@@ -74,12 +79,12 @@ echo "$V: signature and checksums ok"`
 const installBody = `
 genuine || { echo "the files are not those of the release"; exit 1; }
 umask 022
-B=/usr/local/bin/fastlane
-if [ -x $B ] && [ "$($B version)" = "fastlane $V" ]; then echo "$V is installed already"; exit 0; fi
-if [ -x $B ] && $B update -h 2>&1 | grep -q -- -file; then $B update -y -file "$D/$F"
-elif [ -x $B ]; then $B update -y -version "$V"
+B=$3; export FASTLANE_BIN="${B%/*}"
+if [ -x "$B" ] && [ "$("$B" version)" = "fastlane $V" ]; then echo "$V is installed already"; exit 0; fi
+if [ -x "$B" ] && "$B" update -h 2>&1 | grep -q -- -file; then "$B" update -y -file "$D/$F"
+elif [ -x "$B" ]; then "$B" update -y -version "$V"
 else sh ./install.sh "./$F"; fi
-[ "$($B version)" = "fastlane $V" ] || { echo "$V did not stay: $($B version) runs"; exit 1; }
+[ "$("$B" version)" = "fastlane $V" ] || { echo "$V did not stay: $("$B" version) runs"; exit 1; }
 echo "installed $V"
 find "$1/files" -mindepth 1 -maxdepth 1 -type d ! -name "$V" -exec rm -rf -- {} +`
 
@@ -134,17 +139,40 @@ func Fetch(ctx context.Context, r Runner, seen func(string), rel Release) error 
 	return err
 }
 
-// FetchFrom lets it get the archive from the panel: url works once, cert is what
-// the panel's certificate is checked with. The small files must be there.
-func FetchFrom(ctx context.Context, r Runner, seen func(string), rel Release, url, cert string) error {
+// Handout is where the panel gives out one file, once.
+type Handout struct {
+	Name string // that its certificate is for
+	Addr netip.AddrPort
+	Path string
+	Cert string // the certificate (PEM), the only one that is accepted
+}
+
+// FetchFrom lets the server get the archive from the panel. The small files must
+// be there. The address is a secret for as long as it works, so it is written
+// into the script and not among the arguments, which every user can see.
+func FetchFrom(ctx context.Context, r Runner, seen func(string), rel Release, h Handout) error {
 	if err := rel.check(); err != nil {
 		return err
 	}
-	if !strings.HasPrefix(url, "https://") {
-		return errors.New("the panel is not on https")
+	if !nameRe.MatchString(h.Name) || !nameRe.MatchString(strings.ReplaceAll(h.Path, "/", "")) {
+		return errors.New("bad address")
 	}
-	_, err := Do(ctx, r, seen, rel.common()+fetchBody, Base, rel.Version, url, cert)
+	port, ip := strconv.Itoa(int(h.Addr.Port())), h.Addr.Addr().Unmap().String()
+	if h.Addr.Addr().Unmap().Is6() {
+		ip = "[" + ip + "]"
+	}
+	set := "URL=" + quote("https://"+h.Name+":"+port+h.Path) + " TO=" + quote(h.Name+":"+port+":"+ip) + "\nCERT=" + quote(strings.TrimSpace(h.Cert)) + "\n"
+	_, err := Do(ctx, r, seen, set+rel.common()+fetchBody, Base, rel.Version, rel.Base)
 	return err
+}
+
+// Seen asks the server from which address we come to it.
+func Seen(ctx context.Context, r Runner) (netip.Addr, error) {
+	out, err := Call(ctx, r, `echo "${SSH_CLIENT%% *}"`, nil, nil)
+	if err != nil {
+		return netip.Addr{}, err
+	}
+	return netip.ParseAddr(strings.TrimSpace(string(out)))
 }
 
 // Install installs the release that was fetched, or updates to it; a version
@@ -153,7 +181,7 @@ func Install(ctx context.Context, r Runner, seen func(string), rel Release) erro
 	if err := rel.check(); err != nil {
 		return err
 	}
-	_, err := Do(ctx, r, seen, rel.common()+installBody, Base, rel.Version)
+	_, err := Do(ctx, r, seen, rel.common()+installBody, Base, rel.Version, Bin)
 	return err
 }
 
@@ -169,6 +197,8 @@ func Arch(ctx context.Context, r Runner) (string, error) {
 	}
 	return a, nil
 }
+
+var nameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]{0,120}$`)
 
 var fileRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,100}$`)
 

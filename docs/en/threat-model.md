@@ -24,7 +24,10 @@ As of phase 3, 2026-12-27. This describes the code as it is, not a goal. Identif
 | a panel administrator, or a stolen session | whatever the panel can | viewer role, token scopes, activity log | the terminal can be turned on only on the server and asks for the password and a fresh code. An administrator still controls the traffic |
 | a local user of the server | read files and the process list | mode 0600 | the service is root, in a confined unit; khaymali gets its key in the environment, which only root can read |
 | someone with a backup | read the file | always AES-GCM with scrypt | weak passwords; plain backups downloaded before phase 1 |
-| the supply chain | swap a release, an Action or a helper program | SHA256SUMS; ECDSA signature with the key inside the program; pinned checksums of add-ons, checked before every start; pinned Actions | Releases before v1.3.0 are not signed. The first installation trusts install.sh itself |
+| the supply chain | swap a release, an Action or a helper program | SHA256SUMS; ECDSA signature with the key inside the program; pinned checksums of add-ons, checked before every start; pinned Actions | releases before v1.3.0 are not signed. The first installation trusts install.sh itself |
+| someone between the panel and an SSH server | take the root password, run commands | the host key is shown before anything else, then pinned; the password is sent once and only after that; a change of address checks host key and machine id | an administrator who does not compare it |
+| an SSH server that was broken into | send the panel hostile output | output is limited, has no control characters and is only shown as text; no file comes from the server | the status it reports may be a lie |
+| root on the panel's server | the panel's SSH key | encrypted in the config; the API never gives out the private key and runs only a few fixed tasks and signed releases; tokens and viewers have no access | **root on the panel's server is root on every server added over SSH** |
 | someone between two FastLane panels | MITM at the first connection | the fingerprint is shown before a token is sent, then pinned | an administrator who does not compare it |
 
 ## Secrets: what the encryption does and does not do

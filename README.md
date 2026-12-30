@@ -405,6 +405,16 @@ From v1.1.0 the panel is new: Persian and English, dark and light, and it works 
 * **Servers** (from v1.1.0): watch your other FastLane panels from this one. Add each with its address and a
   read-only API token; you see reachability, healthy exits, ports, traffic, CPU and memory, and the version,
   and get an alert when a server stops answering. The certificate seen when a server is added is pinned.
+* **Managed over SSH** (on the Servers page, not released yet): add a server abroad with its IP or domain and, once, its
+  root password (or a key that you put there yourself). The panel shows the fingerprint of the host key and sends no
+  password and no command until you confirm it; the password is not stored. Then: check and prepare, install and update
+  FastLane, measure, a status every minute, and **change address**, which first makes sure that it is the same server and
+  then points its exits to the new address.
+  * The work runs on the server itself and goes on when SSH is cut.
+  * The server downloads the release by itself. If it cannot, the panel does and hands it over: from a one-time address
+    on the panel's port, or else in pieces over SSH. Whichever way it came, the server checks signature and checksum.
+  * This key is root on those servers: keep the panel behind a strong password and two-step sign-in. An invite is still
+    made on the server (`sudo fastlane setup`).
 * **Commands:** the useful shell commands, ready to copy.
 * **Settings:**
   * tunnel selection: speed tests on/off, daily budget, intervals, switch threshold, strategy;

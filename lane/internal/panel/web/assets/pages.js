@@ -913,7 +913,7 @@ document.addEventListener('click', e => { const b = e.target.closest('[data-copy
 const Servers = {
   list: null,
   enter() { Servers.load(); clearInterval(Servers.iv); Servers.iv = setInterval(() => { if (S.page !== 'servers') return clearInterval(Servers.iv); if (S.live) Servers.load(); }, 10000); },
-  async load() { try { Servers.list = await api('servers'); if (S.page === 'servers') paint(true); } catch (e) {} },
+  async load() { try { [Servers.list] = await Promise.all([api('servers'), Fleet.load()]); if (S.page === 'servers') paint(true); } catch (e) {} },
   card(v) {
     const dot = !v.checked ? '' : !v.ok ? 'bad' : v.exits_up < v.exits ? 'warn' : 'ok';
     const state = !v.checked ? t('srv_checking') : !v.ok ? t('srv_unreach') : v.exits_up < v.exits ? t('srv_some_down') : t('h_ok');
@@ -935,10 +935,12 @@ const Servers = {
     const l = Servers.list;
     const h = head(t('servers'), t('servers_sub'), `<button class="btn pri" id="addSrv">${icon('plus')}${t('add_server')}</button>`);
     if (!l) return h + `<div class="panel empty">${t('loading')}</div>`;
-    if (!l.length) return h + `<div class="panel empty">${art('servers')}<h3>${t('srv_none_title')}</h3><div>${t('srv_none')}</div><button class="btn pri" id="addSrv2">${icon('plus')}${t('add_server')}</button></div>`;
-    return h + `<div class="exits">${l.map(Servers.card).join('')}</div>`;
+    if (!l.length && Fleet.data?.servers.length) return h + Fleet.html();
+    if (!l.length) return h + `<div class="panel empty">${art('servers')}<h3>${t('srv_none_title')}</h3><div>${t('srv_none')}</div><button class="btn pri" id="addSrv2">${icon('plus')}${t('add_server')}</button><p>${t('fl_none')}</p><button class="btn" id="addFl">${icon('plus')}${t('fl_add')}</button></div>`;
+    return h + `<div class="exits">${l.map(Servers.card).join('')}</div>` + Fleet.html();
   },
   bind(root) {
+    Fleet.bind(root);
     $$('#addSrv,#addSrv2', root).forEach(b => b.onclick = Servers.add);
     $$('[data-srm]', root).forEach(b => b.onclick = async () => { if (await confirmBox(`${t('remove')}: ${b.dataset.srm}`, t('remove'), true)) { await post('servers/remove', { name: b.dataset.srm }).catch(e => toast(e.message, true)); Servers.load(); } });
   },

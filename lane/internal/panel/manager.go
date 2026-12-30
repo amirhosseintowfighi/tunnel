@@ -355,6 +355,11 @@ func clonePanel(p config.Panel) config.Panel {
 		t.Users = slices.Clone(t.Users)
 		p.Telegram = &t
 	}
+	if p.Fleet != nil {
+		f := *p.Fleet
+		f.Hosts = slices.Clone(f.Hosts)
+		p.Fleet = &f
+	}
 	if p.Webhook != nil {
 		w := *p.Webhook
 		p.Webhook = &w

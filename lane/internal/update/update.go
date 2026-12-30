@@ -57,8 +57,62 @@ func Docs(dir, doc string) error {
 }
 
 // Asset is the tarball name of version for this CPU.
-func Asset(version string) string {
-	return fmt.Sprintf("fastlane-%s-linux-%s.tar.gz", version, runtime.GOARCH)
+func Asset(version string) string { return AssetFor(version, runtime.GOARCH) }
+
+// AssetFor is the same for another CPU.
+func AssetFor(version, arch string) string {
+	return fmt.Sprintf("fastlane-%s-linux-%s.tar.gz", version, arch)
+}
+
+// Mirror downloads what another server needs to install version, checks it and
+// puts it in dir. What is there and right is not downloaded again.
+func Mirror(ctx context.Context, c *http.Client, version, arch, dir string) ([]string, error) {
+	if !Signed() {
+		return nil, errors.New("this build knows no release key")
+	}
+	name := AssetFor(version, arch)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	have := func(n string) []byte { b, _ := os.ReadFile(filepath.Join(dir, n)); return b }
+	fetch := func(n string, max int64, ok func([]byte) error) ([]byte, error) {
+		b, err := get(ctx, c, Base+"/"+version+"/"+n, max)
+		if err == nil {
+			err = ok(b)
+		}
+		if err == nil {
+			err = fsafe.Write(filepath.Join(dir, n), b, 0o600)
+		}
+		return b, err
+	}
+	sums := have("SHA256SUMS")
+	if _, err := Sum(sums, name); err != nil || Verify(sums, have("SHA256SUMS.sig")) != nil {
+		if sums, err = fetch("SHA256SUMS", 1<<20, func([]byte) error { return nil }); err != nil {
+			return nil, err
+		}
+		if _, err = fetch("SHA256SUMS.sig", 1<<16, func(b []byte) error { return Verify(sums, b) }); err != nil {
+			return nil, err
+		}
+	}
+	for n, max := range map[string]int64{"install.sh": 1 << 20, name: 512 << 20} {
+		want, err := Sum(sums, n)
+		if err != nil {
+			return nil, err
+		}
+		ok := func(b []byte) error {
+			if got := sha256.Sum256(b); hex.EncodeToString(got[:]) != want {
+				return fmt.Errorf("%s: checksum mismatch", n)
+			}
+			return nil
+		}
+		if ok(have(n)) == nil {
+			continue
+		}
+		if _, err := fetch(n, max, ok); err != nil {
+			return nil, err
+		}
+	}
+	return []string{"SHA256SUMS", "SHA256SUMS.sig", "install.sh", name}, nil
 }
 
 func get(ctx context.Context, c *http.Client, url string, max int64) ([]byte, error) {

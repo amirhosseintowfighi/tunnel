@@ -443,7 +443,7 @@ func viewerAllowed(method, path string) bool {
 	if method != http.MethodGet {
 		return false
 	}
-	for _, p := range []string{"/api/backup", "/api/tokens", "/api/settings/webhook", "/api/telegram", "/api/audit", "/api/users", "/api/settings/panel", "/api/servers"} {
+	for _, p := range []string{"/api/backup", "/api/tokens", "/api/settings/webhook", "/api/telegram", "/api/audit", "/api/users", "/api/settings/panel", "/api/servers", "/api/fleet"} {
 		if strings.HasPrefix(path, p) {
 			return false
 		}

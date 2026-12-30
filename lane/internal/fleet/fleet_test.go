@@ -4,13 +4,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/ecdsa"
-	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
-	"encoding/binary"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -21,118 +19,12 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
-	"golang.org/x/crypto/ssh"
+	"lane/internal/fleet/fleettest"
 )
-
-// server is an SSH server that really runs the commands, here, and can cut the
-// connection: before the command, after it, or in the middle of its input.
-type server struct {
-	addr, line string // where, and its host key
-	password   string
-	keys       sync.Map // accepted keys (fingerprints)
-	cut        func(n int64) string
-	calls      atomic.Int64
-	home       string
-}
-
-func newServer(t *testing.T) *server {
-	t.Helper()
-	_, priv, _ := ed25519.GenerateKey(rand.Reader)
-	sg, _ := ssh.NewSignerFromKey(priv)
-	s := &server{password: "root-pass", home: t.TempDir(), line: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(sg.PublicKey())))}
-	cfg := &ssh.ServerConfig{
-		PasswordCallback: func(_ ssh.ConnMetadata, p []byte) (*ssh.Permissions, error) {
-			if string(p) != s.password {
-				return nil, errors.New("no")
-			}
-			return nil, nil
-		},
-		PublicKeyCallback: func(_ ssh.ConnMetadata, k ssh.PublicKey) (*ssh.Permissions, error) {
-			b, _ := os.ReadFile(filepath.Join(s.home, ".ssh/authorized_keys"))
-			for len(b) > 0 {
-				p, _, _, rest, err := ssh.ParseAuthorizedKey(b)
-				if err != nil {
-					break
-				}
-				if bytes.Equal(p.Marshal(), k.Marshal()) {
-					return nil, nil
-				}
-				b = rest
-			}
-			return nil, errors.New("no")
-		}}
-	cfg.AddHostKey(sg)
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { l.Close() })
-	s.addr = l.Addr().String()
-	go func() {
-		for {
-			c, err := l.Accept()
-			if err != nil {
-				return
-			}
-			go s.serve(c, cfg)
-		}
-	}()
-	return s
-}
-
-func (s *server) serve(raw net.Conn, cfg *ssh.ServerConfig) {
-	defer raw.Close()
-	sc, chans, reqs, err := ssh.NewServerConn(raw, cfg)
-	if err != nil {
-		return
-	}
-	defer sc.Close()
-	go ssh.DiscardRequests(reqs)
-	for nc := range chans {
-		ch, rq, err := nc.Accept()
-		if err != nil {
-			return
-		}
-		for r := range rq {
-			if r.Type != "exec" {
-				r.Reply(false, nil)
-				continue
-			}
-			r.Reply(true, nil)
-			n, how := s.calls.Add(1), ""
-			if s.cut != nil {
-				how = s.cut(n)
-			}
-			if how == "before" {
-				return
-			}
-			cmd := exec.Command("/bin/sh", "-c", string(r.Payload[4:]))
-			cmd.Env = append(os.Environ(), "HOME="+s.home)
-			cmd.Stdin, cmd.Stdout, cmd.Stderr = ch, ch, ch.Stderr()
-			if how == "input" { // half of it arrives, then the end of the file
-				b := make([]byte, 100)
-				k, _ := ch.Read(b)
-				cmd.Stdin = bytes.NewReader(b[:k/2])
-			}
-			err := cmd.Run()
-			if how != "" {
-				return
-			}
-			code := 0
-			if e := (*exec.ExitError)(nil); errors.As(err, &e) {
-				code = e.ExitCode()
-			}
-			ch.SendRequest("exit-status", false, binary.BigEndian.AppendUint32(nil, uint32(code)))
-			ch.Close()
-		}
-	}
-}
 
 func fast(t *testing.T) {
 	a, b, c, d := Base, pollEvery, pauses, chunk
@@ -140,17 +32,14 @@ func fast(t *testing.T) {
 	t.Cleanup(func() { Base, pollEvery, pauses, chunk = a, b, c, d })
 }
 
-func enrolled(t *testing.T) (*server, Host) {
+func enrolled(t *testing.T) (*fleettest.Server, Host) {
 	fast(t)
-	s := newServer(t)
+	s := fleettest.New(t)
 	key, err := NewKey()
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := Host{Addr: s.addr, User: "root", HostKey: s.line, Key: key}
-	if os.Geteuid() != 0 {
-		t.Skip("needs root, as on a real server")
-	}
+	h := Host{Addr: s.Addr, User: "root", HostKey: s.Line, Key: key}
 	if err := Enroll(t.Context(), h, "root-pass"); err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +48,7 @@ func enrolled(t *testing.T) (*server, Host) {
 
 func TestEnroll(t *testing.T) {
 	s, h := enrolled(t)
-	auth := filepath.Join(s.home, ".ssh/authorized_keys")
+	auth := filepath.Join(s.Home, ".ssh/authorized_keys")
 	b, _ := os.ReadFile(auth)
 	if st, _ := os.Stat(auth); st.Mode().Perm() != 0o600 || !strings.HasPrefix(string(b), "restrict ssh-ed25519 ") {
 		t.Fatalf("%v %q", st.Mode(), b)
@@ -188,25 +77,25 @@ func TestEnroll(t *testing.T) {
 
 func TestHostKey(t *testing.T) {
 	s, h := enrolled(t)
-	line, err := Scan(t.Context(), s.addr)
-	if err != nil || line != s.line {
+	line, err := Scan(t.Context(), s.Addr)
+	if err != nil || line != s.Line {
 		t.Fatalf("%q %v", line, err)
 	}
 	fp, _ := Fingerprint(line)
-	other := newServer(t)
+	other := fleettest.New(t)
 	for typed, ok := range map[string]bool{fp: true, " " + fp + "\n": true, line: true, line + " root@x": true, "1.2.3.4 " + line: true,
-		"[1.2.3.4]:2222 " + other.line + "\n1.2.3.4 " + line: true, other.line: false, "": false, "SHA256:": false, "@revoked 1.2.3.4 " + line: false} {
+		"[1.2.3.4]:2222 " + other.Line + "\n1.2.3.4 " + line: true, other.Line: false, "": false, "SHA256:": false, "@revoked 1.2.3.4 " + line: false} {
 		if SameKey(typed, line) != ok {
 			t.Errorf("%q", typed)
 		}
 	}
 	// another server at the address: neither the password nor a command reaches it
-	h.Addr = other.addr
-	n := other.calls.Load()
+	h.Addr = other.Addr
+	n := other.Calls.Load()
 	if err := Enroll(t.Context(), h, "root-pass"); !errors.Is(err, ErrHostKey) {
 		t.Fatal(err)
 	}
-	if _, err := Call(t.Context(), h, "true", nil, nil); !errors.Is(err, ErrHostKey) || other.calls.Load() != n {
+	if _, err := Call(t.Context(), h, "true", nil, nil); !errors.Is(err, ErrHostKey) || other.Calls.Load() != n {
 		t.Fatal(err)
 	}
 	if _, err := Scan(t.Context(), "127.0.0.1:1"); err == nil {
@@ -231,7 +120,7 @@ func TestJobOverABadConnection(t *testing.T) {
 	s, h := enrolled(t)
 	mark := filepath.Join(t.TempDir(), "runs")
 	how := []string{"input", "after", "before", ""}
-	s.cut = func(n int64) string { return how[n%4] }
+	s.Cut = func(n int64) string { return how[n%4] }
 	var last string
 	j, err := Do(t.Context(), h, func(l string) { last = l }, `echo one; sleep 0.3; echo "$1"; echo x >> "$2"; printf '\033[31mred\033[0m\n'`, "two words", mark)
 	if err != nil || j.Log != "one\ntwo words\nred\n" || last != j.Log {
@@ -240,19 +129,19 @@ func TestJobOverABadConnection(t *testing.T) {
 	if b, _ := os.ReadFile(mark); string(b) != "x\n" {
 		t.Fatalf("ran %d times", len(b)/2)
 	}
-	s.cut = nil
+	s.Cut = nil
 	if j, err = Do(t.Context(), h, nil, `echo no space; exit 4`); err == nil || err.Error() != "no space" || j.Code != 4 {
 		t.Fatalf("%+v %v", j, err)
 	}
 	// the same id again: not run again
-	n := s.calls.Load()
+	n := s.Calls.Load()
 	for range 3 {
 		if _, err := Start(t.Context(), h, "sameid", `echo x >> "$1"`, mark+"2"); err != nil {
 			t.Fatal(err)
 		}
 	}
 	time.Sleep(300 * time.Millisecond)
-	if b, _ := os.ReadFile(mark + "2"); string(b) != "x\n" || s.calls.Load() != n+3 {
+	if b, _ := os.ReadFile(mark + "2"); string(b) != "x\n" || s.Calls.Load() != n+3 {
 		t.Fatalf("%q", b)
 	}
 }
@@ -289,7 +178,7 @@ func TestUploadGoesOn(t *testing.T) {
 	data := make([]byte, 95001)
 	rand.Read(data)
 	how := []string{"", "input", "after", "", "before"}
-	s.cut = func(n int64) string { return how[n%5] }
+	s.Cut = func(n int64) string { return how[n%5] }
 	// stopped in the middle
 	ctx, cancel := context.WithCancel(t.Context())
 	err := Upload(ctx, h, "v1.2.3", "f.bin", bytes.NewReader(data), int64(len(data)), func(n int64) {
@@ -322,7 +211,7 @@ func TestUploadGoesOn(t *testing.T) {
 func release(t *testing.T, version string) (Release, map[string][]byte) {
 	k, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	der, _ := x509.MarshalPKIXPublicKey(&k.PublicKey)
-	f := map[string][]byte{fmt.Sprintf("fastlane-%s-linux-%s.tar.gz", version, runtime.GOARCH): []byte("the archive"), "install.sh": []byte("echo installing $1\n")}
+	f := map[string][]byte{fmt.Sprintf("fastlane-%s-linux-%s.tar.gz", version, runtime.GOARCH): []byte("the archive"), "install.sh": []byte("echo installing $1; printf '#!/bin/sh\\necho fastlane v9.9.9\\n' > \"$FASTLANE_BIN/fastlane\"; chmod 755 \"$FASTLANE_BIN/fastlane\"\n")}
 	var sums string
 	for n, b := range f {
 		sums += fmt.Sprintf("%x  %s\n", sha256.Sum256(b), n)
@@ -373,6 +262,34 @@ func TestOnlyGenuineReleases(t *testing.T) {
 	}
 }
 
+func TestInstall(t *testing.T) {
+	_, h := enrolled(t)
+	old := Bin
+	Bin = filepath.Join(t.TempDir(), "fastlane")
+	defer func() { Bin = old }()
+	rel, files := release(t, "v9.9.9")
+	put := func() {
+		for n, b := range files {
+			if err := Upload(t.Context(), h, rel.Version, n, bytes.NewReader(b), int64(len(b)), nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	put()
+	for i, want := range []string{"installing ./fastlane-v9.9.9", "installed already"} {
+		var log string
+		if err := Install(t.Context(), h, func(l string) { log = l }, rel); err != nil || !strings.Contains(log, want) {
+			t.Fatalf("%d: %q %v", i, log, err)
+		}
+	}
+	// an update goes through the program that is there; one that does not stay is an error
+	os.WriteFile(Bin, []byte("#!/bin/sh\ncase \"$1 $2\" in version*) echo fastlane v1.0.0;; 'update -h') echo '  -file x';; *) echo \"asked: $*\";; esac\n"), 0o755)
+	var log string
+	if err := Install(t.Context(), h, func(l string) { log = l }, rel); err == nil || !strings.Contains(err.Error(), "did not stay") || !strings.Contains(log, "asked: update -y -file "+Base) {
+		t.Fatalf("%q %v", log, err)
+	}
+}
+
 func TestStatusAndMeasure(t *testing.T) {
 	_, h := enrolled(t)
 	s, err := ReadStatus(t.Context(), h)
@@ -409,7 +326,7 @@ func TestMoved(t *testing.T) {
 	if _, err := Moved(t.Context(), h, h.Addr, ""); err == nil {
 		t.Fatal("no known id")
 	}
-	if n, err := Moved(t.Context(), h, newServer(t).addr, me); !errors.Is(err, ErrHostKey) || n.Addr != h.Addr {
+	if n, err := Moved(t.Context(), h, fleettest.New(t).Addr, me); !errors.Is(err, ErrHostKey) || n.Addr != h.Addr {
 		t.Fatal(err)
 	}
 }

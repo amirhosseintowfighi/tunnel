@@ -206,6 +206,21 @@ type Remote struct {
 	Pin   string `json:"pin,omitempty"` // sha256 of its certificate, seen when added
 }
 
+// Fleet is the servers that the panel installs and updates over SSH.
+type Fleet struct {
+	Key   string      `json:"key" secret:"1"` // the panel's private SSH key, made for this alone
+	Hosts []FleetHost `json:"hosts,omitempty"`
+}
+
+// FleetHost is one of them. There is no password: it was used once, if at all.
+type FleetHost struct {
+	Name    string `json:"name"`
+	Addr    string `json:"addr"` // host:port
+	User    string `json:"user"`
+	Known   string `json:"known"`   // its public host key, confirmed by the admin
+	Machine string `json:"machine"` // its /etc/machine-id
+}
+
 // TGUser is a Telegram account paired with the bot.
 type TGUser struct {
 	ID     int64  `json:"id"`
@@ -272,6 +287,7 @@ type Panel struct {
 	Domain    string   `json:"domain,omitempty"`
 	ACMEEmail string   `json:"acme_email,omitempty"`
 	Remotes   []Remote `json:"remotes,omitempty"`  // other FastLane panels to watch
+	Fleet     *Fleet   `json:"fleet,omitempty"`    // servers this panel works on over SSH
 	Terminal  bool     `json:"terminal,omitempty"` // up to v1.2.0: web shell; ignored since (see: fastlane terminal)
 }
 

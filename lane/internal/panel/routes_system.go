@@ -17,6 +17,7 @@ func (s *Server) systemRoutes(api *http.ServeMux) {
 	m := s.M
 	s.backupRoutes(api)
 	s.remoteRoutes(api)
+	s.fleetRoutes(api)
 	api.HandleFunc("POST /api/backup/restore", func(w http.ResponseWriter, r *http.Request) {
 		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 8<<20))
 		if err != nil {

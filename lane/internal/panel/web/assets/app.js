@@ -252,6 +252,8 @@ const ICONS = {
   servers: '<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
   logs: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/>',
+  map: '<circle cx="5" cy="12" r="2.4"/><path d="M7.4 12c5 0 3-6 11.6-6M7.4 12H19M7.4 12c5 0 3 6 11.6 6"/>',
+  health: '<path d="M18 8a6 6 0 1 0-12 0c0 7-3 8-3 8h18s-3-1-3-8"/><path d="M10 20a2.2 2.2 0 0 0 4 0"/>',
   more: '<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>',
   pause: '<path d="M9 5v14M15 5v14"/>',
   play: '<path d="M7 4.5v15l12-7.5z"/>',
@@ -358,7 +360,8 @@ const S = { ov: null, live: true, page: 'dash', timer: null, drawer: null, modal
 const routeVar = name => { const i = (S.ov?.exits || []).findIndex(e => e.name === name); return `var(--r${(i < 0 ? 0 : i) % 6})`; };
 const exitLabel = e => e?.label || e?.name || '';
 const exitByName = n => (S.ov?.exits || []).find(e => e.name === n);
-const PAGES = ['dash', 'exits', 'ports', 'stats', 'speed', 'servers', 'commands', 'terminal', 'settings', 'logs'];
+const PAGES = ['dash', 'exits', 'ports', 'stats', 'speed', 'servers', 'commands', 'terminal', 'settings', 'logs', 'map', 'health'];
+const NAVLESS = ['map', 'health']; // reached from the overview, the bell and the menu of the phone
 
 /* ---------------------------------------------------------------- login */
 function showLogin() {
@@ -436,7 +439,7 @@ function toggleTheme() {
 /* ---------------------------------------------------------------- shell */
 function shell() {
   const admin = (S.ov?.role || 'admin') === 'admin';
-  const nav = PAGES.filter(p => (p !== 'servers' || admin) && (p !== 'terminal' || (admin && S.ov?.terminal))).map(p => `<a href="#/${p}" data-p="${p}">${t(p)}</a>`).join('');
+  const nav = PAGES.filter(p => !NAVLESS.includes(p) && (p !== 'servers' || admin) && (p !== 'terminal' || (admin && S.ov?.terminal))).map(p => `<a href="#/${p}" data-p="${p}">${t(p)}</a>`).join('');
   const tabs = ['dash', 'exits', 'ports', 'stats'].map(p => `<a href="#/${p}" data-p="${p}">${icon(p)}<span>${t(p)}</span></a>`).join('') +
     `<a href="#" id="moreBtn">${icon('more')}<span>${t('more')}</span></a>`;
   $('#root').innerHTML = `
@@ -445,13 +448,14 @@ function shell() {
       <div class="brand">${logo(28)}<b>FastLane</b></div>
       <nav class="nav" aria-label="main">${nav}</nav>
       <div class="tools">
+        <a class="iconbtn bell" href="#/health"></a>
         <button class="iconbtn" id="live"></button>
         <button class="iconbtn" id="lang" title="${t('lang_switch')}" aria-label="${t('lang_switch')}">${icon('lang')}</button>
         <button class="iconbtn" id="theme" title="${t('theme')}" aria-label="${t('theme')}">${icon('sun')}</button>
         <button class="iconbtn" id="out" title="${t('signout')}" aria-label="${t('signout')}">${icon('out')}</button>
       </div>
     </header>
-    <header class="topbar">${logo(26)}<b>FastLane</b><span class="sp"></span><button class="iconbtn" id="live2"></button></header>
+    <header class="topbar">${logo(26)}<b>FastLane</b><span class="sp"></span><a class="iconbtn bell" href="#/health"></a><button class="iconbtn" id="live2"></button></header>
     <main id="main" tabindex="-1"></main>
   </div>
   <nav class="tabbar" aria-label="main">${tabs}</nav>
@@ -470,7 +474,7 @@ function shell() {
 function moreSheet() {
   const o = $('#overlay'), admin = (S.ov?.role || 'admin') === 'admin';
   o.innerHTML = `<div class="sheet" id="sh"><div class="in" role="menu">
-    ${['speed', ...(admin ? ['servers'] : []), 'commands', ...(admin && S.ov?.terminal ? ['terminal'] : []), 'settings', 'logs'].map(p => `<a href="#/${p}" role="menuitem">${icon(p)}${t(p)}</a>`).join('')}
+    ${['map', 'health', 'speed', ...(admin ? ['servers'] : []), 'commands', ...(admin && S.ov?.terminal ? ['terminal'] : []), 'settings', 'logs'].map(p => `<a href="#/${p}" role="menuitem">${icon(p)}${t(p)}</a>`).join('')}
     <button class="row" id="shl">${icon('lang')}${t('lang_switch')}</button>
     <button class="row" id="sht">${icon('sun')}${t('theme')}</button>
     <button class="row" id="sho">${icon('out')}${t('signout')}</button></div></div>`;
@@ -482,7 +486,15 @@ function moreSheet() {
 }
 
 function markNav() {
-  $$('[data-p]').forEach(a => { if (a.dataset.p === S.page) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  $$('[data-p]').forEach(a => { if (a.dataset.p === (S.page === 'map' ? 'dash' : S.page)) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  const n = S.ov?.alerts || 0;
+  $$('.bell').forEach(a => {
+    if (a.dataset.n === String(n) + LANG) return;
+    a.dataset.n = n + LANG;
+    a.innerHTML = icon('health') + (n ? `<i class="num">${n > 9 ? '9+' : n}</i>` : '');
+    a.title = n ? t('al_bell', n) : t('health');
+    a.setAttribute('aria-label', a.title);
+  });
 }
 
 /* the page is repainted on every poll unless the user is typing in it */

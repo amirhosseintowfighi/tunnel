@@ -30,7 +30,7 @@ const Dash = {
     const memPct = n.mem_total ? 100 * n.mem_used / n.mem_total : 0;
     const lvl = v => v > 90 ? 'bad' : v > 70 ? 'warn' : '';
     const h = Dash.hist;
-    return `${upd}${head(t('dash'), '', `<button class="btn pri" id="addExit">${icon('plus')}${t('add_exit')}</button>`)}
+    return `${upd}${head(t('dash'), '', `${ov.exits.length ? `<a class="btn" href="#/map">${icon('map')}${t('map_open')}</a>` : ''}<button class="btn pri" id="addExit">${icon('plus')}${t('add_exit')}</button>`)}
     <section class="panel" aria-label="${t('dash')}">
       ${ov.exits.length ? `<div class="routemap">${routeMap(ov)}</div>` : `<div class="empty">${art('exits')}<h3>${t('no_exits_title')}</h3><div>${t('no_exits')}</div><button class="btn pri" id="addExit2">${icon('plus')}${t('add_exit')}</button></div>`}
       <div class="readouts">
@@ -316,6 +316,7 @@ function exitDrawer(name) {
         <div><button class="btn pri" id="rsv">${t('save')}</button></div></div></section>`;
       return `<section class="panel"><div class="body form">
         <div class="field"><label for="ml">${t('display_name')}</label><input type="text" id="ml" value="${esc(e.label || '')}" placeholder="${esc(e.name)}"><span class="hint">${t('display_hint')}</span></div>
+        <div class="field"><label for="mcc">${t('b_country')}</label><select id="mcc">${countryOptions(e.country)}</select><span class="hint">${t('b_country_hint')}</span></div>
         <div><button class="btn pri" id="mls">${t('save')}</button></div></div></section>
         <section class="panel"><div class="body" style="display:flex;gap:8px;flex-wrap:wrap">
           <button class="btn" data-restart="${esc(e.name)}" ${e.disabled ? 'disabled' : ''}>${icon('restart')}${t('restart')}</button>
@@ -342,7 +343,11 @@ function exitDrawer(name) {
         if (tab === 'lim') $('#ls', c).onclick = () => act(() => post(`exits/${enc}/limits`, { rate_mbit: +$('#lr', c).value || 0, quota_gb: +$('#lq', c).value || 0 }), t('saved'));
         if (tab === 'route') $('#rsv', c).onclick = () => act(() => post(`exits/${enc}/routing`, { sources: $('#rs', c).value, dests: $('#rd', c).value }), t('saved'));
         if (tab === 'man') {
-          $('#mls', c).onclick = () => act(() => post(`exits/${enc}/label`, { label: $('#ml', c).value }), t('saved'));
+          $('#mls', c).onclick = () => act(async () => {
+            const label = $('#ml', c).value, country = $('#mcc', c).value;
+            await post(`exits/${enc}/label`, { label });
+            await post(`exits/${enc}/country`, { country });
+          }, t('saved'));
           $('#mtest', c).onclick = () => act(() => post(`exits/${enc}/test`), t('test_all') + ' ✓');
           $('#minv', c).onclick = () => replaceModal(name);
           $('#mreset', c).onclick = async () => { if (await confirmBox(t('reset_stats_q'), t('reset_stats'))) act(() => post('traffic/reset', { what: 'exit.' + name }), t('saved')); };
@@ -781,8 +786,9 @@ document.addEventListener('click', e => { const r = e.target.closest('tr[data-sc
 /* ================================================================= speed */
 const Speed = {
   exit: null, carrier: '', secs: 10, streams: 8, jobId: null, job: null, poll: null,
-  enter() { if (!Speed.exit) Speed.exit = S.ov.exits.find(e => e.health === 'ok' || e.health === 'degraded')?.name || S.ov.exits[0]?.name; },
-  html() {
+  enter() { Bench.enter(); if (!Speed.exit) Speed.exit = S.ov.exits.find(e => e.health === 'ok' || e.health === 'degraded')?.name || S.ov.exits[0]?.name; },
+  html() { return Speed.now() + Bench.html(); },
+  now() {
     const ex = S.ov.exits, e = exitByName(Speed.exit);
     const j = Speed.job;
     const running = j && !['done', 'error', 'cancelled'].includes(j.phase);
@@ -826,6 +832,7 @@ const Speed = {
     return h;
   },
   bind(root) {
+    Bench.bind(root);
     $('#se', root) && ($('#se', root).onchange = e => { Speed.exit = e.target.value; Speed.carrier = ''; paint(true); });
     $('#sc', root) && ($('#sc', root).onchange = e => { Speed.carrier = e.target.value; });
     $('#ss', root) && ($('#ss', root).onchange = e => { Speed.secs = +e.target.value; });
@@ -843,7 +850,7 @@ const Speed = {
         try {
           Speed.job = await api('jobs/' + Speed.jobId);
           if (S.page === 'speed') paint(!busy() || !['ping', 'download', 'upload'].includes(Speed.job.phase));
-          if (['done', 'error', 'cancelled'].includes(Speed.job.phase)) clearInterval(Speed.poll);
+          if (['done', 'error', 'cancelled'].includes(Speed.job.phase)) { clearInterval(Speed.poll); Bench.load(); }
         } catch (e) { clearInterval(Speed.poll); }
       }, 500);
     } catch (e) { toast(e.message, true); }

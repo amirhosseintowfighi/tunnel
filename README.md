@@ -715,7 +715,7 @@ Last run 2026-12-27; commands, environment and numbers are in [docs/validation.m
 
 **Not tested:**
 * Any real Iranian network. Use `fastlane probe` from inside Iran.
-* Publishing a signed release: there is no release key yet.
+* Publishing a signed release on GitHub: not done yet. Refusing unsigned and wrongly signed ones is tested.
 
 **Limits:**
 * One invite (client) can only be connected from one machine at a time.

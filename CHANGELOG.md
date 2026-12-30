@@ -51,8 +51,8 @@ Security release. Read [docs/en/migration.md](docs/en/migration.md) ([فارسی
 - Setup tests what the kernel can do and says in plain words which module is missing.
 - `fastlane update -file ARCHIVE` and `install.sh ARCHIVE`: install without reaching GitHub.
 - `fastlane terminal`, `fastlane addon`, `fastlane restore-config`.
-- Releases can be signed (ECDSA P-256): as soon as the release key is in the repository, the installer and the updater
-  refuse a release without a valid signature. Releases carry SBOMs and build provenance, and become the latest only after
+- Releases are signed (ECDSA P-256): the installer and the updater refuse a release without a valid signature. The updater
+  of v1.2.0 and older checks only the checksum. Releases carry SBOMs and build provenance, and become the latest only after
   they were installed and updated to on clean machines.
 
 ### Fixed

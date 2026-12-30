@@ -20,6 +20,9 @@ lane/scripts/release-key.sh ~/fastlane-release.key
 ۱. در `CHANGELOG.md` بخشی با عنوان `## vX.Y.Z` بنویسید و روی `main` سبز شدن CI را ببینید.
 ۲. گیت‌هاب، *Actions، release، Run workflow*، شاخهٔ `main`، نسخه: اول `vX.Y.Z-rc.1`، بعد `vX.Y.Z`. تگ را خود workflow می‌سازد.
 
+**ریلیز را از صفحهٔ Releases نسازید.** چنین ریلیزی خالی است و همان لحظه latest می‌شود؛ تا فایل‌ها برسند، نصب و `fastlane update` برای همه
+خطای ۴۰۴ می‌دهد (برای v1.3.0 پیش آمد). مرحلهٔ `hold` حالا آن را در چند ثانیه pre-release می‌کند، ولی راه درست همان فرم است.
+
 بعد خودکار:
 
 | مرحله | اگر شکست بخورد |

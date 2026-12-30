@@ -93,6 +93,12 @@ doctor و حذف. **گیت‌هاب ساختگی بود:** یک وب‌سرور 
 حالا FastLane در این حالت آدرس خود سرور را می‌گیرد (برای UDP/53 از قبل همین‌طور بود) و `test/install.sh` همیشه چنین برنامه‌ای را کنار سرویس اجرا می‌کند.
 حامل‌های xray، frp، backhaul، khaymali و lightway پورت را خودشان باز می‌کنند و این راه را ندارند.
 
+اجرای [52631109425](https://github.com/amirhosseintowfighi/tunnel/actions/runs/52631109425) (`806fc80`): هر دو معماری سبز؛ نصب ۴۷ از ۴۷، e2e ۱۴ از ۱۴.
+
+۲۰۲۶-۱۲-۳۰، انتشار v1.3.0: **انجام نشد.** ریلیز دستی ساخته شد و [اجرای 52765909729](https://github.com/amirhosseintowfighi/tunnel/actions/runs/52765909729)
+در preflight ایستاد، چون کلید امضا وجود ندارد. ریلیز خالی latest شد و `releases/latest/download/install.sh` پاسخ ۴۰۴ داد (دیده شد با curl).
+مرحلهٔ `hold` برای جلوگیری از تکرار اضافه شد: با `gh` ساختگی در سه حالت امتحان شد؛ روی گیت‌هاب **اجرا نشد**.
+
 فاز ۲:
 
 [اجرای 52156928264](https://github.com/amirhosseintowfighi/tunnel/actions/runs/52156928264)، کامیت `f1afeba`، ‏amd64 و arm64: checks (با race، govulncheck و fuzz)، build، نصب ۳۹/۳۹، و هر ۱۳ تست

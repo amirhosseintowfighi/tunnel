@@ -26,6 +26,22 @@ env:
   VERSION: ${{ inputs.version || startsWith(github.ref, 'refs/tags/') && github.ref_name || format('ci-{0}', github.sha) }}
 
 jobs:
+  # A release made by hand is the latest at once, and empty until this workflow
+  # is done: "fastlane update" and the installer would find nothing. Put it back.
+  hold:
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: An empty release is not the latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          n=$(gh release view "$VERSION" --json assets --jq '[.assets[] | select(.name == "SHA256SUMS")] | length' 2>/dev/null) || { echo "no release yet"; exit 0; }
+          if [ "$n" = 0 ]; then gh release edit "$VERSION" --prerelease; fi
+
   # first, so that a release that cannot be signed fails in seconds
   preflight:
     runs-on: ubuntu-24.04

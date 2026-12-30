@@ -21,6 +21,10 @@ lane/scripts/release-key.sh ~/fastlane-release.key
 2. On GitHub: *Actions, release, Run workflow*, branch `main`, version: first `vX.Y.Z-rc.1`, then `vX.Y.Z`. The workflow makes the
    tag itself.
 
+**Do not make a release on the Releases page.** It is empty and the latest at once: until its files are there, installing and
+`fastlane update` answer 404 for everybody (this happened with v1.3.0). The job `hold` now turns it into a pre-release within
+seconds, but the form is the right way.
+
 The rest is automatic:
 
 | Step | If it fails |

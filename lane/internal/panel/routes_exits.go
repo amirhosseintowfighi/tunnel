@@ -105,6 +105,13 @@ func (s *Server) exitRoutes(api *http.ServeMux) {
 		}
 		return m.SetLabel(n, req.Label)
 	})
+	exitAct("country", func(n string, w http.ResponseWriter, r *http.Request) error {
+		var req struct{ Country string }
+		if err := body(r, &req); err != nil {
+			return err
+		}
+		return m.SetCountry(n, req.Country)
+	})
 	exitAct("approve", func(n string, w http.ResponseWriter, r *http.Request) error {
 		var req struct {
 			Carrier string

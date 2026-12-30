@@ -71,6 +71,7 @@ func (m *Manager) RemoveExit(name string) error {
 	delete(m.lv, name)
 	m.lmu.Unlock()
 	m.Met.Reset("exit." + name)
+	m.Bench.Forget(name)
 	m.resync()
 	m.applyForwards()
 	m.logf("[panel] exit %s removed", name)

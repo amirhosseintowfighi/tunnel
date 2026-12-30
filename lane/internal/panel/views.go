@@ -114,6 +114,7 @@ type ExitView struct {
 	sup.State
 	Name      string  `json:"name"`
 	Label     string  `json:"label,omitempty"`
+	Country   string  `json:"country,omitempty"`
 	Index     int     `json:"index"`
 	Disabled  bool    `json:"disabled"`
 	Closed    string  `json:"closed,omitempty"` // off | quota
@@ -135,7 +136,7 @@ func (m *Manager) Exits() []ExitView {
 	now := time.Now()
 	var out []ExitView
 	for _, e := range m.Client().Exits {
-		v := ExitView{Name: e.Name, Label: e.Label, Index: e.Index, Disabled: e.Disabled, RateMbit: e.RateMbit, QuotaGB: e.QuotaGB, NCarriers: len(e.Carriers)}
+		v := ExitView{Name: e.Name, Label: e.Label, Country: e.Country, Index: e.Index, Disabled: e.Disabled, RateMbit: e.RateMbit, QuotaGB: e.QuotaGB, NCarriers: len(e.Carriers)}
 		if st, ok := m.state(e.Name); ok {
 			v.State = st
 		} else {

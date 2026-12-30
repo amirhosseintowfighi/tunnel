@@ -82,6 +82,7 @@ func (s *Server) systemRoutes(api *http.ServeMux) {
 	})
 	api.HandleFunc("GET /api/update", func(w http.ResponseWriter, r *http.Request) {
 		latest, url, err := latestRelease(r.Context())
+		s.latest.set(latest)
 		res := map[string]any{"current": s.Version, "latest": latest, "url": url}
 		if err != nil {
 			res["error"] = err.Error()

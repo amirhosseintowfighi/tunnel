@@ -44,6 +44,8 @@ type Server struct {
 	bot      *tgBot
 	remotes  remotes
 	fleet    fleetState
+	health   healthState
+	latest   latest
 	inner    func(http.ResponseWriter, *http.Request, who) // the API as an account, after sign-in
 
 	handlerOnce sync.Once
@@ -157,7 +159,7 @@ func (s *Server) tokenScope(r *http.Request) (string, string, bool) {
 // tokenAllowed: what a token with scope may do. No token reaches the
 // panel's own settings, backups, tokens, notifications or updates.
 func tokenAllowed(scope, method, path string) bool {
-	for _, p := range []string{"/api/settings", "/api/backup", "/api/tokens", "/api/telegram", "/api/update", "/api/system", "/api/logout", "/api/users", "/api/me", "/api/audit", "/api/servers", "/api/fleet", "/api/term"} {
+	for _, p := range []string{"/api/settings", "/api/backup", "/api/tokens", "/api/telegram", "/api/update", "/api/system", "/api/logout", "/api/users", "/api/me", "/api/audit", "/api/servers", "/api/fleet", "/api/term", "/api/health", "/api/alerts"} {
 		if strings.HasPrefix(path, p) {
 			return false
 		}
@@ -335,6 +337,9 @@ var ranges = map[string]time.Duration{"1h": time.Hour, "6h": 6 * time.Hour, "24h
 func (s *Server) routes(api *http.ServeMux) {
 	m := s.M
 	s.accountRoutes(api)
+	s.healthRoutes(api)
+	s.alertRoutes(api)
+	s.benchRoutes(api)
 	api.HandleFunc("POST /api/logout", func(w http.ResponseWriter, r *http.Request) {
 		if c, err := r.Cookie(cookieName); err == nil {
 			s.mu.Lock()
@@ -390,8 +395,10 @@ func (s *Server) routes(api *http.ServeMux) {
 		p := s.panelCfg()
 		_, cpu := m.Met.Query("cpu", time.Hour, time.Now())
 		_, rtt := m.Met.Query("rtt", time.Hour, time.Now())
+		exits, fwds := m.Exits(), m.Forwards()
 		jsonOut(w, 200, map[string]any{
-			"version": s.Version, "node": m.Sys.Last(), "exits": m.Exits(), "forwards": m.Forwards(),
+			"version": s.Version, "node": m.Sys.Last(), "exits": exits, "forwards": fwds,
+			"alerts":   alertCount(s.alerts(caller(r).Role == "admin", exits, fwds, time.Now())),
 			"settings": s.settingsView(), "events": m.Note.Recent(), "now": time.Now().Unix(),
 			"user": caller(r).Name, "role": caller(r).Role, "lang": or(p.Lang, "fa"), "service_uptime": int64(time.Since(m.start).Seconds()),
 			"terminal": s.terminalOn(), "dns": m.dnsView(),

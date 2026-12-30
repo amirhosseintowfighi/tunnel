@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -155,7 +157,14 @@ func measure(exits []config.Exit, isp, out string, tune bool) (use int) {
 		}
 		fmt.Println()
 		b, _ := json.MarshalIndent(rep, "", "  ")
-		os.WriteFile(out, b, 0o644)
+		out := out
+		if len(exits) > 1 { // one file each: the last one must not replace the others
+			ext := filepath.Ext(out)
+			out = strings.TrimSuffix(out, ext) + "-" + e.Name + ext
+		}
+		if err := os.WriteFile(out, b, 0o644); err != nil {
+			die("%v", err)
+		}
 		fmt.Printf("\n  Report written to %s%s%s (contains measurements only, no keys) - please send it back.\n\n", ui.Bold, out, ui.Reset)
 		use += good + weak
 	}

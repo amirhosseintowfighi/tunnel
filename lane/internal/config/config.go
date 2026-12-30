@@ -100,7 +100,8 @@ type Exit struct {
 	Sources []string `json:"sources,omitempty"` // route traffic from these CIDRs through this exit
 	Dests   []string `json:"dests,omitempty"`   // route traffic to these CIDRs through this exit
 
-	Label string `json:"label,omitempty"` // display name (any language); Name stays the id
+	Label   string `json:"label,omitempty"`   // display name (any language); Name stays the id
+	Country string `json:"country,omitempty"` // where it is, two letters like DE; the administrator says so
 	// Approved holds the risky carriers this server's administrator accepted.
 	Approved Approvals `json:"approved,omitempty"`
 	Disabled bool      `json:"disabled,omitempty"`  // turned off from the panel: carriers stopped, settings kept
@@ -242,6 +243,7 @@ type Client struct {
 	Hysteresis  float64        `json:"hysteresis"`             // challenger must be this much faster, default 1.2
 	Standby     *bool          `json:"standby,omitempty"`      // keep every carrier up (instant failover), default true
 	Panel       *Panel         `json:"panel,omitempty"`
+	ISP         string         `json:"isp,omitempty"` // name of this server's internet, for the history of measurements
 	Forwards    []Forward      `json:"forwards,omitempty"`
 	Profiles    []Profile      `json:"profiles,omitempty"` // plans to choose from when selling a port
 	StatusFile  string         `json:"status_file,omitempty"`

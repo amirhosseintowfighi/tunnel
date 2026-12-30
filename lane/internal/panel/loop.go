@@ -44,7 +44,9 @@ func (m *Manager) tick(now time.Time) {
 
 	var tunRx, tunTx float64
 	var rtts []float64
-	for _, st := range m.States() {
+	states := m.States()
+	m.benchTick(states, now)
+	for _, st := range states {
 		key := "exit." + st.Exit
 		m.lmu.Lock()
 		l := m.lv[st.Exit]
@@ -173,6 +175,9 @@ func (m *Manager) tick(now time.Time) {
 		m.lastSave = now
 		if err := m.Met.Save(); err != nil {
 			m.logf("[panel] saving history: %v", err)
+		}
+		if err := m.Bench.Save(now); err != nil {
+			m.logf("[panel] saving the measurements: %v", err)
 		}
 		m.Fwd.Save()
 	}

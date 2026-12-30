@@ -18,6 +18,7 @@ import (
 
 	"lane/internal/safehttp"
 
+	"lane/internal/bench"
 	"lane/internal/config"
 	"lane/internal/dnsfo"
 	"lane/internal/forward"
@@ -54,6 +55,7 @@ type Manager struct {
 	runs  map[string]*runner
 
 	Met   *metrics.Store
+	Bench *bench.Store
 	Fwd   *forward.Engine
 	Sys   *sysinfo.Sampler
 	Note  *notify.Sender
@@ -74,6 +76,7 @@ type Manager struct {
 	docs      doctors
 	trial     trials
 	dns       *dnsfo.Manager
+	benchAt   map[bench.Key][2]time.Time // newest look and speed test in Bench
 }
 
 // DataDir is where history and port usage are kept.
@@ -88,6 +91,7 @@ func NewManagerIn(path, statusDir, dataDir string, f *config.File, logf func(str
 	m := &Manager{path: path, statusDir: statusDir, f: f, logf: logf, runs: map[string]*runner{},
 		Met: metrics.New(filepath.Join(dataDir, "metrics.gob.gz")), Fwd: forward.New(filepath.Join(dataDir, "forwards.json")),
 		Sys: sysinfo.NewSampler(ops.DefaultIface), Note: notify.New(host, logf), Jobs: NewJobs(), start: time.Now(),
+		Bench: bench.New(filepath.Join(dataDir, "bench.gob.gz")), benchAt: map[bench.Key][2]time.Time{},
 		lv: map[string]*live{}, fwdClosed: map[int]string{}, fwdRoute: map[int]forward.Route{}, dataDir: dataDir}
 	m.configureNotify()
 	return m
@@ -285,6 +289,7 @@ func (m *Manager) Wait() {
 	}
 	m.Fwd.Poll()
 	m.Met.Save()
+	m.Bench.Save(time.Now())
 	m.Fwd.Save()
 	forward.Remove()
 	exec.Command("nft", "delete", "table", "ip", "fastlane_limits").Run()

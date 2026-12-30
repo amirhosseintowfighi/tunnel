@@ -300,6 +300,9 @@ func (m *Manager) StartCompare(exit string, secs int) (string, error) {
 			}
 			sort.SliceStable(j.Rows, func(a, b int) bool { return j.Rows[a].Down > j.Rows[b].Down })
 		})
+		if done, ok := m.Jobs.Get(j.ID); ok {
+			m.benchCompare(done)
+		}
 	}()
 	return j.ID, nil
 }

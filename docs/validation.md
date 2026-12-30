@@ -233,7 +233,7 @@ e0658e47bd8a261d30568b6bbdb13fb42fae2c36040d81a7bf6ff97ca1d98269  fastlane-v1.3.
 | `TestKernel` در VM | هر چهار حامل و `ipsec-udp` از پشت NAT، بین دو namespace: ۴۰۰ پینگ در حالی که کلید هر ۳ ثانیه عوض می‌شد؛ بعد از توقف چیزی در کرنل نماند | هر ۵ حالت موفق، بدون گم شدن بسته |
 | `IPSEC=1 test/e2e_all.sh` در VM | ویزارد، خروجی، invite و probe برای هر چهار حامل | موفق |
 | systemd واقعی در VM | سرویس محدودشدهٔ FastLane در سمت خروجی، بارگذاری ماژول‌ها، `kill -9` و برگشت، توقف | هر چهار حامل قبل و بعد از `kill -9` موفق؛ کلیدی در لاگ نبود؛ چیزی نماند. اسکریپت یک‌باره است و در مخزن نیست |
-| `KERNEL=1 test/e2e_all.sh` در VM | golden-gre، gre، 6to4، 4in6 | gre، 6to4 و 4in6 موفق. **golden-gre ناموفق**: رلهٔ آن در این VM نمی‌تواند به آدرسش bind کند. کد قبل از این تغییر (`06a6053`) هم در همین VM با همان خطا شکست خورد و روی گیت‌هاب موفق است؛ علت در VM پیدا نشد |
+| `KERNEL=1 test/e2e_all.sh` در VM | golden-gre، gre، 6to4، 4in6 | gre، 6to4 و 4in6 موفق. **golden-gre ناموفق**: رلهٔ آن در این VM نمی‌تواند به آدرسش bind کند. کد قبل از این تغییر (`06a6053`) هم در همین VM با همان خطا شکست خورد و روی گیت‌هاب موفق است. علت در بخش ۳ پیدا و رفع شد |
 | تست‌های واحد با کرنل ساختگی | شکست در تک‌تک گام‌ها، ۳۲ خروجی، خط پُرخطا با بسته‌های تکراری و قدیمی، قطع و وصل، نبودن کلید در آرگومان و پیام خطا | موفق |
 | `go test -race ./...`، `go vet`، `gofmt`، `govulncheck`، `test/fuzz.sh 3s` | | موفق؛ بدون آسیب‌پذیری |
 | `test/run.sh` روی خود ماشین | هر ۱۵ e2e | ۱۳ موفق؛ `kernel` و `ipsec` ‏skip (کرنل gre و esp ندارد؛ بالا در VM اجرا شدند) |
@@ -248,6 +248,31 @@ e0658e47bd8a261d30568b6bbdb13fb42fae2c36040d81a7bf6ff97ca1d98269  fastlane-v1.3.
 **اجرا نشد:** سرعت روی سخت‌افزار واقعی؛ ۳۲ خروجی واقعی هم‌زمان (فقط یکتا بودن شناسه‌ها تست شد)؛ `ipsec-esp` از پشت NAT؛ شبکهٔ
 ایران. بازتولید، روی ماشینی با این ماژول‌ها:
 `cd lane && sudo modprobe -a esp4 xfrm_interface ip_gre ipip fou mpls_router mpls_iptunnel && sudo go test -v -run TestKernel ./internal/ipsec && sudo test/run.sh ipsec`
+
+## فاز ۵، بخش ۳: سخت‌سازی
+
+تاریخ: ۲۰۲۶-۱۲-۳۰ (UTC)، amd64، Ubuntu 24.04. VM همان ماشین QEMU بخش ۲ است.
+
+| تست | چه چیزی | نتیجه |
+|---|---|---|
+| `TestGuessesAtOnce`، `TestLoginFlood`، `TestConfirmIsLimited` | ۱۰۰ ورود هم‌زمان؛ پنل در زمان سیل ورود؛ حدس رمز با نشست باز | حداکثر ۶ رمز امتحان شد؛ بقیهٔ پنل جواب داد و ورود اضافه 503 گرفت؛ بعد از ۵ خطا 429 |
+| `TestPutUnit`، `TestDropUnit` با systemctl ساختگی | شکست در تک‌تک گام‌ها، روی سرور تازه و سروری که سرویس دارد؛ سرویسی که بالا نمی‌ماند یا متوقف نمی‌شود | هر بار unit، فعال بودن و اجرا مثل قبل ماند |
+| `TestShellConf` | مقدارهایی با `'`، `$()`، backtick و خط تازه، خوانده‌شده با `sh` واقعی | همان مقدار برگشت و چیزی اجرا نشد |
+| `TestWriteAtOnce` | ۸ نویسنده و ۴ خواننده روی یک فایل | خواننده هیچ‌وقت فایل نصفه ندید |
+| `TestRepo` | جاهای مجاز `InsecureSkipVerify`؛ نبودن SSH بدون کلید میزبان، دانلودی که دیده‌نشده اجرا شود، و کلاینت HTTP بی‌سقف | موفق |
+| `TestHeaderLimits` | بکاپی که سرآیندش حافظهٔ زیاد می‌خواهد | رد شد |
+| `test/install.sh` با systemd واقعی | شامل اسکریپت نصب بریده‌شده و تانل Golden-GRE شخصی هنگام حذف | ۵۸ از ۵۸ |
+| unit تازه با systemd و کرنل واقعی در VM | خروجی با `SystemCallFilter`، و probe از سمت دیگر؛ بعد uninstall | `fastlane`، `fastlane-icmp`، `web-tls`، `ssh`، `khaymali`، `golden-gre` و `ipsec-udp` موفق. کارت شبکه و فایل غریبه ماندند. `lightway` در VM، با و بدون فیلتر، با `illegal instruction` می‌افتد (پردازندهٔ شبیه‌سازی‌شده) |
+| `KERNEL=1 test/e2e_all.sh` در VM | golden-gre، gre، 6to4، 4in6 | موفق |
+| `go test -race ./...`، `go vet`، `gofmt`، `govulncheck`، `test/fuzz.sh 3s` | | موفق؛ بدون آسیب‌پذیری |
+| `test/run.sh` روی خود ماشین | هر ۱۵ e2e | ۱۳ موفق؛ `kernel` و `ipsec` ‏skip (ماژول ندارد). پیش از تغییر نام فایل golden-gre اجرا شد |
+| مرورگر (Playwright) | پنل، ۲FA، بکاپ، ترمینال | موفق (اسکریپت یک‌باره) |
+
+باگی که در بخش ۲ علتش پیدا نشده بود: ورودی و خروجی روی یک ماشین هر دو در `/etc/golden-gre/fl1.conf` می‌نوشتند. حالا خروجی `fs1` است.
+
+**اجرا نشد:** گیت‌هاب و arm64 (بعد از push)؛ `lightway` زیر فیلتر تازه روی پردازندهٔ واقعی؛ برگشت unit با systemd واقعی (فقط با systemctl
+ساختگی)؛ توزیع‌های دیگر. بازتولید:
+`cd lane && go test -race ./cmd/fastlane ./internal/{panel,carrier,fsafe,backup,safehttp} && sudo test/install.sh BUNDLE`
 
 ## آنچه آزمایش‌ها ثابت کردند
 

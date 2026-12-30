@@ -20,7 +20,7 @@ As of phase 3, 2026-12-27. This describes the code as it is, not a goal. Identif
 | Attacker | Can | Defence | What remains |
 |---|---|---|---|
 | a censor on the path | watch, cut, change, probe actively | encryption and pinning; several carriers with automatic switching; a decoy site in web-tls | recognition by statistics and shape. DNS and ICMP change the form of the traffic, they do not hide that there is some |
-| someone on the internet facing the panel | guess passwords, CSRF, hostile requests | lock-out, TOTP, secret path, SameSite=Strict, the X-FastLane header, body limits, CSP | a self-signed certificate on the first visit; the CSP still has `style-src 'unsafe-inline'` |
+| someone on the internet facing the panel | guess passwords, CSRF, hostile requests | lock-out, also for many guesses at the same moment, TOTP, secret path, SameSite=Strict, the X-FastLane header, body limits, CSP | a self-signed certificate on the first visit; the CSP still has `style-src 'unsafe-inline'` |
 | a panel administrator, or a stolen session | whatever the panel can | viewer role, token scopes, activity log | the terminal can be turned on only on the server and asks for the password and a fresh code. An administrator still controls the traffic |
 | a local user of the server | read files and the process list | mode 0600 | the service is root, in a confined unit; khaymali gets its key in the environment, which only root can read |
 | someone with a backup | read the file | always AES-GCM with scrypt | weak passwords; plain backups downloaded before phase 1 |
@@ -40,7 +40,8 @@ The key `config.secrets.key` is on the same server next to the encrypted file, b
 
 ## Limits of the systemd unit
 
-The service cannot write to `/usr` or `/etc` (except its own directory) and has no spare capabilities. But it is root, and it
+The service cannot write to `/usr` or `/etc` (except its own directory) and has no spare capabilities, and
+system calls for mounts, clocks, swap, raw I/O and debugging are refused. But it is root, and it
 leaves the confinement through `systemd-run` for updates and the terminal. The unit contains mistakes of the program, not an
 attacker who runs code of their choice inside it.
 
@@ -82,7 +83,7 @@ enough: set it up anew.
 ## Availability
 
 The watchdog restarts a service that hangs, but does not recognise one that is wrong yet alive. Someone on the path can always cut
-every carrier.
+every carrier. A flood of logins from many addresses can slow down signing in, but not the tunnels or those who are signed in.
 
 ## Out of scope
 

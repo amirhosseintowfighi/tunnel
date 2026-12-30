@@ -15,10 +15,25 @@
 ### Security
 - A webhook must be `https://` (`http://` only for the server itself), also after a redirect. One that was set before goes
   on, with a warning in the log. Downloads of `fastlane update` follow redirects to `https://` only.
+- **Password guessing:** many logins sent at the same moment got more guesses than the lock allows, and could take all of
+  the processor. Two passwords are checked at a time now, and the lock is looked at again before each. The password that
+  the settings ask for (new password, two-step off) had no limit at all: five wrong ones lock it now.
+- The install commands no longer run a download unseen (`curl ... | sh`): `install.sh` is saved first. A copy that was cut
+  off on the way does nothing. The old command still works.
+- The service may no longer make system calls it never needs (mounts, clocks, swap, raw I/O, debugging). `fastlane setup`
+  and saying yes to the service puts the new unit in place; `fastlane doctor` tells when it is an old one.
+- The values in the files that Golden-GRE's scripts read are quoted, and these files are replaced in one step.
+- An encrypted backup can no longer ask for more than 128 MB of memory when it is opened.
 - Failed logins can no longer fill the memory: at most 10000 addresses are remembered. An IPv6 lock holds for the /64.
 
 ### Fixed
+- `golden-gre`: a server that is an entry and an exit at once used one file for both sides, and one of them did not come up.
 - The check for kernel support could fail when several carriers started at the same moment.
+- `fastlane uninstall` deleted all of `/etc/golden-gre` and any interface whose name starts with `fl` or `fs`, also of
+  other programs. It takes only what FastLane made. It stops if the service cannot be stopped, instead of going on.
+- Installing the service: if systemd refuses the new unit, or the service ran before and does not stay up with it, the
+  old unit is put back. Setup also said "started" when the service ended at once.
+- Restoring a backup from the panel keeps the config it replaces: `sudo fastlane restore-config` goes back.
 - `fastlane update -rollback` checks that the earlier version runs before it stops the service.
 - Programs, backups, traffic counters and statistics are on the disk before the old file is replaced: a power cut could
   leave an empty one.

@@ -53,7 +53,8 @@ FastLane یک مدیر چندتانله برای دو سرور لینوکسی ا
 
 روی **هر دو** سرور، با دسترسی root:
 ```bash
-curl -fsSL https://github.com/amirhosseintowfighi/tunnel/releases/latest/download/install.sh | sudo sh
+curl -fsSLO https://github.com/amirhosseintowfighi/tunnel/releases/latest/download/install.sh
+sudo sh install.sh
 ```
 
 **سرور خارج (exit):**
@@ -99,7 +100,8 @@ fastlane status
 
 ### آخرین نسخه
 ```bash
-curl -fsSL https://github.com/amirhosseintowfighi/tunnel/releases/latest/download/install.sh | sudo sh
+curl -fsSLO https://github.com/amirhosseintowfighi/tunnel/releases/latest/download/install.sh
+sudo sh install.sh
 ```
 نصب‌کننده:
 * معماری (amd64 یا arm64) را تشخیص می‌دهد؛
@@ -111,10 +113,11 @@ curl -fsSL https://github.com/amirhosseintowfighi/tunnel/releases/latest/downloa
 
 ### یک نسخه‌ی مشخص
 ```bash
-curl -fsSL https://github.com/amirhosseintowfighi/tunnel/releases/latest/download/install.sh | sudo FASTLANE_VERSION=v1.0.4 sh
+curl -fsSLO https://github.com/amirhosseintowfighi/tunnel/releases/latest/download/install.sh
+sudo FASTLANE_VERSION=v1.0.4 sh install.sh
 ```
 
-### بدون curl، یا بدون دسترسی به گیت‌هاب
+### بدون دسترسی به گیت‌هاب
 <a id="fa-offline"></a>
 این فایل‌ها را از [صفحه‌ی Releases](https://github.com/amirhosseintowfighi/tunnel/releases) روی هر دستگاهی دانلود کنید:
 `install.sh`، `fastlane-<version>-linux-<arch>.tar.gz`، `SHA256SUMS` و اگر ریلیز دارد `SHA256SUMS.sig`. همه را با `scp`
@@ -625,7 +628,8 @@ sudo fastlane update
 بالا نماند، خودش نسخه‌ی قبلی را برمی‌گرداند. دکمه‌ی *تنظیمات ← سیستم ← به‌روزرسانی همین حالا* در پنل هم همین کار را می‌کند.
 نسخه‌های قبل از v1.1.0 دستور `fastlane update` ندارند؛ آن‌ها را یک بار با نصب‌کننده آپدیت کنید:
 ```bash
-curl -fsSL https://github.com/amirhosseintowfighi/tunnel/releases/latest/download/install.sh | sudo sh
+curl -fsSLO https://github.com/amirhosseintowfighi/tunnel/releases/latest/download/install.sh
+sudo sh install.sh
 sudo systemctl restart fastlane
 ```
 سرور خارج و ایران را به یک نسخه آپدیت کنید.
@@ -647,6 +651,7 @@ sudo fastlane uninstall
 * اول نشان می‌دهد چه چیزهایی پاک می‌شوند و تأیید می‌گیرد؛
 * سرویس را متوقف و حذف می‌کند؛
 * برنامه‌های همراه، جدول‌های NAT، قانون‌های مسیریابی و اینترفیس‌های تانل را پاک می‌کند؛
+* به تانل‌های Golden-GRE خودتان و اینترفیس برنامه‌های دیگر دست نمی‌زند؛
 * سرور خارج را دوباره به پینگ جواب‌دهنده می‌کند.
 
 درباره‌ی فایل تنظیمات (`/etc/fastlane`) که کلیدها داخلش است جدا سؤال می‌کند: اگر می‌خواهید بعداً دوباره نصب کنید نگهش دارید.
@@ -664,7 +669,8 @@ sudo fastlane uninstall -y -keep-config
 ```bash
 sudo systemctl disable --now fastlane
 sudo rm -f /etc/systemd/system/fastlane.service /usr/local/bin/fastlane
-sudo rm -rf /usr/local/lib/fastlane /usr/local/share/doc/fastlane /etc/fastlane /etc/golden-gre /run/fastlane
+sudo rm -rf /usr/local/lib/fastlane /usr/local/share/doc/fastlane /etc/fastlane /run/fastlane
+sudo rm -f /etc/golden-gre/f[ls][0-9]*.conf /etc/golden-gre/f[ls][0-9]*.key
 sudo nft delete table ip fastlane_exit 2>/dev/null; sudo nft delete table ip fastlane_entry 2>/dev/null
 sudo sysctl -w net.ipv4.icmp_echo_ignore_all=0     # فقط سرور خارج: دوباره به پینگ جواب بده
 ```

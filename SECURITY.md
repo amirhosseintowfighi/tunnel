@@ -14,9 +14,10 @@ entry server**, and contain other known vulnerabilities; see [CHANGELOG.md](CHAN
 ## Checking a release
 ```bash
 sha256sum -c --ignore-missing SHA256SUMS
+gh attestation verify install.sh --repo amirhosseintowfighi/tunnel
 gh attestation verify fastlane-vX.Y.Z-linux-amd64.tar.gz --repo amirhosseintowfighi/tunnel
 ```
-Releases with a `SHA256SUMS.sig` are signed with the key in `lane/internal/update/release.pub`:
+`SHA256SUMS` covers `install.sh` and the SBOMs too. Releases with a `SHA256SUMS.sig` are signed with the key in `lane/internal/update/release.pub`:
 ```bash
 openssl base64 -d -A -in SHA256SUMS.sig -out sig && openssl dgst -sha256 -verify release.pub -signature sig SHA256SUMS
 ```

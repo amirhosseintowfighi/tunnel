@@ -9,7 +9,8 @@ cat <<X
 Install (Linux, amd64 or arm64):
 
 \`\`\`
-curl -fsSL $R/releases/download/$V/install.sh | sudo sh
+curl -fsSLO $R/releases/download/$V/install.sh
+sudo sh install.sh
 sudo fastlane
 \`\`\`
 

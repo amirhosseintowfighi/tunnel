@@ -52,6 +52,9 @@ openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$T/other" 2
 sign(){ openssl dgst -sha256 -sign "$1" "$T/r/SHA256SUMS" | openssl base64 -A > "$T/r/SHA256SUMS.sig"; }
 sign "$T/other"; bad "$T/signed.sh" "$T/r/$F" "not signed" "signed by another key"
 
+# plain.sh would install this archive if it were whole
+for c in 2 3 200 1500 3000; do head -c -"$c" "$T/plain.sh" > "$T/cut.sh"; sh "$T/cut.sh" "$T/r/$F" > "$T/out" 2>&1; [ ! -e /usr/local/bin/fastlane ] && ! grep -q '^checksum ok' "$T/out"; ok $? "a script that lost its last $c bytes does nothing"; done
+
 echo "### v1.2.0 as a service"
 declare -A SUM=([amd64]=de36011f14657fb52e2ac92d8484eff7161cc9052e7c3075857cc90fe2e6a6f2 [arm64]=647c20e29c75b028967c89acfa13528a32aaa24c3cfedc139b9de460a7293e32)
 O=$T/old.tar.gz
@@ -160,6 +163,9 @@ stable v1.2.0; ok $? "v1.2.0 runs"
 [ "$(wd)" != 3min ] && [ "$(wd)" != 6s ]; ok $? "and is not killed by a watchdog it does not know ($(wd))"
 
 echo "### uninstall"
-sh "$T/signed.sh" "$T/r/$F" > "$T/out" 2>&1; fastlane uninstall -y > "$T/out" 2>&1; ok $? "uninstall"
+sh "$T/signed.sh" "$T/r/$F" > "$T/out" 2>&1
+mkdir -p /etc/golden-gre; echo "DEV=mine" > /etc/golden-gre/home.conf # a tunnel of the admin's own
+fastlane uninstall -y > "$T/out" 2>&1; ok $? "uninstall"
+is "$(ls /etc/golden-gre)" home.conf "somebody else's Golden-GRE tunnel is left alone"; rm -r /etc/golden-gre
 left=$(ls -d /etc/fastlane /usr/local/bin/fastlane* /usr/local/lib/fastlane /etc/systemd/system/fastlane* /var/lib/fastlane /run/fastlane 2>/dev/null); is "$left" "" "nothing left"
 rm -rf "$T"; echo; echo "passed $pass, failed $fail"; [ $fail = 0 ]

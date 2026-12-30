@@ -52,7 +52,8 @@ FastLane is a multi-tunnel manager for two Linux servers, one inside Iran and on
 
 On **both** servers, as root:
 ```bash
-curl -fsSL https://github.com/amirhosseintowfighi/tunnel/releases/latest/download/install.sh | sudo sh
+curl -fsSLO https://github.com/amirhosseintowfighi/tunnel/releases/latest/download/install.sh
+sudo sh install.sh
 ```
 
 **Foreign server (exit):**
@@ -96,7 +97,8 @@ Everything else is bundled: Lightway, khaymali and Golden-GRE come inside the re
 
 ### Latest version
 ```bash
-curl -fsSL https://github.com/amirhosseintowfighi/tunnel/releases/latest/download/install.sh | sudo sh
+curl -fsSLO https://github.com/amirhosseintowfighi/tunnel/releases/latest/download/install.sh
+sudo sh install.sh
 ```
 The installer:
 * detects amd64 or arm64;
@@ -108,10 +110,11 @@ The installer:
 
 ### A specific version
 ```bash
-curl -fsSL https://github.com/amirhosseintowfighi/tunnel/releases/latest/download/install.sh | sudo FASTLANE_VERSION=v1.0.4 sh
+curl -fsSLO https://github.com/amirhosseintowfighi/tunnel/releases/latest/download/install.sh
+sudo FASTLANE_VERSION=v1.0.4 sh install.sh
 ```
 
-### Without the curl pipe, or without GitHub
+### Without GitHub
 Download these from the [Releases page](https://github.com/amirhosseintowfighi/tunnel/releases) on any machine:
 `install.sh`, `fastlane-<version>-linux-<arch>.tar.gz`, `SHA256SUMS`, and `SHA256SUMS.sig` if the release has one.
 Copy them into one directory on the server (with `scp`), then:
@@ -616,7 +619,8 @@ It downloads the latest release, checks it against `SHA256SUMS`, installs it, re
 version does not stay running for 15 seconds, puts the old one back by itself. The panel's *Settings → System → Update now*
 does the same. Versions before v1.1.0 do not have `fastlane update`; upgrade them once with the installer:
 ```bash
-curl -fsSL https://github.com/amirhosseintowfighi/tunnel/releases/latest/download/install.sh | sudo sh
+curl -fsSLO https://github.com/amirhosseintowfighi/tunnel/releases/latest/download/install.sh
+sudo sh install.sh
 sudo systemctl restart fastlane
 ```
 Upgrade the exit and the entry to the same version.
@@ -637,6 +641,7 @@ This is also the **Uninstall** option in the `sudo fastlane` menu. It:
 * shows what will be removed and asks first;
 * stops and removes the service;
 * removes the bundled programs and the NAT tables, routing rules and tunnel interfaces;
+* leaves Golden-GRE tunnels of your own and interfaces of other programs alone;
 * makes an exit answer ping again.
 
 It asks separately about the config (`/etc/fastlane`), which holds the keys: keep it if you plan to reinstall.
@@ -654,7 +659,8 @@ By hand, or with versions before v1.0.4:
 ```bash
 sudo systemctl disable --now fastlane
 sudo rm -f /etc/systemd/system/fastlane.service /usr/local/bin/fastlane
-sudo rm -rf /usr/local/lib/fastlane /usr/local/share/doc/fastlane /etc/fastlane /etc/golden-gre /run/fastlane
+sudo rm -rf /usr/local/lib/fastlane /usr/local/share/doc/fastlane /etc/fastlane /run/fastlane
+sudo rm -f /etc/golden-gre/f[ls][0-9]*.conf /etc/golden-gre/f[ls][0-9]*.key
 sudo nft delete table ip fastlane_exit 2>/dev/null; sudo nft delete table ip fastlane_entry 2>/dev/null
 sudo sysctl -w net.ipv4.icmp_echo_ignore_all=0     # exit only: answer ping again
 ```

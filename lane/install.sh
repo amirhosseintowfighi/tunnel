@@ -1,5 +1,6 @@
 #!/bin/sh
-# FastLane installer:  curl -fsSL https://github.com/amirhosseintowfighi/tunnel/releases/latest/download/install.sh | sudo sh
+# FastLane installer. Download it, have a look, run it:
+#   curl -fsSLO https://github.com/amirhosseintowfighi/tunnel/releases/latest/download/install.sh && sudo sh install.sh
 # From a copied archive (SHA256SUMS and SHA256SUMS.sig next to it):  sudo sh install.sh ./fastlane-v1.2.3-linux-amd64.tar.gz
 set -eu
 REPO=amirhosseintowfighi/tunnel
@@ -12,6 +13,8 @@ MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEFLOU5LcVjmni2S4w6SVQ8YSvd0hf
 2/jZ1tj231RiCe1ByMPZH87UW3p2Mxo1PvAstDBiTl7LdDeTEzKcw8/sig==
 -----END PUBLIC KEY-----'
 
+# In one piece, so that a script that was cut off on the way does nothing at all.
+main() {
 BIN=${FASTLANE_BIN:-/usr/local/bin}
 LIB=${FASTLANE_LIB:-/usr/local/lib/fastlane/bin}
 DOC=${FASTLANE_DOC:-/usr/local/share/doc/fastlane}
@@ -89,3 +92,5 @@ if [ -d /run/systemd/system ] && systemctl is-active --quiet fastlane; then
 else
   echo "Next: sudo fastlane      (interactive setup wizard)"
 fi
+}
+main "$@"

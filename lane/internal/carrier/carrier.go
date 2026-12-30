@@ -188,7 +188,7 @@ func StartClient(parent context.Context, e config.Exit, c config.Carrier, logf L
 		finish()
 		return h, nil
 	case "golden-gre":
-		if err := Preflight(proto(c)); err != nil {
+		if err := Preflight(proto(c), c.Wire); err != nil {
 			return fail(err)
 		}
 		local, remote, err := v4Ends(e.ID.PublicIP, e.Host)
@@ -226,6 +226,12 @@ func StartClient(parent context.Context, e config.Exit, c config.Carrier, logf L
 		return h, nil
 	case "4in6":
 		if err := fourInSix(ctx, h.Dev, e.ID.PublicIP6, c.RemoteV6, cliIP+"/30", lg); err != nil {
+			return fail(err)
+		}
+		finish()
+		return h, nil
+	case "ipsec":
+		if err := ipsecClient(ctx, e, c, h.Dev, cliIP+"/30", lg); err != nil {
 			return fail(err)
 		}
 		finish()
@@ -606,7 +612,7 @@ func (x *exitServer) run(ctx context.Context, sc config.ServerCarrier, lg Logf) 
 		}
 		switch p {
 		case "golden-gre":
-			if err = Preflight(p); err != nil {
+			if err = Preflight(p, sc.Wire); err != nil {
 				break
 			}
 			err = goldenGRE(ctx, x.s.Index, devName, local, remote, srvIP+"/30", sc.Wire, sc.GREKey, sc.Secret, lg)
@@ -619,6 +625,8 @@ func (x *exitServer) run(ctx context.Context, sc config.ServerCarrier, lg Logf) 
 		}
 	case "4in6":
 		err = fourInSix(ctx, devName, sc.RemoteV6, x.entryIP6, srvIP+"/30", lg)
+	case "ipsec":
+		err = ipsecServer(ctx, sc.Carrier, x.s.Host, x.bind, devName, srvIP+"/30", lg)
 	default:
 		external = false
 	}

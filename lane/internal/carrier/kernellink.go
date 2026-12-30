@@ -11,13 +11,14 @@ import (
 	"os/exec"
 	"strings"
 
+	"lane/internal/ipsec"
 	"lane/internal/ops"
 )
 
 // Preflight tells why a carrier cannot run on this machine, before anything is
 // set up: missing kernel modules and programs. nil means nothing is known to
 // be missing. It needs root.
-func Preflight(proto string) error {
+func Preflight(proto, wire string) error {
 	if _, err := os.Stat("/dev/net/tun"); err != nil {
 		return errors.New("there is no /dev/net/tun: enable TUN/TAP in the control panel of the VPS, or run: modprobe tun")
 	}
@@ -31,6 +32,8 @@ func Preflight(proto string) error {
 			return err
 		}
 		return ops.CanLink("ip6gre")
+	case "ipsec":
+		return ipsec.Check(ipsec.OS{}, wire)
 	case "golden-gre":
 		if _, err := FindBin("golden-gre-relay"); err != nil {
 			return errors.New("Golden-GRE is not installed (it ships in the FastLane release; reinstall with install.sh)")

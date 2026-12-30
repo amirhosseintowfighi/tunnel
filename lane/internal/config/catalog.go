@@ -58,4 +58,12 @@ var Catalog = []Template{
 		Desc: "GRE over a private IPv6 carried in IP proto 41 (kernel) - for paths that drop 47 but pass 41"},
 	{Name: "4in6", Short: "f46", Proto: "4in6", NeedsEntryIP: true, NeedsV6: true,
 		Desc: "GRE between the servers' public IPv6 addresses (kernel) - when the IPv4 path is blocked"},
+	{Name: "ipsec-udp", Short: "ipu", Proto: "ipsec", Wire: "udp", Port: 4500, RandomPort: true,
+		Desc: "IPsec in the kernel, ESP inside UDP; also from behind NAT"},
+	{Name: "ipsec-esp", Short: "ipe", Proto: "ipsec", Wire: "esp", Port: 4500, RandomPort: true,
+		Desc: "IPsec in the kernel, plain ESP (IP proto 50): the least overhead"},
+	{Name: "ipsec-fou", Short: "ipf", Proto: "ipsec", Wire: "fou", Port: 4500, RandomPort: true,
+		Desc: "IPsec in the kernel inside GRE over UDP (FOU)"},
+	{Name: "ipsec-moi", Short: "ipm", Proto: "ipsec", Wire: "moi", Port: 4500, RandomPort: true,
+		Desc: "IPsec in the kernel inside MPLS over IP (IP proto 137), where the kernel has it"},
 }

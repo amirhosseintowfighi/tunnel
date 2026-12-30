@@ -56,6 +56,7 @@ attacker who runs code of their choice inside it.
 | frp, backhaul (made after v1.2.0, or sealed) | Noise NNpsk0 inside the helper program | the shared secret of the invite |
 | an old frp, not sealed | frp's own | **the server is not authenticated** |
 | **an old backhaul, not sealed** | **none** (shown by listening in) | only a token |
+| ipsec-udp, -esp, -fou, -moi | ESP with AES-256-GCM in the kernel, replay window of 1024 and extended sequence numbers; new keys every hour from Noise NNpsk0, also after every restart. What was recorded earlier stays unreadable if the secret leaks later | shared secret of the invite: whoever has it can pose as either side |
 | golden-gre | XChaCha20-Poly1305 | shared secret; no replay window |
 | xray, lightway, khaymali | helper program | as in that project; not examined here |
 | **vxlan, gre, 6to4, 4in6** | **none** | **none**; anyone on the path can read and inject |
@@ -73,8 +74,8 @@ traffic.
 
 ## When an invite leaks
 
-`sudo fastlane invite revoke NAME` on the exit removes the client's key. `web-tls`, `golden-gre`, `lightway`, `xray`, `frp` and
-`backhaul` have one secret for all clients; it is replaced, and the other clients need a new invite for these carriers. `vxlan`,
+`sudo fastlane invite revoke NAME` on the exit removes the client's key. `web-tls`, `golden-gre`, `ipsec-*`, `lightway`, `xray`, `frp`
+and `backhaul` have one secret for all clients; it is replaced, and the other clients need a new invite for these carriers. `vxlan`,
 `gre`, `6to4` and `4in6` have no secret to revoke and can only be turned off. If the exit itself was broken into, revoking is not
 enough: set it up anew.
 

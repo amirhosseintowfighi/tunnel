@@ -8,12 +8,17 @@
   on when SSH is cut, and a server that cannot download a release gets it from the panel. The signature is checked on
   the server.
 
+- **Four carriers that the kernel encrypts** with IPsec (AES-256-GCM): `ipsec-udp`, `ipsec-esp`, `ipsec-fou` and
+  `ipsec-moi`. Keys are new in every session and change every hour without a cut. Setup says if a kernel module is
+  missing. For new exits; see [docs/en/carriers.md](docs/en/carriers.md#ipsec).
+
 ### Security
 - A webhook must be `https://` (`http://` only for the server itself), also after a redirect. One that was set before goes
   on, with a warning in the log. Downloads of `fastlane update` follow redirects to `https://` only.
 - Failed logins can no longer fill the memory: at most 10000 addresses are remembered. An IPv6 lock holds for the /64.
 
 ### Fixed
+- The check for kernel support could fail when several carriers started at the same moment.
 - `fastlane update -rollback` checks that the earlier version runs before it stops the service.
 - Programs, backups, traffic counters and statistics are on the disk before the old file is replaced: a power cut could
   leave an empty one.

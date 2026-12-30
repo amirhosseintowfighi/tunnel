@@ -34,3 +34,27 @@ sudo fastlane carriers revoke vxlan
 
 These carriers are encrypted and need no approval, but a lot of ping or DNS traffic can draw a provider's attention, too. If
 you get a complaint, choose another carrier. Following the law and the provider's rules is up to the administrator.
+
+## IPsec
+
+`ipsec-udp`, `ipsec-esp`, `ipsec-fou` and `ipsec-moi` are encrypted and need no approval. The kernel encrypts and forwards the
+packets; FastLane agrees on the keys and sets the kernel up.
+
+| | On the wire | Behind a NAT |
+|---|---|---|
+| `ipsec-udp` | ESP in UDP | yes (tested) |
+| `ipsec-esp` | IP protocol 50 | depends on the NAT; not tested |
+| `ipsec-fou` | ESP in GRE in UDP, port + 1 | no |
+| `ipsec-moi` | ESP in MPLS, IP protocol 137 | no |
+
+- **Keys.** Every session has new random keys and SPIs, from a Noise handshake that both sides can only do with the shared
+  secret of the invite. They change every hour; the old ones can be received for another 20 seconds, so nothing is lost.
+- **Setup is all or nothing.** If a step fails, the steps before it are undone and the log names the one that failed.
+- **It is visible.** The handshake and ESP look like what they are. For a filter that lets only DNS or ICMP pass, use the
+  carriers made for that.
+- **One IPIP tunnel** between the same two servers is all the kernel allows. If you have one of your own, `ipsec-moi` cannot run.
+- `ipsec-moi` sets three sysctls and leaves them set when it stops: `net.mpls.platform_labels`, `net.ipv4.conf.lo.rp_filter=2`
+  and `net.mpls.conf.<its device>.input`.
+- An exit that was set up before has no such carriers. To get them, set the exit up again and give the entry the new invite.
+
+By hand, to see what is there (this prints the keys, do not share it): `ip xfrm state`; without keys: `ip xfrm policy`.

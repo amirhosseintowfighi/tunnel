@@ -34,6 +34,7 @@ var wires = map[string][]string{
 	"noise":      {"udp", "dns", "icmp"},
 	"sayeh":      {"udp", "dns", "icmp"},
 	"lightway":   {"", "udp", "tcp"},
+	"ipsec":      {"udp", "esp", "fou", "moi"},
 	"golden-gre": {"dns", "icmp", "none"},
 }
 
@@ -52,6 +53,9 @@ func (c Carrier) Check() error {
 		return bad("%s has no wire %q", c.Proto, c.Wire)
 	}
 	if c.Port < 0 || c.Port > 65535 {
+		return bad("bad port %d", c.Port)
+	}
+	if c.Proto == "ipsec" && (c.Port == 0 || c.Port == 65535) {
 		return bad("bad port %d", c.Port)
 	}
 	if c.VNI < 0 || c.VNI >= 1<<24 || c.GREKey < 0 || int64(c.GREKey) >= 1<<32 || c.SSHPool < 0 || c.SSHPool > 64 {

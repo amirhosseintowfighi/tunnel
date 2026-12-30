@@ -34,7 +34,7 @@ func TestCanLink(t *testing.T) {
 				t.Errorf("%s: not explained: %v", kind, err)
 			}
 		}
-		if _, err := os.Stat("/sys/class/net/flcheck0"); err == nil {
+		if _, err := os.Stat("/sys/class/net/flcheck" + kind); err == nil {
 			t.Fatalf("%s: device left behind", kind)
 		}
 	}

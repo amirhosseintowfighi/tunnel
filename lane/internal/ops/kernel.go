@@ -21,6 +21,8 @@ var links = map[string]struct {
 	"gre":    {"ip_gre", []string{"local", "192.0.2.1", "remote", "192.0.2.2", "key", "424242"}},
 	"vxlan":  {"vxlan", []string{"id", "16000000", "local", "192.0.2.1", "remote", "192.0.2.2", "dstport", "65000"}},
 	"sit":    {"sit", []string{"local", "192.0.2.1", "remote", "192.0.2.2"}},
+	"ipip":   {"ipip", []string{"local", "192.0.2.1", "remote", "192.0.2.2"}},
+	"xfrm":   {"xfrm_interface", []string{"if_id", "4242424"}},
 	"ip6gre": {"ip6_gre", []string{"local", "2001:db8::1", "remote", "2001:db8::2"}},
 }
 
@@ -31,13 +33,16 @@ func CanLink(kind string) error {
 	if !ok {
 		return fmt.Errorf("unknown device type %q", kind)
 	}
-	const dev = "flcheck0"
+	dev := "flcheck" + kind // several may be tried at once
 	_, err := Run("ip", append([]string{"link", "add", dev, "type", kind}, l.args...)...)
+	if err != nil && strings.Contains(err.Error(), "File exists") {
+		return nil // another carrier or program is trying the same just now: the kernel can
+	}
 	if err != nil {
 		return ExplainLink(kind, err)
 	}
-	_, err = Run("ip", "link", "del", dev)
-	return err
+	_, _ = Run("ip", "link", "del", dev)
+	return nil
 }
 
 // ExplainLink adds the reason and the remedy to an error from creating a device.

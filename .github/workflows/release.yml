@@ -160,9 +160,16 @@ jobs:
           sudo systemctl disable --now iperf3 2>/dev/null || true
           # GitHub's images come with another program of this name (the Ruby tool for mobile apps)
           sudo rm -f /usr/local/bin/fastlane
-          for m in vxlan ip_gre sit ip6_gre; do sudo modprobe $m || echo "::warning::no kernel module $m"; done
+          for m in vxlan ip_gre sit ip6_gre esp4 xfrm_interface ipip fou mpls_router mpls_iptunnel; do sudo modprobe $m || echo "::warning::no kernel module $m"; done
       - name: Install, update, roll back, terminal, uninstall
         run: sudo env "PATH=$PATH" lane/test/install.sh dist/fastlane-*.tar.gz
+      - name: IPsec in the kernel, with changes of keys
+        working-directory: lane
+        run: |
+          set -o pipefail
+          go test -c -o out/ipsec.test ./internal/ipsec
+          sudo out/ipsec.test -test.v -test.run TestKernel | tee out/ipsec.log
+          ! grep -- '--- SKIP' out/ipsec.log
       - name: End-to-end tests
         working-directory: lane
         run: |

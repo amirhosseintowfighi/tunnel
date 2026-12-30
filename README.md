@@ -184,6 +184,10 @@ At the end you get:
 | `khaymali` | TCP 4443 |
 | `vxlan` | UDP 4789 |
 | `gre` | IP protocol 47 |
+| `ipsec-udp` | UDP, a random port picked by the wizard |
+| `ipsec-esp` | the same, and IP protocol 50 |
+| `ipsec-fou` | that UDP port and the one after it |
+| `ipsec-moi` | that UDP port, and IP protocol 137 |
 | `fastlane-icmp`, `noise-icmp`, `golden-gre` | ICMP echo |
 
 These are the defaults; the wizard prints your actual list. With `ufw`, for example:
@@ -277,10 +281,17 @@ you out of SSH.
 | 19 | `xray` | the FastLane stack tunnelled over **Xray VLESS + Reality**, so the link looks like an ordinary HTTPS visit to a borrowed SNI; Xray-core is fetched on demand and checked against a pinned SHA-256 | TCP 443 |
 | 20 | `frp` | the FastLane stack over one TCP stream carried by **frp** (fast reverse proxy), fetched on demand | TCP |
 | 21 | `backhaul` | the FastLane stack over **Backhaul**, a reverse tunnel tuned for Iran-abroad links, fetched on demand | TCP |
+| 22 | `ipsec-udp` | **IPsec in the kernel**: ESP with AES-256-GCM inside UDP. The kernel encrypts, FastLane only changes the keys | raw UDP |
+| 23 | `ipsec-esp` | same, without UDP around it: the least overhead | IP proto 50 |
+| 24 | `ipsec-fou` | same, inside GRE over UDP (FOU) | raw UDP |
+| 25 | `ipsec-moi` | same, inside MPLS over IP, for paths that pass only unusual protocols | IP proto 137 |
 
 Carriers 14–16 need the entry's public IPv4 (the exit addresses its return packets to it); the wizard asks.
 `fastlane-spoof` only works where the servers' provider lets them send packets with a forged source address, and
 `6to4` / `4in6` need the `sit` / `ip6gre` kernel modules and (for `4in6`) a public IPv6 on both servers.
+The `ipsec-*` carriers need the kernel modules `esp4` and `xfrm_interface`, plus `fou` and `ip_gre` for `ipsec-fou`, or
+`mpls_router`, `mpls_iptunnel` and `ipip` for `ipsec-moi`. Setup says what is missing. They do not hide that they are IPsec,
+so a strict filter can recognise them. Behind a NAT use `ipsec-udp`. Details: [docs/en/carriers.md](docs/en/carriers.md#ipsec).
 `xray`, `frp` and `backhaul` run an external program per carrier. Inside `frp` and `backhaul` FastLane encrypts with its
 own keys (Noise), so the external program is transport only. That holds for carriers made after v1.2.0; older ones
 relied on the program alone, and **`backhaul` was not encrypted at all**. Turn it on for them with `fastlane carriers seal`
@@ -585,7 +596,7 @@ Take it back:
 ```bash
 sudo fastlane invite revoke iran2
 ```
-Some carriers (`web-tls`, `golden-gre`, `lightway`, `xray`, `frp`, `backhaul`) share one secret between all clients. Revoking
+Some carriers (`web-tls`, `golden-gre`, `ipsec-*`, `lightway`, `xray`, `frp`, `backhaul`) share one secret between all clients. Revoking
 replaces it, so the other clients need a new invite for these (`fastlane invite show NAME`); their other carriers go on. Put it in with
 *Replace invite* in the panel (exit → *Manage*): if it does not work, the old one comes back by itself.
 

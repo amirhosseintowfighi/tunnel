@@ -146,7 +146,7 @@ func wizardExit(path string, existing *config.File) {
 	if ops.IsRoot() {
 		sel = slices.DeleteFunc(sel, func(i int) bool {
 			t := config.Catalog[i]
-			err := carrier.Preflight(t.Proto)
+			err := carrier.Preflight(t.Proto, t.Wire)
 			if err == nil {
 				return false
 			}
@@ -177,16 +177,21 @@ func wizardExit(path string, existing *config.File) {
 				def = alt
 			}
 			for {
-				c.Port = ui.AskInt(t.Name+" port", def, 1, 65535)
-				who := taken[portKey(c.Carrier, c.Port)]
+				c.Port = ui.AskInt(t.Name+" port", def, 1, 65535-extraPorts(c.Carrier))
+				who := ""
+				for _, p := range portsOf(c.Carrier) {
+					if who = taken[portKey(c.Carrier, p)]; who != "" {
+						break
+					}
+				}
 				if who == "" {
 					break
 				}
 				ui.Fail("port %d is already used by %s: choose another one", c.Port, who)
 			}
 		}
-		if c.Port != 0 {
-			taken[portKey(c.Carrier, c.Port)] = t.Name
+		for _, p := range portsOf(c.Carrier) {
+			taken[portKey(c.Carrier, p)] = t.Name
 		}
 		if t.NeedsEntryIP {
 			needEntryIP = true
@@ -323,6 +328,8 @@ func fillCarrierSecrets(c *config.ServerCarrier, host string, idx int) error {
 			return err
 		}
 		c.CACert, c.LWCert, c.LWKey, c.LWUser, c.LWPass = ca, crt, key, "fastlane", randHex(16)
+	case "ipsec":
+		c.Secret = randHex(32)
 	case "golden-gre":
 		c.Secret, c.GREKey = randHex(32), 41+idx
 	case "vxlan":
@@ -377,6 +384,12 @@ func printPorts(s *config.Server) {
 			ui.Info("  %-12s TCP %d", c.Name, c.Port)
 		case c.Proto == "golden-gre":
 			ui.Info("  %-12s ICMP echo (Golden-GRE relay) + its loopback ports", c.Name)
+		case c.Proto == "ipsec" && c.Wire == "esp":
+			ui.Info("  %-12s UDP %d and IP protocol 50 (ESP)", c.Name, c.Port)
+		case c.Proto == "ipsec" && c.Wire == "fou":
+			ui.Info("  %-12s UDP %d and %d", c.Name, c.Port, c.Port+1)
+		case c.Proto == "ipsec" && c.Wire == "moi":
+			ui.Info("  %-12s UDP %d and IP protocol 137 (MPLS)", c.Name, c.Port)
 		case c.Proto == "gre":
 			ui.Info("  %-12s IP protocol 47", c.Name)
 		case c.Proto == "6to4":
@@ -470,7 +483,7 @@ func wizardEntry(path string, existing *config.File) {
 	ui.OK("exit %s (%s), %d carriers: %s", e.Name, e.Host, len(e.Carriers), carrierNames(e))
 	accepted := askRisky(e.Carriers)
 	for _, c := range e.Carriers {
-		if err := carrier.Preflight(c.Proto); err != nil && ops.IsRoot() {
+		if err := carrier.Preflight(c.Proto, c.Wire); err != nil && ops.IsRoot() {
 			ui.Warn("%s cannot run on this server: %v", c.Name, err)
 		}
 		switch {
@@ -713,4 +726,19 @@ func cmdPanelPasswd(args []string) {
 	}
 	ui.OK("panel: https://%s  user %s  password %s", panelHost(f.Client.Panel.Listen), f.Client.Panel.User, shown)
 	ui.Info("restart to apply: systemctl restart fastlane")
+}
+
+// extraPorts is how many ports after its own c uses.
+func extraPorts(c config.Carrier) int {
+	if c.Proto == "ipsec" && c.Wire == "fou" {
+		return 1
+	}
+	return 0
+}
+
+func portsOf(c config.Carrier) (p []int) {
+	for i := 0; c.Port != 0 && i <= extraPorts(c); i++ {
+		p = append(p, c.Port+i)
+	}
+	return p
 }

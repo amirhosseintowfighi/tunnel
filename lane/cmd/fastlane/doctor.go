@@ -175,11 +175,11 @@ func checkCarriers(l *findings, f *config.File) {
 		if (c.Proto == "frp" || c.Proto == "backhaul") && !c.Sealed {
 			l.warn("carriers", "fastlane carriers seal "+c.Name+"  (on both servers)", "%s%s was made before v1.3.0 and is not encrypted by FastLane", where, c.Name)
 		}
-		if !a.Allow(c) || done[c.Proto] {
+		if !a.Allow(c) || done[c.Proto+c.Wire] {
 			return
 		}
-		done[c.Proto] = true
-		if err := carrier.Preflight(c.Proto); err != nil {
+		done[c.Proto+c.Wire] = true
+		if err := carrier.Preflight(c.Proto, c.Wire); err != nil {
 			l.warn("carriers", "", "%s%s cannot run on this server: %v", where, c.Name, err)
 		}
 	}

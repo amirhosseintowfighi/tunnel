@@ -28,6 +28,7 @@ about a second.
 | `secure`, `backup` | encryption of secrets and backups |
 | `sup` | keeps the carriers up, measures them, chooses, changes with a way back |
 | `carrier` | brings up each carrier on both sides; `link` is the shared session and the Noise key change |
+| `ipsec` | the IPsec carriers: handshake, change of keys, and the kernel's side with a way back |
 | `dgram`, `web`, `sayeh`, `sshcarrier`, `raw`, `facade` | the engines of the carriers |
 | `forward` | rules of the ports, plans, pools and traffic counters, with nftables |
 | `panel` | API, web panel, accounts, bot, backups, probe |

@@ -2,6 +2,7 @@
 # Every carrier type between an exit ns and an entry ns (no filter, then the strict filter).
 #   FILTER=1 test/e2e_all.sh     -> with the nftables model of the strict Iranian path
 #   KERNEL=1 test/e2e_all.sh     -> the carriers that need kernel modules (gre, sit, ip6gre) instead
+#   IPSEC=1  test/e2e_all.sh     -> the carriers that the kernel encrypts instead
 #   LOSSY=1  test/e2e_all.sh     -> over a lossy, rate-limited link between stock-tuned servers
 set -u
 cd "$(dirname "$0")/.."
@@ -60,10 +61,23 @@ if [ "${KERNEL:-0}" = 1 ]; then
   for x in "lcli fd01::2 c0" "lmid fd01::1 m0" "lmid fd02::1 m1" "lsrv fd02::2 s0"; do set -- $x; ip -n $1 -6 addr add $2/64 dev $3 nodad; done
   ip -n lcli -6 route add default via fd01::1; ip -n lsrv -6 route add default via fd02::1
 fi
+if [ "${IPSEC:-0}" = 1 ]; then
+  WANT=; why=
+  can(){ ip -n lmid link add t0 type "$@" 2>/dev/null && ip -n lmid link del t0; }
+  has(){ for m in "$@"; do modprobe -q $m 2>/dev/null; [ -d /sys/module/$m ] || grep -q "/$m.ko" /lib/modules/"$(uname -r)"/modules.builtin 2>/dev/null || return 1; done; }
+  if can xfrm if_id 7 && has esp4; then
+    WANT="ipsec-udp ipsec-esp"
+    can gre local 10.0.1.1 remote 10.0.1.2 && has fou && WANT="$WANT ipsec-fou" || why="no gre or fou"
+    can ipip local 10.0.1.1 remote 10.0.1.2 && has mpls_router mpls_iptunnel && WANT="$WANT ipsec-moi" || why="$why no mpls"
+  else why="no xfrm interface or no esp4"; fi
+  [ -z "$why" ] || echo "SKIP: this kernel has $why"
+  [ -n "$WANT" ] || exit 77
+fi
 SEL=${ONLY:-}; [ -n "$SEL" ] || SEL=$(for w in $WANT; do echo "$names" | grep -nx "$w" | cut -d: -f1; done | paste -sd,)
 # answers: type, host, index, carriers, ports(fastlane,sayeh,web), sni, ports(lightway,khaymali,vxlan), NAT, iface, client, entry ip, service
 ANS='\n\n\n\n\n\n\ny\ns0\nentry\n10.0.1.2\nn\n'
 [ "${KERNEL:-0}" = 1 ] && { ANS='y\ns0\nentry\n10.0.1.2\n'; [[ $WANT == *4in6* ]] && ANS="fd02::2\n${ANS}fd01::2\n"; ANS="${ANS}n\n"; }  # no ports to ask for
+[ "${IPSEC:-0}" = 1 ] && ANS="$(printf '\\\\n%.0s' $WANT)"'y\ns0\nentry\nn\n'  # a port each
 risky=$(grep -qE ' (vxlan|gre|4in6|6to4) ' <<< " $WANT " && [ -z "${ONLY:-}" ] && echo 'y\n')
 printf "1\n10.0.2.2\n1\n$SEL\n$risky$ANS" | ip netns exec lsrv $BIN setup -c $T/exit.json > $T/wiz-exit.out 2>&1
 INV=$(grep -o 'FL[12]:[A-Za-z0-9_-]*' $T/wiz-exit.out | head -1)
@@ -76,4 +90,4 @@ grep -E 'not started|exited' $T/exit.log | sed 's/\x1b\[[0-9;]*m//g' | head
 if [ -n "${ONLY:-}" ]; then exit; fi
 # without a filter every carrier must carry traffic; with loss, less is asked of them
 python3 test/check_report.py $T/report.json $([ "${LOSSY:-0}" = 1 ] && echo 0.5 || echo 1) "${GOOD:-$WANT}" "$CUT" || exit 1
-[ "${KERNEL:-0}" = 0 ] || [ -z "$why" ] || exit 77
+[ "${KERNEL:-0}${IPSEC:-0}" = 00 ] || [ -z "$why" ] || exit 77

@@ -18,7 +18,7 @@ import (
 // Check).
 type Carrier struct {
 	Name   string `json:"name"`           // unique per exit, e.g. fastlane-dns
-	Proto  string `json:"proto"`          // fastlane | noise | sayeh | web | khaymali | golden-gre | lightway | vxlan | gre
+	Proto  string `json:"proto"`          // fastlane | noise | sayeh | web | khaymali | golden-gre | lightway | vxlan | gre | ipsec
 	Wire   string `json:"wire,omitempty"` // udp | dns | icmp (fastlane, noise, sayeh); dns | icmp (golden-gre)
 	Port   int    `json:"port,omitempty"` // udp / tcp port
 	ICMPID uint16 `json:"icmp_id,omitempty"`

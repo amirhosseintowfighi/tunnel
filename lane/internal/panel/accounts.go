@@ -11,8 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/crypto/bcrypt"
-
 	"lane/internal/config"
 )
 
@@ -33,9 +31,7 @@ func (s *Server) accountRoutes(api *http.ServeMux) {
 			return
 		}
 		c := caller(r)
-		a, ok := s.account(c.Name)
-		if !ok || bcrypt.CompareHashAndPassword([]byte(a.passHash), []byte(req.Old)) != nil {
-			errOut(w, 400, errors.New("the current password is wrong"))
+		if !s.confirmPass(w, r, c.Name, req.Old, "the current password is wrong") {
 			return
 		}
 		h, err := hashPassword(req.New)
@@ -94,9 +90,7 @@ func (s *Server) accountRoutes(api *http.ServeMux) {
 			return
 		}
 		c := caller(r)
-		a, _ := s.account(c.Name)
-		if bcrypt.CompareHashAndPassword([]byte(a.passHash), []byte(req.Pass)) != nil {
-			errOut(w, 400, errors.New("wrong password"))
+		if !s.confirmPass(w, r, c.Name, req.Pass, "wrong password") {
 			return
 		}
 		m.logf("[panel] two-step login turned off for %s", c.Name)

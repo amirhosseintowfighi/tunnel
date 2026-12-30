@@ -60,13 +60,12 @@ func (s *Server) termTicketFor(w http.ResponseWriter, r *http.Request) {
 		errOut(w, 403, errors.New("turn on two-step sign-in for your account first"))
 		return
 	}
-	if _, err := s.checkLogin(c.Name, req.Pass, req.Code); err != nil {
+	if err := s.guess(r.Context(), ip, func() error { _, err := s.checkLogin(c.Name, req.Pass, req.Code); return err }); err != nil {
 		if err != errNeedCode {
-			s.failed(ip)
 			time.Sleep(time.Second)
 		}
 		s.auditTerm(r, c.Name, 403, "refused: "+err.Error())
-		errOut(w, 403, err)
+		errOut(w, guessStatus(err, 403), err)
 		return
 	}
 	b := make([]byte, 24)

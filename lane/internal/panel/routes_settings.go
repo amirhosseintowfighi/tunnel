@@ -14,8 +14,6 @@ import (
 
 	"lane/internal/safehttp"
 
-	"golang.org/x/crypto/bcrypt"
-
 	"lane/internal/config"
 	"lane/internal/forward"
 	"lane/internal/notify"
@@ -41,8 +39,7 @@ func (s *Server) settingsRoutes(api *http.ServeMux) {
 			return
 		}
 		p := s.panelCfg()
-		if bcrypt.CompareHashAndPassword([]byte(p.PassHash), []byte(req.Old)) != nil {
-			errOut(w, 400, errors.New("current password is wrong"))
+		if !s.confirmPass(w, r, p.User, req.Old, "current password is wrong") {
 			return
 		}
 		h, err := hashPassword(req.New)

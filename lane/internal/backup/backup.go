@@ -89,7 +89,8 @@ func Decrypt(b []byte, pass string) ([]byte, error) {
 	if json.Unmarshal(b, &e) != nil || e.Enc != 1 || e.KDF != "scrypt" {
 		return nil, errors.New("not an encrypted FastLane backup")
 	}
-	if e.N < 1<<10 || e.N > 1<<20 || e.R < 1 || e.R > 32 || e.P < 1 || e.P > 4 || len(e.Nonce) != 12 {
+	if e.N < 1<<10 || e.N > 1<<20 || e.R < 1 || e.R > 32 || e.P < 1 || e.P > 4 || e.N*e.R > 1<<20 || // 128 MB
+		len(e.Nonce) != 12 {
 		return nil, errors.New("bad backup header")
 	}
 	key, err := scrypt.Key([]byte(pass), e.Salt, e.N, e.R, e.P, 32)

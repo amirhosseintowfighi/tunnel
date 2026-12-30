@@ -899,7 +899,7 @@ const Commands = {
       ${c(fa ? 'ری‌استارت سرویس' : 'Restart the service', '', 'sudo systemctl restart fastlane')}
       ${c(fa ? 'بازنشانی رمز پنل' : 'Reset the panel password', '', 'sudo fastlane panel-passwd')}
       ${ex ? c(fa ? `پینگ داخل تانل ${exitLabel(ex)}` : `Ping inside the ${exitLabel(ex)} tunnel`, '', `ping -c 5 ${ex.peer || '10.77.' + ex.index + '.1'}`) : ''}
-      ${c(fa ? 'به‌روزرسانی' : 'Update', fa ? 'تنظیمات می‌ماند.' : 'Settings are kept.', 'curl -fsSL https://raw.githubusercontent.com/amirhosseintowfighi/tunnel/main/lane/install.sh | sudo bash')}
+      ${c(fa ? 'به‌روزرسانی' : 'Update', fa ? 'تنظیمات می‌ماند.' : 'Settings are kept.', 'sudo fastlane update')}
       ${c(fa ? 'API با توکن' : 'API with a token', fa ? 'توکن را در تنظیمات ← API بسازید.' : 'Create the token in Settings → API.', `curl -sk -H "Authorization: Bearer fl_..." ${location.origin}${location.pathname}api/overview`)}
       ${c(fa ? 'حذف کامل' : 'Remove everything', '', 'sudo fastlane uninstall')}
     </div>`;

@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"lane/internal/config"
+	"lane/internal/safehttp"
 )
 
 /* ---------------------------------------------------------------- Bot API */
@@ -127,9 +128,9 @@ func (s *Server) startBot() {
 		return
 	}
 	n := newTGNet(s.M)
-	s.bot = &tgBot{s: s, net: n, client: &http.Client{Transport: n, Timeout: 45 * time.Second}, base: "https://api.telegram.org",
+	s.bot = &tgBot{s: s, net: n, client: &http.Client{Transport: n, Timeout: 45 * time.Second, CheckRedirect: safehttp.Redirects(3)}, base: "https://api.telegram.org",
 		codes: map[string]pairCode{}, fails: map[int64][]time.Time{}, asks: map[int64]apiAsk{}}
-	s.M.Note.SetTelegramClient(&http.Client{Transport: n, Timeout: 25 * time.Second})
+	s.M.Note.SetTelegramClient(&http.Client{Transport: n, Timeout: 25 * time.Second, CheckRedirect: safehttp.Redirects(3)})
 	go s.bot.loop(s.M.context())
 	go s.backupLoop(s.M.context())
 	go s.remoteLoop(s.M.context())

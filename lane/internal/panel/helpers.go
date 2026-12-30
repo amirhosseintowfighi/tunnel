@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"lane/internal/forward"
+	"lane/internal/safehttp"
 )
 
 func inRanges(rs []forward.Range, p int) bool {
@@ -80,19 +82,21 @@ func latestRelease(ctx context.Context) (string, string, error) {
 	defer cancel()
 	req, _ := http.NewRequestWithContext(ctx, "GET", "https://api.github.com/repos/amirhosseintowfighi/tunnel/releases/latest", nil)
 	req.Header.Set("Accept", "application/vnd.github+json")
-	r, err := http.DefaultClient.Do(req)
+	r, err := (&http.Client{CheckRedirect: safehttp.Redirects(3)}).Do(req)
 	if err != nil {
 		return "", "", errors.New("GitHub is not reachable from this server")
 	}
 	defer r.Body.Close()
 	var j struct {
 		Tag string `json:"tag_name"`
-		URL string `json:"html_url"`
 	}
-	if r.StatusCode != 200 || json.NewDecoder(r.Body).Decode(&j) != nil {
+	if r.StatusCode != 200 || json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&j) != nil {
 		return "", "", fmt.Errorf("GitHub answered %d", r.StatusCode)
 	}
-	return j.Tag, j.URL, nil
+	if vparts(j.Tag) == nil { // it is shown, and may be installed
+		return "", "", errors.New("GitHub's answer has no version")
+	}
+	return j.Tag, "https://github.com/amirhosseintowfighi/tunnel/releases/tag/" + j.Tag, nil
 }
 
 // newer reports whether version a (v1.2.3) is newer than b.

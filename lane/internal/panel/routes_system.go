@@ -2,6 +2,7 @@ package panel
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"strings"
 
 	"lane/internal/backup"
+	"lane/internal/config"
 	"lane/internal/ops"
 )
 
@@ -33,10 +35,10 @@ func (s *Server) systemRoutes(api *http.ServeMux) {
 			return
 		}
 		if f.Client.Panel == nil || f.Client.Panel.PassHash == "" {
-			cur := s.panelCfg()
-			f.Client.Panel = &cur
+			p := s.panelCfg()
+			f.Client.Panel = &p
 		}
-		if err := f.Save(m.path); err != nil {
+		if err := saveRestored(m, f); err != nil {
 			errOut(w, 500, err)
 			return
 		}
@@ -87,4 +89,14 @@ func (s *Server) systemRoutes(api *http.ServeMux) {
 		res["available"] = err == nil && latest != "" && newer(latest, s.Version)
 		jsonOut(w, 200, res)
 	})
+}
+
+// saveRestored puts f in the place of the config, and keeps that one for
+// "fastlane restore-config": with f nobody may be able to sign in any more.
+func saveRestored(m *Manager, f *config.File) error {
+	cur := m.File()
+	if err := cur.Save(m.path + ".bak"); err != nil {
+		return fmt.Errorf("cannot keep a copy of the current config: %w", err)
+	}
+	return f.Save(m.path)
 }

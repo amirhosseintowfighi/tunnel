@@ -290,13 +290,17 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		errOut(w, 400, errors.New("bad request"))
 		return
 	}
-	a, err := s.checkLogin(req.User, req.Pass, req.Code)
+	var a account
+	err := s.guess(r.Context(), ip, func() (err error) { a, err = s.checkLogin(req.User, req.Pass, req.Code); return err })
+	if st := guessStatus(err, 0); st != 0 {
+		errOut(w, st, err)
+		return
+	}
 	if err == errNeedCode {
 		jsonOut(w, 401, map[string]any{"error": err.Error(), "need_code": true})
 		return
 	}
 	if err != nil {
-		s.failed(ip)
 		time.Sleep(time.Second)
 		s.M.logf("[panel] failed login from %s", ip)
 		s.audit.add(AuditEntry{T: time.Now().Unix(), Who: req.User, IP: ip, Action: "login", Status: 401, Detail: err.Error()})

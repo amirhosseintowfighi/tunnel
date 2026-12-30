@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"lane/internal/safehttp"
 	"net/http"
 	"net/url"
 	"time"
@@ -31,7 +32,7 @@ type Client struct {
 
 // New returns a client with a sensible timeout.
 func New(token string) *Client {
-	return &Client{Token: token, HTTP: &http.Client{Timeout: 15 * time.Second}}
+	return &Client{Token: token, HTTP: &http.Client{Timeout: 15 * time.Second, CheckRedirect: safehttp.Redirects(3)}}
 }
 
 // Record is a DNS record (only the fields we use).

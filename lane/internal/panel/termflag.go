@@ -2,6 +2,7 @@ package panel
 
 import (
 	"fmt"
+	"lane/internal/fsafe"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -22,9 +23,7 @@ func AllowTerminal(cfgPath string, d time.Duration) error {
 	if d > 0 {
 		until = time.Now().Add(d).Unix()
 	}
-	p := terminalFlag(cfgPath)
-	os.Remove(p) // a new file, so that the mode is right
-	return os.WriteFile(p, []byte(strconv.FormatInt(until, 10)+"\n"), 0o600)
+	return fsafe.Write(terminalFlag(cfgPath), []byte(strconv.FormatInt(until, 10)+"\n"), 0o600)
 }
 
 // ForbidTerminal turns the web terminal off; open sessions end within seconds.

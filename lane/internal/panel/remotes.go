@@ -26,6 +26,7 @@ import (
 
 	"lane/internal/config"
 	"lane/internal/notify"
+	"lane/internal/safehttp"
 )
 
 type RemoteView struct {
@@ -103,7 +104,7 @@ func remoteClient(host, pin string) *http.Client {
 			}
 			return errors.New("the server's certificate changed; remove and add it again if that was expected")
 		}}
-	return &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{TLSClientConfig: tc, Proxy: nil, TLSHandshakeTimeout: 8 * time.Second}}
+	return &http.Client{Timeout: 10 * time.Second, CheckRedirect: safehttp.Redirects(3), Transport: &http.Transport{TLSClientConfig: tc, Proxy: nil, TLSHandshakeTimeout: 8 * time.Second}}
 }
 
 // fetchRemote reads the other panel's overview.

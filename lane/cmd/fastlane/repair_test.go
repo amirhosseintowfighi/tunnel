@@ -215,3 +215,45 @@ func TestRouted(t *testing.T) {
 		t.Error("missing routes are not seen")
 	}
 }
+
+func TestRepairClock(t *testing.T) {
+	defer func(f func(string, ...string) (string, error)) { runOut = f }(runOut)
+	for can, want := range map[string]int{"yes\n": 0, "no\n": 1} {
+		installs, set := 0, 0
+		runOut = func(name string, a ...string) (string, error) {
+			switch {
+			case name == "apt-get" && a[len(a)-1] == "systemd-timesyncd":
+				installs++
+			case name == "timedatectl" && a[0] == "show":
+				return can, nil
+			case name == "timedatectl" && a[0] == "set-ntp":
+				set++
+			default:
+				t.Errorf("ran %s %q", name, a)
+			}
+			return "", nil
+		}
+		if err := repairs["clock"]("", "", t.Logf); err != nil || installs != want || set != 1 {
+			t.Errorf("CanNTP %q: installs %d, set %d, %v", can, installs, set, err)
+		}
+	}
+}
+
+func TestLeftOver(t *testing.T) {
+	down := health.Finding{Level: "bad", Check: "exits", Text: "x: no carrier works"}
+	nat := health.Finding{Level: "bad", Check: "routes", Text: "no nat", Repair: "nat"}
+	for _, c := range []struct {
+		before, now findings
+		good        bool
+	}{
+		{findings{nat}, nil, true},
+		{findings{nat, down}, findings{down}, true},
+		{findings{nat}, findings{nat}, false},
+		{findings{nat}, findings{down}, false}, // it came with the repair
+		{findings{nat}, findings{{Level: "warn", Text: "x"}}, true},
+	} {
+		if g := leftOver(c.before, c.now, t.Logf); g != c.good {
+			t.Errorf("%v then %v: %v", c.before, c.now, g)
+		}
+	}
+}

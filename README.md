@@ -523,6 +523,7 @@ sudo fastlane panel-passwd && sudo systemctl restart fastlane
 | `fastlane run [-c FILE]` | both | runs the exit server or the entry supervisor; systemd uses this |
 | `fastlane status [-json]` | entry | active tunnel, speeds, switches, the state of every tunnel |
 | `fastlane doctor [-json]` | both | checks this server and says what is wrong and what to do; changes nothing; exit code 1 if something is broken |
+| `fastlane repair [-dry-run] [-only a,b] [-y]` | both | does what the doctor recommends, as far as that needs no decision of yours; asks first |
 | `fastlane probe --invite FL2:... [--isp NAME] [--out FILE]` | anywhere | one-time test of every tunnel in an invite |
 | `fastlane probe [-c FILE] [-exit NAME]` | entry | the same, for exits already in the config |
 | `fastlane carriers` | both | lists the carriers, their risk, and whether they are allowed |

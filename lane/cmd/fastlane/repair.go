@@ -107,17 +107,31 @@ func repairSession(by string, plan []health.Action, l findings, cfg string) bool
 	}
 	logf("BEGIN by %s: %s", strings.Join(strings.Fields(by), " "), strings.Join(ids, ", "))
 	good := doRepairs(plan, l, cfg, logf)
-	if len(plan) > 0 { // what is left
+	if len(plan) > 0 {
 		time.Sleep(settle)
-		l, _ = examine(cfg)
-		for _, f := range l {
-			if f.Level == "bad" {
-				logf("still broken: %s: %s", f.Check, f.Text)
-				good = false
-			}
-		}
+		now, _ := examine(cfg)
+		good = leftOver(l, now, logf) && good
 	}
 	logf("END %s", map[bool]string{true: "ok", false: "not everything is repaired"}[good])
+	return good
+}
+
+// leftOver writes down what is still broken, and reports whether the repairs did
+// their work. What no repair was for, like an exit that is down, is not held
+// against them.
+func leftOver(before, now findings, logf func(string, ...any)) bool {
+	good := true
+	for _, f := range now {
+		if f.Level != "bad" {
+			continue
+		}
+		if f.Repair == "" && slices.Contains(before, f) {
+			logf("needs a person: %s: %s", f.Check, f.Text)
+			continue
+		}
+		logf("still broken: %s: %s", f.Check, f.Text)
+		good = false
+	}
 	return good
 }
 
@@ -222,7 +236,14 @@ var repairs = map[string]func(cfg, arg string, logf func(string, ...any)) error{
 		}
 		return os.Chmod(p, 0o600)
 	},
-	"clock": func(_, _ string, _ func(string, ...any)) error { return run("timedatectl", "set-ntp", "true") },
+	"clock": func(_, _ string, logf func(string, ...any)) error {
+		if out, err := runOut("timedatectl", "show", "-p", "CanNTP", "--value"); err == nil && strings.TrimSpace(out) == "no" {
+			if err := aptInstall("systemd-timesyncd", logf); err != nil {
+				return err
+			}
+		}
+		return run("timedatectl", "set-ntp", "true")
+	},
 	"panel-port": func(cfg, _ string, logf func(string, ...any)) error {
 		// the running service would write its own copy of the config over this
 		if err := systemctl("stop", "fastlane"); err != nil {

@@ -530,6 +530,7 @@ sudo fastlane panel-passwd && sudo systemctl restart fastlane
 | `fastlane run [-c FILE]` | هر دو | اجرای سرور خارج یا ناظر سرور ایران؛ systemd از همین استفاده می‌کند |
 | `fastlane status [-json]` | ایران | تانل فعال، سرعت‌ها، تعداد سوییچ و وضعیت همه‌ی تانل‌ها |
 | `fastlane doctor [-json]` | هر دو | این سرور را بررسی می‌کند و می‌گوید چه چیزی خراب است و چه باید کرد؛ چیزی را عوض نمی‌کند؛ اگر چیزی خراب باشد کد خروج ۱ است |
+| `fastlane repair [-dry-run] [-only a,b] [-y]` | هر دو | آنچه doctor پیشنهاد می‌کند و به تصمیم شما نیاز ندارد را انجام می‌دهد؛ اول می‌پرسد |
 | `fastlane probe --invite FL2:... [--isp NAME] [--out FILE]` | هر جا | تست یک‌باره‌ی همه‌ی تانل‌های یک invite |
 | `fastlane probe [-c FILE] [-exit NAME]` | ایران | همان تست، برای exit هایی که در تنظیمات هستند |
 | `fastlane carriers` | هر دو | فهرست حامل‌ها، خطرشان و اینکه مجازند یا نه |

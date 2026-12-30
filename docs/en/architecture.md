@@ -33,6 +33,7 @@ about a second.
 | `forward` | rules of the ports, plans, pools and traffic counters, with nftables |
 | `panel` | API, web panel, accounts, bot, backups, probe |
 | `addon`, `update`, `unpack` | pinned downloads, updates, safe unpacking |
+| `bench`, `health` | history and comparison of the measurements; the list of checks and allowed repairs |
 | `ops`, `sysinfo`, `speed`, `metrics` | the system, speed tests, history |
 
 ## Choosing a carrier

@@ -82,7 +82,7 @@ func (e NoModule) Error() string {
 func MissingModule(m string) error {
 	e := NoModule{Module: m, how: "this distribution's kernel does not have it; use another carrier or another kernel"}
 	switch {
-	case container():
+	case Container():
 		e.how = "this server is a container (LXC or OpenVZ), which cannot load kernel modules itself: ask the provider to load it on the host, or use another carrier"
 	case inKernelDir(m):
 		e.CanLoad = true
@@ -119,7 +119,9 @@ func inKernelDir(m string) bool {
 	return false
 }
 
-func container() bool {
+// Container reports whether this server is a container: its kernel and its clock
+// belong to the host.
+func Container() bool {
 	if _, err := os.Stat("/proc/vz"); err == nil {
 		if _, err := os.Stat("/proc/bc"); err != nil { // the host has both
 			return true

@@ -198,8 +198,13 @@ func checkSystem(l *findings) {
 		}
 	}
 	if out, err := exec.Command("timedatectl", "show", "-p", "NTPSynchronized", "--value").Output(); err == nil && strings.TrimSpace(string(out)) == "no" {
-		l.warn("system", "timedatectl set-ntp true", "the clock is not kept in time: TLS carriers and two-step codes fail when it is off")
-		l.repairable("clock")
+		const text = "the clock is not kept in time: TLS carriers and two-step codes fail when it is off"
+		if ops.Container() {
+			l.warn("system", "this server is a container and has its clock from the host: compare it with `date -u`, and tell the provider if it is off", text)
+		} else {
+			l.warn("system", "timedatectl set-ntp true", text)
+			l.repairable("clock")
+		}
 	}
 }
 

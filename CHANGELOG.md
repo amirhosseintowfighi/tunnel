@@ -3,6 +3,15 @@
 ## Unreleased
 
 ### Added
+- **Tunnel map** in the panel (Overview, *Full map*): each exit with all of its tunnels, their ping and speed, and the one
+  that carries the traffic now. Also on a phone.
+- **Health and alerts** (the bell): exits and tunnels that are down, plans near their end, servers that do not answer, an
+  update, settings that are a risk; and the doctor of this server in the panel.
+- **`fastlane repair`**, and the same in the panel: does what the doctor recommends, after asking. A missing module or
+  package, file modes, a port of the panel that is taken, an old unit, forwarding, NAT, routes, a broken config with a good
+  copy. It stops no other program, deletes nothing and opens no firewall.
+- **History of measurements** (page Speed test): compare tunnels by exit, country, internet and hour of the day, for up to
+  180 days, with a suggestion. Reports of `fastlane probe` can be added. It stays on the server.
 - **Servers over SSH** (page Servers): add a server with its address and, once, its root password; then prepare it,
   install or update FastLane, measure it, watch it and change its address. You confirm the host key first. The work goes
   on when SSH is cut, and a server that cannot download a release gets it from the panel. The signature is checked on
@@ -27,6 +36,10 @@
 - Failed logins can no longer fill the memory: at most 10000 addresses are remembered. An IPv6 lock holds for the /64.
 
 ### Fixed
+- `xray`, `frp`, `backhaul`, `khaymali` and `lightway` start beside a program that has their port on `127.0.0.1` or another IP
+  only. If the port is really taken, the message names the program.
+- `fastlane update` on a service that runs but is not enabled at boot replaced the program without a restart or a check.
+- `fastlane probe` with several exits wrote all reports to one file; each exit has its own now.
 - `golden-gre`: a server that is an entry and an exit at once used one file for both sides, and one of them did not come up.
 - The check for kernel support could fail when several carriers started at the same moment.
 - `fastlane uninstall` deleted all of `/etc/golden-gre` and any interface whose name starts with `fl` or `fs`, also of

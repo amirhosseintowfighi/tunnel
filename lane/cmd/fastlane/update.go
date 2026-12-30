@@ -56,7 +56,8 @@ func cmdUpdate(args []string) {
 	if p, err := filepath.EvalSymlinks(bin); err == nil {
 		bin = p
 	}
-	service := exec.Command("systemctl", "is-enabled", "fastlane").Run() == nil
+	// A service that runs but does not start at boot is a service all the same.
+	service := systemctl("is-enabled", "--quiet", "fastlane") == nil || systemctl("is-active", "--quiet", "fastlane") == nil
 
 	if *rollback {
 		undo := func() error {

@@ -111,6 +111,32 @@ kill -STOP "$p"; for _ in $(seq 30); do sleep 1; q=$(systemctl show -p MainPID -
 rm -r /etc/systemd/system/fastlane.service.d; systemctl daemon-reload; systemctl restart fastlane; stable "$V"; ok $? "runs"
 fastlane doctor -json > "$T/doc"; python3 -c "import json,sys;[print('        '+c['level'],c['text'][:150]) for c in json.load(open('$T/doc'))['checks'] if c['level']!='ok']"
 grep -q '"check": *"service"' "$T/doc" && grep -q '"bad": 0' "$T/doc"; ok $? "doctor finds nothing broken"
+echo "### repair"
+broken(){ nft delete table ip fastlane_exit; sysctl -qw net.ipv4.ip_forward=0; chmod 644 $C; systemctl disable -q fastlane; }
+whole(){ nft list table ip fastlane_exit 2>/dev/null | grep -q masquerade && [ "$(cat /proc/sys/net/ipv4/ip_forward)" = 1 ] && [ "$(stat -c %a $C)" = 600 ] && systemctl is-enabled -q fastlane; }
+whole; ok $? "whole to begin with"; broken; ! whole; ok $? "broken: NAT, forwarding, file mode, start at boot"
+p=$(systemctl show -p MainPID --value fastlane)
+fastlane repair -dry-run > "$T/out" 2>&1; ! whole && [ "$(cat /proc/sys/net/ipv4/ip_forward)" = 0 ]; ok $? "-dry-run changes nothing"
+echo | fastlane repair > "$T/out" 2>&1; ! whole; ok $? "nor does an empty answer"
+fastlane repair -y > "$T/out" 2>&1; ok $? "repair: $(grep -vE ' (BEGIN|perms|enable|forwarding|nat)' "$T/out" | tail -4)"; whole; ok $? "all four are back"
+[ "$p" = "$(systemctl show -p MainPID --value fastlane)" ]; ok $? "without a restart of the service"
+is "$(stat -c %a /var/lib/fastlane/repair.log)" 600 "its log is for root only"
+systemctl stop fastlane; mv /etc/fastlane "$T/exit"; mkdir -m 700 /etc/fastlane # the panel is on an entry
+echo '{"role":"entry","client":{"exits":[{"name":"x","host":"192.0.2.8","index":1,"id":{"name":"x"},"carriers":[{"name":"ssh","short":"ssh","proto":"ssh","port":22,"subnet":"10.77.1.0/30"}]}],"forwards":[{"id":1,"ports":"7443","proto":"tcp","exit":"x"}]}}' > $C; chmod 600 $C
+printf '127.0.0.1:2255\npanel-pass-1\n' | fastlane panel-passwd > "$T/out" 2>&1; systemctl start fastlane; stable "$V"; ok $? "an entry with the panel: $(tail -2 "$T/out" | head -1 | cut -c1-60)"
+api(){ curl -sk --max-time 60 -b "$T/jar" -c "$T/jar" -H 'X-FastLane: 1' -H 'Content-Type: application/json' "$@"; }
+U=https://127.0.0.1:2255/api
+api -d '{"user":"admin","pass":"panel-pass-1"}' $U/login > "$T/out"; api $U/overview | grep -q '"exits"'; ok $? "signed in"
+broken(){ nft delete table ip fastlane_entry; sysctl -qw net.ipv4.ip_forward=0; chmod 644 $C; systemctl disable -q fastlane; }
+whole(){ nft list table ip fastlane_entry > /dev/null 2>&1 && [ "$(cat /proc/sys/net/ipv4/ip_forward)" = 1 ] && [ "$(stat -c %a $C)" = 600 ] && systemctl is-enabled -q fastlane; }
+whole; ok $? "whole to begin with"; broken; is "$(api "$U/health?fresh=1" | python3 -c 'import json,sys; print(*sorted(r["id"] for r in json.load(sys.stdin)["repairs"]))')" "enable forwarding nat perms" "the panel, in its confinement, sees the same"
+api -d '{"repairs":["nat"]}' $U/health/repair | grep -q error; ok $? "it asks for a confirmation"
+api -d '{"repairs":["nat; touch /x"],"accept":true}' $U/health/repair | grep -q error; ok $? "and takes known names only"
+api -d '{"repairs":["enable","forwarding","nat","perms"],"accept":true}' $U/health/repair > "$T/out"
+for _ in $(seq 30); do sleep 1; api $U/health/log | grep -q 'END ok' && break; done; whole; ok $? "repaired from the panel $(head -c 200 "$T/out")"; api $U/health/log | head -c 900; echo
+grep -q 'BEGIN by panel:admin' /var/lib/fastlane/repair.log; ok $? "the log says who"
+systemctl stop fastlane; rm -r /etc/fastlane; mv "$T/exit" /etc/fastlane; systemctl start fastlane; stable "$V"; ok $? "the exit runs again"
+
 kill $LOCAL
 inv(){ fastlane invite "$1" 2>/dev/null | grep -o 'FL2:[A-Za-z0-9_-]*' | head -1; }
 [ -n "$(inv second)" ]; ok $? "another client can be invited"

@@ -8,6 +8,15 @@ Run this first, on both servers. It says what is wrong and what to do; it prints
 sudo fastlane doctor
 ```
 
+What it can put right by itself, this does. It shows the list and asks first; `-dry-run` only shows it:
+
+```bash
+sudo fastlane repair
+```
+
+The panel of the entry has the same on the page *Health and alerts* (the bell at the top). No other program is stopped, no file
+deleted, no firewall opened. The log stays in `/var/lib/fastlane/repair.log`.
+
 Then the carriers on the entry, and the log:
 
 ```bash
@@ -35,13 +44,34 @@ journalctl -u fastlane -n 100 --no-pager
 | `... was not switched to` | the carrier you chose was measured and does not work; the traffic did not move |
 | `broke several times in a row` | the carrier is shaky and set aside for now; turn it off if it stays so |
 | `watchdog: ... systemd restarts the service` | a part of the service hangs; report the log lines before it |
-| `port 443 is in use` | another program has the port; the line names it |
+| `port 443 is in use` | another program has the port; the line names it. [Port 443 is taken](#port-443-is-taken) |
 | `this kernel has no ... module` | the kernel cannot do this carrier; choose another |
 | `the unit is of an older version` | `sudo fastlane service` |
+
+## Port 443 is taken
+
+A port on an address belongs to one program. `sudo fastlane doctor` says which one has it. There are two cases:
+
+| The other program listens on | What happens |
+|---|---|
+| `127.0.0.1` or another IP of this server only | nothing is wrong: the carrier opens the port on the server's own IP. That goes for `xray`, `frp`, `backhaul`, `khaymali` and `lightway` too |
+| all addresses (`0.0.0.0` or `*`) | they cannot share it; the carrier stays off and the others work |
+
+In the second case do one of these. FastLane does not stop a program or change a port by itself: that would break your service or
+the invite.
+
+1. Move the other program to `127.0.0.1`. nginx: `listen 127.0.0.1:443 ssl;`. x-ui or xray: `"listen": "127.0.0.1"` in the inbound.
+   Only right if nobody needs it from outside.
+2. If the server has two IPs, put the other program on one, and set `"bind"` of the carrier in the config to the other.
+3. Run `sudo fastlane setup` on the exit and give another port, such as 8443; then get a new invite.
+
+TCP and UDP are apart: `lightway` and the other UDP carriers do not clash with a web server that has TCP 443 only. nginx with
+HTTP/3 takes UDP 443 as well.
 
 ## It is slow
 
 - In the panel: *Speed test, Compare all tunnels*. If all are slow, it is the path or the server, not a carrier.
+- Below it, *History and comparison*: which tunnel did best, from which internet and at what time of the day.
 - In the panel: *Diagnose* shows loss, the largest packet, and the clock difference.
 - Is one CPU core near 100%? Choose a lighter carrier (table in [validation.md](../validation.md)).
 

@@ -899,6 +899,8 @@ const Commands = {
     const fa = LANG === 'fa';
     return head(t('commands')) + `<div class="panel cmds">
       ${c(fa ? 'وضعیت تانل‌ها' : 'Tunnel status', fa ? 'تانل فعال هر خروجی، سرعت‌ها و جابه‌جایی‌ها.' : 'Active tunnel of each exit, speeds and switches.', 'sudo fastlane status')}
+      ${c(fa ? 'بررسی سرور' : 'Check the server', fa ? 'روی هر دو سرور کار می‌کند و چیزی را عوض نمی‌کند.' : 'Works on both servers and changes nothing.', 'sudo fastlane doctor')}
+      ${c(fa ? 'تعمیر' : 'Repair', fa ? 'آنچه بررسی پیشنهاد می‌کند؛ اول می‌پرسد.' : 'Does what the check recommends; asks first.', 'sudo fastlane repair')}
       ${c(fa ? 'ویزارد' : 'Wizard', fa ? 'ساخت سرور خروجی، ورودی یا تستر؛ و حذف.' : 'Create an exit, an entry or a tester; or uninstall.', 'sudo fastlane')}
       ${c(fa ? 'دعوت‌نامه‌ی تازه (روی سرور خارج)' : 'New invite (on the exit server)', fa ? 'برای یک سرور ایران دیگر.' : 'For another Iran server.', 'sudo fastlane invite iran2')}
       ${c(fa ? 'بررسی مسیر قبل از نصب' : 'Probe a path before installing', fa ? 'همه‌ی تانل‌های یک دعوت‌نامه را امتحان می‌کند و گزارش می‌دهد.' : 'Tries every tunnel of an invite and reports.', 'sudo fastlane probe --invite FL2:...')}

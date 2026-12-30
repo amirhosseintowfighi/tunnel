@@ -17,6 +17,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"lane/internal/ops"
 	"net"
 	"regexp"
 	"strings"
@@ -182,7 +183,7 @@ func (l *limited) Write(p []byte) (int, error) {
 }
 
 // quote makes one word of s for a POSIX shell, whatever is in it.
-func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+func quote(s string) string { return ops.ShellQuote(s) }
 
 // command is the line for the server's shell: the script with its arguments.
 func command(user, script string, args []string) string {

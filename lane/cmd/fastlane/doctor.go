@@ -120,7 +120,7 @@ func checkService(l *findings) bool {
 		l.bad("service", "fastlane service", "the service is not installed")
 		return false
 	}
-	if !strings.Contains(string(unit), "ProtectSystem=") || !strings.Contains(string(unit), "NotifyAccess=") {
+	if !strings.Contains(string(unit), "ProtectSystem=") || !strings.Contains(string(unit), "NotifyAccess=") || !strings.Contains(string(unit), "SystemCallFilter=") {
 		l.warn("service", "fastlane service", "the unit is of an older version: without its protections or without the watchdog")
 	}
 	out, _ := exec.Command("systemctl", "show", "fastlane", "-p", "ActiveState,NRestarts,UnitFileState").Output()

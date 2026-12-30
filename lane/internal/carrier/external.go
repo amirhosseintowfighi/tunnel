@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"lane/internal/config"
+	"lane/internal/fsafe"
 	"lane/internal/ops"
 	"lane/internal/web"
 )
@@ -77,7 +78,7 @@ func writeFile(path, data string, mode os.FileMode) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	return os.WriteFile(path, []byte(data), mode)
+	return fsafe.Write(path, []byte(data), mode)
 }
 
 func localSrc6For(host string) string {

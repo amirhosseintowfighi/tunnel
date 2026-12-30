@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"lane/internal/fsafe"
 	"os"
 	"path/filepath"
 	"time"
@@ -214,5 +215,5 @@ func (s *Sup) saveUsage() {
 	b, _ := json.Marshal(s.used)
 	s.mu.Unlock()
 	os.MkdirAll(s.dir, 0o755)
-	os.WriteFile(s.usageFile(), b, 0o644)
+	fsafe.Write(s.usageFile(), b, 0o644)
 }

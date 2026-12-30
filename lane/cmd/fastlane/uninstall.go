@@ -1,7 +1,9 @@
 package main
 
 import (
+	"errors"
 	"flag"
+	"fmt"
 	"net"
 	"os"
 	"os/exec"
@@ -25,7 +27,6 @@ const unitPath = "/etc/systemd/system/fastlane.service"
 var installedPaths = []string{
 	"/usr/local/lib/fastlane",
 	"/usr/local/share/doc/fastlane",
-	"/etc/golden-gre",
 	statusDir,
 	panel.DataDir, // traffic history, backups, audit log, certificates
 }
@@ -59,6 +60,9 @@ func uninstall(cfgPath string, yes, keepCfg bool) {
 			ui.Info("files        %s", p)
 		}
 	}
+	for _, p := range goldenFiles(goldenDir) {
+		ui.Info("files        %s", p)
+	}
 	ui.Info("network      FastLane's NAT tables, routing rules and leftover tunnel interfaces")
 	if icmpExit(f) {
 		ui.Info("ping         this server answers ping again")
@@ -77,11 +81,9 @@ func uninstall(cfgPath string, yes, keepCfg bool) {
 
 	ui.Step(2, 3, "Stopping")
 	if present(unitPath) {
-		for _, a := range [][]string{{"disable", "--now", "fastlane"}, {"reset-failed", "fastlane"}} {
-			exec.Command("systemctl", a...).Run()
+		if err := dropUnit(unitPath); err != nil {
+			die("%v\nnothing was removed", err)
 		}
-		os.Remove(unitPath)
-		exec.Command("systemctl", "daemon-reload").Run()
 		ui.OK("service stopped and removed")
 	}
 	// a FastLane started by hand (fastlane run) instead of the service
@@ -109,7 +111,7 @@ func uninstall(cfgPath string, yes, keepCfg bool) {
 			ops.ClearPolicy(100 + e.Index)
 		}
 	}
-	if n := removeLinks(); n > 0 {
+	if n := removeLinks(ourLinks(f)); n > 0 {
 		ui.OK("removed %d leftover tunnel interface(s)", n)
 	}
 	if icmpExit(f) {
@@ -121,6 +123,12 @@ func uninstall(cfgPath string, yes, keepCfg bool) {
 			ui.OK("removed %s", p)
 		}
 	}
+	for _, p := range goldenFiles(goldenDir) {
+		if os.Remove(p) == nil {
+			ui.OK("removed %s", p)
+		}
+	}
+	os.Remove(goldenDir) // only if nothing of anybody else is in it
 	if delCfg {
 		for _, p := range []string{cfgPath, cfgPath + ".bak", cfgPath + ".replaced"} {
 			for _, f := range config.Files(p) {
@@ -157,18 +165,82 @@ func icmpExit(f *config.File) bool {
 	return false
 }
 
-// FastLane's interfaces: fl* on the entry, fs* on the exit (gre5xx-8xx
-// there with versions before 1.2).
-var ourLink = regexp.MustCompile(`^(fl|fs)[a-z0-9]*$|^gre[5-8][0-9][0-9]$`)
+// dropUnit stops the service for good and removes its unit. A service that goes
+// on would put back what is removed after this.
+func dropUnit(path string) error {
+	err := systemctl("disable", "--now", "fastlane")
+	if systemctl("is-active", "--quiet", "fastlane") == nil {
+		if err == nil {
+			err = errors.New("it still runs")
+		}
+		return fmt.Errorf("the service does not stop: %w", err)
+	}
+	systemctl("reset-failed", "fastlane")
+	if err := os.Remove(path); err != nil {
+		return err
+	}
+	systemctl("daemon-reload")
+	return nil
+}
 
-func removeLinks() int {
+const goldenDir = "/etc/golden-gre"
+
+var goldenName = regexp.MustCompile(`^f[ls][0-9]+\.conf$`)
+
+// goldenFiles are the files in dir that FastLane wrote for its golden-gre
+// carriers. Tunnels of Golden-GRE itself have theirs in the same place.
+func goldenFiles(dir string) (l []string) {
+	ents, _ := os.ReadDir(dir)
+	for _, e := range ents {
+		p := filepath.Join(dir, e.Name())
+		if b, err := os.ReadFile(p); err != nil || !goldenName.MatchString(e.Name()) || !strings.HasPrefix(string(b), ops.GoldenGREMark+"\n") {
+			continue
+		}
+		l = append(l, p)
+		if key := strings.TrimSuffix(p, ".conf") + ".key"; fileExists(key) {
+			l = append(l, key)
+		}
+	}
+	return l
+}
+
+func fileExists(p string) bool { _, err := os.Lstat(p); return err == nil }
+
+// ourLinks matches FastLane's interfaces: fl, the number of the exit and the
+// short name of a carrier on the entry; fs and the short name on the exit; some
+// have a second one that ends in s or u (gre5xx-8xx on exits before 1.2).
+func ourLinks(f *config.File) *regexp.Regexp {
+	short := map[string]bool{}
+	for _, t := range config.Catalog {
+		short[t.Short] = true
+	}
+	if f != nil && f.Server != nil {
+		for _, c := range f.Server.Carriers {
+			short[c.Short] = true
+		}
+	}
+	if f != nil && f.Client != nil {
+		for _, e := range f.Client.Exits {
+			for _, c := range e.Carriers {
+				short[c.Short] = true
+			}
+		}
+	}
+	var l []string
+	for s := range short {
+		l = append(l, regexp.QuoteMeta(s))
+	}
+	return regexp.MustCompile(`^(fl[0-9]+|fs)(` + strings.Join(l, "|") + `)[su]?$|^gre[5-8][0-9][0-9]$|^flcheck[a-z0-9]*$`)
+}
+
+func removeLinks(ours *regexp.Regexp) int {
 	ifs, err := net.Interfaces()
 	if err != nil {
 		return 0
 	}
 	n := 0
 	for _, i := range ifs {
-		if ourLink.MatchString(i.Name) && !strings.HasPrefix(i.Name, "flannel") {
+		if ours.MatchString(i.Name) {
 			if _, err := ops.Run("ip", "link", "del", i.Name); err == nil {
 				n++
 			}

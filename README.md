@@ -385,6 +385,9 @@ From v1.1.0 the panel is new: Persian and English, dark and light, and it works 
   * a name for each exit (for example "Germany · Hetzner"), routing (source/destination subnets), add and remove;
   * **Test first** when adding: measures every tunnel of the invite, saves nothing;
   * **Replace invite**: new keys, address and tunnels for the same exit; ports, routes and limits stay. If no new tunnel connects, the old invite comes back.
+  * **Tunnels** (next version): add, replace, turn off or remove the tunnels of the exit from here, without SSH. Run
+    `sudo fastlane manage on` on the exit once. Each change is tried first; if it does not work, the exit goes back by itself.
+    With a path test, a history and, if you like, **automatic tunnels** that add the next kind when none works well.
 * **Ports (port forwarding):** each port of this server can be sent to one exit server:
   * one port, a range (`2053-2056`) or a list (`8080,8443`); TCP, UDP or both; another port on the exit if needed;
   * **backup exits**: when the chosen exit has no working tunnel, the port moves to the next one, and comes back;

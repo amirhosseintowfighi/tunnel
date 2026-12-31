@@ -19,7 +19,7 @@ Phase 5 is closed: v1.4.0 is out, the signing key is the owner's (`release.pub`)
 | H1 | The client's own IP on the exit, PROXY v2 | absent; **done now** | every port was masqueraded: `internal/forward/forward.go:450` | — |
 | H2 | IPv6 next to IPv4 | absent; **built now** | `table ip`: `internal/forward/forward.go:386`; only the AAAA record exists: `internal/cloudflare/cloudflare.go:111` | — |
 | H3 | Raw protocols (GRE, ESP, ICMP) and L2TP/IPsec | absent | tcp, udp and both only: `internal/forward/forward.go:180-186` | — |
-| H4 | Managing carriers of both sides from the entry's panel | partial | invite change with a way back: `internal/panel/trial.go:36`; no command channel | 5.1, over SSH |
+| H4 | Managing carriers of both sides from the entry's panel | partial; **built now** | before: only the invite change with a way back: `internal/panel/trial.go:36` | 5.1, over SSH |
 | H5 | Reverse direction (the exit connects) | absent | the entry always connects: `internal/carrier/pipe.go:159-275` | — |
 | H6 | More transports for frp, backhaul and xray | partial | one each: `internal/carrier/pipe.go:168-276`, `internal/xray/xray.go:81` | — |
 | H7 | A carrier of WebSocket over TLS | absent | there is `web-tls` (`internal/web/web.go`); WebSocket serves only the terminal | — |
@@ -38,7 +38,7 @@ Phase 5 is closed: v1.4.0 is out, the signing key is the owner's (`release.pub`)
 
 ## Order
 
-1. **6.1:** H1 and H2 (done), H4, then H3 and H5
+1. **6.1:** H1, H2 and H4 (done), then H3 and H5
 2. **6.2:** H6, H7, H19
 3. **6.3:** H10, H8, H9
 4. **6.4:** H11, H12, H13
@@ -63,7 +63,7 @@ header. Also a list of allowed networks.
 - **The exit decides:** until `sudo fastlane real-ip on` is run on the exit, the entry cannot send client addresses. The exit
   drops packets with a foreign source even while this is off.
 - **Requests:** the entry says what it needs through the tunnel, signed with its own key over a one-time number of the exit.
-  Only one known action is accepted. H4 will use this channel.
+  Only one known action is accepted. H4 uses this channel too.
 - **Answers** go back through the tunnel the connection came from, by a mark.
 - **When the exit is not ready:** "own IP" falls back to the tunnel's address and the panel says why. "PROXY v2" stays closed,
   because the service would misread a connection without the header.
@@ -92,3 +92,27 @@ and backup exit.
 - **`forwarding` and `accept_ra`:** before IPv6 forwarding is switched on, `accept_ra=1` becomes 2. Otherwise a server that
   gets its IPv6 from router advertisements would lose its route.
 - Both servers need this version and the `sit` module. No link and no rule is made while no port asks for IPv6.
+
+## H4: what was built
+
+Each exit has a **Tunnels** tab in the entry's panel: add, replace, turn on and off, remove, path test, history and automatic
+tunnels. No SSH is needed and no password is stored.
+
+- **The exit decides:** run `sudo fastlane manage on` on the exit once. It is off by default.
+- **The channel** is the signed request inside the tunnel (the key of the invite and a one-time number of the exit, so a
+  recorded command is not accepted again). It knows five commands: list, prepare, confirm, undo and path test. No shell, no
+  writing of files. It answers only through an encrypted carrier.
+- **Tried first:** the new carrier starts next to the old ones and nothing is saved. The entry tests it and confirms. Without a
+  confirmation in time (45 seconds by default, 20 to 300) the exit goes back by itself. If it restarts meanwhile, the saved
+  config is still the old one.
+- **Lock and version:** one change at a time. Each change names the list it was based on and is refused if the list changed.
+- **Refused:** removing the last encrypted carrier, a carrier without encryption, a port in use by another one, and a risky
+  carrier whose warning was not accepted.
+- **History:** the exit keeps the last five lists. Revoking a client with `fastlane invite` clears it, because it holds the old keys.
+- **Path test:** TCP, UDP, ICMP and the protocols GRE, 41, ESP and MPLS. Both sides count the packets. The result is about
+  these packets only; a filter may treat the real tunnel differently.
+- **Automatic tunnels (off by default):** if no tunnel works well for some minutes, the next kind in the administrator's list
+  gets a path test and is then tried. There is a limit per hour and a rest between changes. A kind that failed is left alone for
+  6 hours. Risky kinds are not accepted, tunnels that you made are never removed, and while the exit cannot be reached it only waits.
+- **Access:** administrators only, with CSRF, the panel's audit log and the exit's log. API tokens cannot change anything here.
+- Both servers need this version. Existing configs do not change.

@@ -32,6 +32,7 @@ about a second.
 | `dgram`, `web`, `sayeh`, `sshcarrier`, `raw`, `facade` | the engines of the carriers |
 | `realip`, `proxyproto`, `control` | the client's own IP for a service on the exit, the PROXY v2 header, and the entry's signed request to the exit inside the tunnel (port 7777) |
 | `six`, `ct` | the IPv6 link on top of each carrier's tunnel; reading the open connections from the kernel |
+| `manage`, `pathtest` | changing the exit's carriers from the entry's panel, with a way back; the path test between the servers |
 | `forward` | rules of the ports, plans, pools and traffic counters, with nftables |
 | `panel` | API, web panel, accounts, bot, backups, probe |
 | `addon`, `update`, `unpack` | pinned downloads, updates, safe unpacking |

@@ -5,6 +5,10 @@
 Update the exits first; an entry tells you when an exit is too old for this.
 
 ### Added
+- **The exit's tunnels from the entry's panel**, without SSH: add, replace, turn off, remove, go back. Allow it once on the exit
+  with `sudo fastlane manage on`. A change is tried first; without a confirmation the exit goes back by itself.
+- **Path test**: which ports and protocols get through between the two servers, in both directions.
+- **Automatic tunnels** (off by default): when no tunnel works well, the next kind of your list is tested and added.
 - **The client's own IP** for a service on the exit, per port: as it is, or in a PROXY v2 header (TCP). Off by default; the
   exit has to allow it once with `sudo fastlane real-ip on`. Websites still see the exit's IP. `lightway` cannot do it.
 - **Only from these networks**: a port can be limited to chosen networks.

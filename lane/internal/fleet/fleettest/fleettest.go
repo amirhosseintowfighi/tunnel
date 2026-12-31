@@ -21,9 +21,9 @@ import (
 // Server is an SSH server that really runs the commands, here, and can cut the
 // connection: before the command, after it, or in the middle of its input.
 type Server struct {
-	Addr, Line string               // where, and its host key
-	Password   string               // of anybody
-	Cut        func(n int64) string // what goes wrong with call n: "", before, after, input
+	Addr, Line string                               // where, and its host key
+	Password   string                               // of anybody
+	Cut        atomic.Pointer[func(n int64) string] // what goes wrong with call n: "", before, after, input
 	Calls      atomic.Int64
 	Home       string // for .ssh/authorized_keys
 
@@ -112,8 +112,8 @@ func (s *Server) serve(raw net.Conn, cfg *ssh.ServerConfig) {
 			}
 			r.Reply(true, nil)
 			n, how := s.Calls.Add(1), ""
-			if s.Cut != nil {
-				how = s.Cut(n)
+			if f := s.Cut.Load(); f != nil {
+				how = (*f)(n)
 			}
 			if how == "before" {
 				return

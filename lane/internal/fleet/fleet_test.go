@@ -120,7 +120,8 @@ func TestJobOverABadConnection(t *testing.T) {
 	s, h := enrolled(t)
 	mark := filepath.Join(t.TempDir(), "runs")
 	how := []string{"input", "after", "before", ""}
-	s.Cut = func(n int64) string { return how[n%4] }
+	cut := func(n int64) string { return how[n%4] }
+	s.Cut.Store(&cut)
 	var last string
 	j, err := Do(t.Context(), h, func(l string) { last = l }, `echo one; sleep 0.3; echo "$1"; echo x >> "$2"; printf '\033[31mred\033[0m\n'`, "two words", mark)
 	if err != nil || j.Log != "one\ntwo words\nred\n" || last != j.Log {
@@ -129,7 +130,7 @@ func TestJobOverABadConnection(t *testing.T) {
 	if b, _ := os.ReadFile(mark); string(b) != "x\n" {
 		t.Fatalf("ran %d times", len(b)/2)
 	}
-	s.Cut = nil
+	s.Cut.Store(nil)
 	if j, err = Do(t.Context(), h, nil, `echo no space; exit 4`); err == nil || err.Error() != "no space" || j.Code != 4 {
 		t.Fatalf("%+v %v", j, err)
 	}
@@ -178,7 +179,8 @@ func TestUploadGoesOn(t *testing.T) {
 	data := make([]byte, 95001)
 	rand.Read(data)
 	how := []string{"", "input", "after", "", "before"}
-	s.Cut = func(n int64) string { return how[n%5] }
+	cut := func(n int64) string { return how[n%5] }
+	s.Cut.Store(&cut)
 	// stopped in the middle
 	ctx, cancel := context.WithCancel(t.Context())
 	err := Upload(ctx, h, "v1.2.3", "f.bin", bytes.NewReader(data), int64(len(data)), func(n int64) {

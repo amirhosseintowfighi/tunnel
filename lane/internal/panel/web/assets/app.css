@@ -334,7 +334,7 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--focus);outline-o
   .tbl.stack tr{display:grid;grid-template-columns:1fr auto;gap:4px 12px;padding:16px 20px;border-top:1px solid var(--line)}
   .tbl.stack tr:first-child{border-top:0}
   .tbl.stack td,.tbl.stack :is(td,th):is(:first-child,:last-child){border:0;padding:2px 0}
-  .tbl.stack td[colspan]{grid-column:1/-1}
+  .tbl.stack td[colspan],.tbl.stack td:has(.cinote){grid-column:1/-1}
   .panel .body .tbl.stack tr{padding:14px 0}
   .panel .body .tbl.stack tr.note{border-top:0;padding-top:0}
   .tbl.stack td.end{grid-column:1/-1;text-align:start}

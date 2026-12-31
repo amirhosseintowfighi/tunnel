@@ -29,6 +29,9 @@ type ForwardView struct {
 	RxBps      float64      `json:"rx_bps"`
 	TxBps      float64      `json:"tx_bps"`
 	Pool       []MemberView `json:"pool,omitempty"`
+	// HidesIP: the port asks for the clients' own addresses but the exit does
+	// not see them now, and why.
+	HidesIP string `json:"hides_ip,omitempty"`
 }
 
 type RT struct {
@@ -66,14 +69,14 @@ func (m *Manager) periods(key string, now time.Time) (today, month, last RT) {
 func (m *Manager) Forwards() []ForwardView {
 	now := time.Now()
 	m.lmu.Lock()
-	rt, cl, pv := m.fwdRoute, m.fwdClosed, m.poolView
+	rt, cl, pv, why := m.fwdRoute, m.fwdClosed, m.poolView, m.realWhy
 	m.lmu.Unlock()
 	var out []ForwardView
 	for _, f := range m.Client().Forwards {
 		u := m.Fwd.U(f.ID)
 		key := fmt.Sprintf("port.%d", f.ID)
 		v := ForwardView{Forward: f, Key: f.Proto + "/" + f.Ports, Via: rt[f.ID].Exit, Peer: rt[f.ID].Peer, Closed: cl[f.ID],
-			Rx: u.Rx, Tx: u.Tx, Since: u.Since, Period: RT{u.PRx, u.PTx}, Pool: pv[f.ID]}
+			Rx: u.Rx, Tx: u.Tx, Since: u.Since, Period: RT{u.PRx, u.PTx}, Pool: pv[f.ID], HidesIP: why[f.ID]}
 		v.Today, v.Month, v.LastMonth = m.periods(key, now)
 		if f.Plan != nil {
 			v.PeriodFrom, v.PeriodEnd = f.Plan.PeriodFrom, forward.PeriodEnd(f.Plan)

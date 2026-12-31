@@ -3,6 +3,8 @@ package panel
 import (
 	"errors"
 	"fmt"
+	"net/netip"
+	"slices"
 	"strings"
 	"time"
 
@@ -63,6 +65,10 @@ func (m *Manager) checkForward(f config.Forward, skipID int) error {
 
 // AddForward creates a forward and returns its id.
 func (m *Manager) AddForward(f config.Forward) (int, error) {
+	normClientIP(&f)
+	if err := m.askReal(f); err != nil {
+		return 0, err
+	}
 	m.mu.Lock()
 	f.Ports = strings.ReplaceAll(f.Ports, " ", "")
 	if f.Proto == "" {
@@ -95,6 +101,14 @@ func (m *Manager) AddForward(f config.Forward) (int, error) {
 
 // UpdateForward replaces a forward's settings (its plan is kept unless given).
 func (m *Manager) UpdateForward(f config.Forward) error {
+	normClientIP(&f)
+	for _, o := range m.Client().Forwards {
+		if o.ID == f.ID && (o.ClientIP != f.ClientIP || !slices.Equal(exitsOf(o), exitsOf(f))) {
+			if err := m.askReal(f); err != nil {
+				return err
+			}
+		}
+	}
 	m.mu.Lock()
 	f.Ports = strings.ReplaceAll(f.Ports, " ", "")
 	normPool(&f)
@@ -117,6 +131,20 @@ func (m *Manager) UpdateForward(f config.Forward) error {
 		return err
 	}
 	return m.applyForwards()
+}
+
+// normClientIP accepts the default under its own name too.
+func normClientIP(f *config.Forward) {
+	if f.ClientIP == "tunnel" {
+		f.ClientIP = ""
+	}
+	for i, s := range f.AllowFrom {
+		s = strings.TrimSpace(s)
+		if a, err := netip.ParseAddr(s); err == nil && a.Is4() {
+			s += "/32"
+		}
+		f.AllowFrom[i] = s
+	}
 }
 
 func (m *Manager) fwdIndex(id int) int {
@@ -263,24 +291,41 @@ func (m *Manager) routes() map[int]forward.Route {
 	}
 	out := map[int]forward.Route{}
 	peers, rtt := m.exitPeers()
-	views := map[int][]MemberView{}
+	views, whys := map[int][]MemberView{}, map[int]string{}
 	defer func() {
 		m.lmu.Lock()
-		m.poolView = views
+		m.poolView, m.realWhy = views, whys
 		m.lmu.Unlock()
 	}()
 	for _, f := range m.Client().Forwards {
 		if f.Mode != "" && len(f.Members) > 0 {
 			out[f.ID], views[f.ID] = m.poolRoute(f, peers, rtt)
+			for _, mb := range views[f.ID] {
+				if mb.HidesIP != "" {
+					whys[f.ID] = mb.HidesIP
+				}
+			}
 			continue
 		}
 		r := forward.Route{Exit: f.Exit}
+		var why string
 		for _, n := range append([]string{f.Exit}, f.Backups...) {
 			if p, ok := working(n); ok {
+				real, w := m.realReady(f, n, p)
+				if why == "" {
+					why = w
+				}
+				if !real && f.ClientIP == "proxy_v2" {
+					continue
+				}
 				r = forward.Route{Exit: n, Peer: p}
+				if real {
+					r.Real, why = []string{p}, ""
+				}
 				break
 			}
 		}
+		whys[f.ID] = why
 		out[f.ID] = r
 	}
 	return out

@@ -472,7 +472,7 @@ const Ports = {
         <td>${f.mode ? poolCell(f) : `<div class="via"><span class="swatch" style="background:${routeVar(f.via || f.exit)}"></span>${esc(exitLabel(e) || f.exit)}${f.via && f.via !== f.exit ? ` <span class="tag warn">${t('backup_via')}</span>` : ''}</div><div class="faint ltr" style="font-size:13.5px">${esc(f.peer || '')}${f.peer ? ':' + esc(f.to || f.ports) : ''}</div>`}</td>
         <td style="min-width:170px"><div class="num">↓ ${Rt(f.rx_bps)}${GAP}↑ ${Rt(f.tx_bps)}</div>
           ${quota ? `<div class="bar" style="margin:5px 0 3px"><i class="${pct > 90 ? 'bad' : pct > 70 ? 'warn' : ''}" style="width:${pct}%"></i></div><div class="faint num" style="font-size:13.5px">${Bt(used)} / ${p.quota_gb} GB</div>` : `<div class="faint" style="font-size:13.5px">${t('month')} <span class="num">${Bt(f.month.rx + f.month.tx)}</span></div>`}</td>
-        <td>${stTag}${daysLeft !== null ? `<div class="faint" style="font-size:13.5px;margin-top:3px">${daysLeft > 0 ? t('days_left', daysLeft) : t('ended')}</div>` : ''}</td>
+        <td>${stTag}${ClientIP.tag(f)}${daysLeft !== null ? `<div class="faint" style="font-size:13.5px;margin-top:3px">${daysLeft > 0 ? t('days_left', daysLeft) : t('ended')}</div>` : ''}</td>
         <td class="end"><div style="display:inline-flex;gap:4px;flex-wrap:wrap">
           <button class="btn sm" data-plan="${f.id}">${icon('tag')}${t('plan')}</button>
           ${f.mode ? `<button class="btn sm ghost" data-pool="${f.id}" title="${t('pool')}">${icon('pool')}</button>` : ''}
@@ -512,6 +512,7 @@ function fwdModal(f) {
       ${ex.length > 1 ? `<div class="field"><label>${t('backups')}</label><div class="carriers" id="fb">${ex.map(e => `<label class="chip" style="cursor:pointer"><input type="checkbox" value="${esc(e.name)}" ${(cur.backups || []).includes(e.name) ? 'checked' : ''}> ${esc(exitLabel(e))}</label>`).join('')}</div><span class="hint">${t('backups_hint')}</span></div>` : ''}
       </div>
       <div id="kpool" ${cur.mode ? '' : 'hidden'}>${poolFields(cur)}</div>
+      ${ClientIP.fields(cur)}
       <div class="field"><label for="fl">${t('note')}</label><input type="text" id="fl" maxlength="60" value="${esc(cur.label || '')}"></div>
       <div class="msg err" id="fm"></div>
       <div class="foot"><button type="button" class="btn" id="fc">${t('cancel')}</button><button class="btn pri">${t('save')}</button></div>
@@ -521,13 +522,14 @@ function fwdModal(f) {
       if (b.parentElement.dataset.seg === 'kind') { $('#kone', m).hidden = b.dataset.v !== 'one'; $('#kpool', m).hidden = b.dataset.v !== 'pool'; }
     });
     bindPoolFields(m);
+    ClientIP.bind(m);
     $('#fc', m).onclick = closeOverlay;
     $('#frand', m).onclick = async () => { const proto = $('[data-seg=proto] [aria-pressed=true]', m).dataset.v; try { $('#fp', m).value = (await api('ports/random?proto=' + proto)).port; } catch (e) {} };
     $('#ff', m).onsubmit = async e => {
       e.preventDefault();
       const exit = $('#fe', m).value;
       const body = { id: f?.id || 0, ports: $('#fp', m).value.trim(), to: +$('#ft', m).value || 0, proto: $('[data-seg=proto] [aria-pressed=true]', m).dataset.v, exit, label: $('#fl', m).value.trim(),
-        backups: $$('#fb input:checked', m).map(i => i.value).filter(v => v !== exit), off: f?.off || false };
+        backups: $$('#fb input:checked', m).map(i => i.value).filter(v => v !== exit), off: f?.off || false, ...ClientIP.read(m) };
       if ($('[data-seg=kind] [aria-pressed=true]', m)?.dataset.v === 'pool') {
         Object.assign(body, readPoolFields(m));
         if (!body.members.length) { $('#fm', m).textContent = t('pool_need'); return; }

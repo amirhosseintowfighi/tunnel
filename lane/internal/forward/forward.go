@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,6 +23,7 @@ import (
 	"lane/internal/fsafe"
 
 	"lane/internal/config"
+	"lane/internal/realip"
 )
 
 const Table = "fastlane_fwd"
@@ -162,6 +164,28 @@ func ParsePorts(s string) ([]Range, error) {
 	return out, nil
 }
 
+// DestPorts are the ports of an exit that f sends connections to.
+func DestPorts(f config.Forward, exit string) []string {
+	for _, m := range f.Members {
+		if m.Exit == exit && m.Port > 0 {
+			return []string{strconv.Itoa(m.Port)}
+		}
+	}
+	if f.To > 0 {
+		return []string{strconv.Itoa(f.To)}
+	}
+	rs, _ := ParsePorts(f.Ports)
+	var out []string
+	for _, r := range rs {
+		s := strconv.Itoa(r.Lo)
+		if r.Hi > r.Lo {
+			s += "-" + strconv.Itoa(r.Hi)
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
 func expr(rs []Range) string {
 	var p []string
 	for _, r := range rs {
@@ -216,6 +240,29 @@ func Validate(f config.Forward, reserved []int) error {
 	}
 	if f.Proto != "tcp" && f.Proto != "udp" && f.Proto != "both" {
 		return errors.New("protocol must be tcp, udp or both")
+	}
+	switch f.ClientIP {
+	case "", "preserve":
+	case "proxy_v2":
+		if f.Proto != "tcp" {
+			return errors.New("the PROXY protocol works with TCP only")
+		}
+	default:
+		return errors.New("client address must be empty (hidden), preserve or proxy_v2")
+	}
+	if len(f.AllowFrom) > 64 {
+		return errors.New("64 allowed networks at most")
+	}
+	for i, s := range f.AllowFrom {
+		p, err := netip.ParsePrefix(s)
+		if err != nil || !p.Addr().Is4() || p != p.Masked() {
+			return fmt.Errorf("bad allowed network %.60q (use 203.0.113.0/24)", s)
+		}
+		for _, o := range f.AllowFrom[:i] { // nft refuses a set with overlaps
+			if netip.MustParsePrefix(o).Overlaps(p) {
+				return fmt.Errorf("allowed networks %s and %s overlap", o, s)
+			}
+		}
 	}
 	if f.To < 0 || f.To > 65535 {
 		return errors.New("bad destination port")
@@ -318,6 +365,9 @@ type Route struct {
 	// than one, Exit and Peer are those of the first.
 	Targets []Target
 	Sticky  bool // a client (source IP) always lands on the same target
+	// Real holds the tunnel addresses above whose exit takes the clients' own
+	// addresses now; towards the others they stay hidden (see config.Forward.ClientIP).
+	Real []string
 }
 
 // Target is one place a pool sends connections.
@@ -383,7 +433,7 @@ func dnatExpr(rt Route, to int) string {
 func Render(fs []config.Forward, routes map[int]Route, closed map[int]string) string {
 	var b strings.Builder
 	b.WriteString("table ip " + Table + " {\n")
-	var pre, filt []string
+	var pre, filt, nat []string
 	for _, f := range fs {
 		rs, err := ParsePorts(f.Ports)
 		if err != nil {
@@ -391,6 +441,9 @@ func Render(fs []config.Forward, routes map[int]Route, closed map[int]string) st
 		}
 		id := f.ID
 		mark := fmt.Sprintf("0x%08x", markBase|id)
+		if f.ClientIP != "" {
+			mark = fmt.Sprintf("0x%08x", realip.Mark|id)
+		}
 		fmt.Fprintf(&b, " counter up_%d {}\n counter down_%d {}\n", id, id)
 		p := f.Plan
 		if p != nil && p.MaxIPs > 0 {
@@ -410,6 +463,9 @@ func Render(fs []config.Forward, routes map[int]Route, closed map[int]string) st
 		case rt.Peer == "" && len(rt.Targets) == 0:
 			ch = append(ch, "drop") // no working tunnel: refuse rather than answer locally
 		default:
+			if len(f.AllowFrom) > 0 {
+				ch = append(ch, fmt.Sprintf("ip saddr != { %s } drop", strings.Join(f.AllowFrom, ", ")))
+			}
 			if p != nil && p.MaxConns > 0 {
 				ch = append(ch, fmt.Sprintf("ct count over %d drop", p.MaxConns))
 			}
@@ -441,13 +497,17 @@ func Render(fs []config.Forward, routes map[int]Route, closed map[int]string) st
 				filt = append(filt, fmt.Sprintf("ct mark %s ct direction %s limit rate over %d kbytes/second burst %d kbytes drop", mark, dir, kb, burst))
 			}
 		}
+		if f.ClientIP != "" && len(rt.Real) > 0 {
+			nat = append(nat, fmt.Sprintf("ct mark %s ip daddr { %s } ip saddr != %s accept", mark, strings.Join(rt.Real, ", "), realip.Private))
+		}
 		if closed[id] != "" {
 			filt = append(filt, fmt.Sprintf("ct mark %s drop", mark)) // also cut connections already open
 		}
 	}
 	fmt.Fprintf(&b, " chain pre {\n  type nat hook prerouting priority dstnat - 5; policy accept;\n  %s\n }\n", strings.Join(pre, "\n  "))
 	fmt.Fprintf(&b, " chain filt {\n  type filter hook forward priority filter - 5; policy accept;\n  %s\n }\n", strings.Join(filt, "\n  "))
-	fmt.Fprintf(&b, " chain outnat {\n  type nat hook postrouting priority srcnat + 5; policy accept;\n  ct mark & 0xff000000 == 0x%08x masquerade\n }\n", markBase)
+	nat = append(nat, fmt.Sprintf("ct mark & 0xff000000 == { 0x%08x, 0x%08x } masquerade", markBase, realip.Mark))
+	fmt.Fprintf(&b, " chain outnat {\n  type nat hook postrouting priority srcnat + 5; policy accept;\n  %s\n }\n", strings.Join(nat, "\n  "))
 	b.WriteString("}\n")
 	return b.String()
 }
@@ -587,6 +647,11 @@ func (e *Engine) Clients(id int) (open int, list []Client) {
 // Remember updates the 24-hour client memory of every forward.
 func (e *Engine) Remember() { e.Clients(-1) }
 
+// ours says whether a connection mark is one of a forward (-1 = no mark).
+func ours(mark int64) bool {
+	return mark >= 0 && (mark&^0xffffff == markBase || mark&^0xffffff == realip.Mark)
+}
+
 // conntrack reads /proc/net/nf_conntrack and groups connections by forward.
 func conntrack() map[int]map[string]*Client {
 	out := map[int]map[string]*Client{}
@@ -618,7 +683,7 @@ func conntrack() map[int]map[string]*Client {
 				mark, _ = strconv.ParseInt(v, 10, 64)
 			}
 		}
-		if mark < 0 || mark&^0xffffff != markBase || src == "" {
+		if !ours(mark) || src == "" {
 			continue
 		}
 		id := int(mark & 0xffffff)
@@ -671,7 +736,7 @@ func PeerConns() map[int]map[string]int {
 				mark, _ = strconv.ParseInt(v, 10, 64)
 			}
 		}
-		if mark < 0 || mark&^0xffffff != markBase || len(srcs) < 2 {
+		if !ours(mark) || len(srcs) < 2 {
 			continue
 		}
 		id := int(mark & 0xffffff)

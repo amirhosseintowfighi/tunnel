@@ -73,6 +73,8 @@ type Manager struct {
 	dataDir   string
 	pool      pools
 	poolView  map[int][]MemberView
+	real      realIPs
+	realWhy   map[int]string // ports whose exit does not see the clients' addresses now
 	docs      doctors
 	trial     trials
 	dns       *dnsfo.Manager
@@ -93,6 +95,7 @@ func NewManagerIn(path, statusDir, dataDir string, f *config.File, logf func(str
 		Sys: sysinfo.NewSampler(ops.DefaultIface), Note: notify.New(host, logf), Jobs: NewJobs(), start: time.Now(),
 		Bench: bench.New(filepath.Join(dataDir, "bench.gob.gz")), benchAt: map[bench.Key][2]time.Time{},
 		lv: map[string]*live{}, fwdClosed: map[int]string{}, fwdRoute: map[int]forward.Route{}, dataDir: dataDir}
+	m.real = realIPs{st: map[string]realState{}, busy: map[string]bool{}, call: callExit}
 	m.configureNotify()
 	return m
 }
@@ -143,6 +146,7 @@ func (m *Manager) Start(ctx context.Context) {
 	m.applyForwards()
 	go m.loop(ctx)
 	go m.poolLoop(ctx)
+	go m.realLoop(ctx)
 	if d := m.f.Client.DNS; d != nil && d.Token != "" && d.Zone != "" && d.Record != "" && len(d.Targets) > 0 {
 		dns := dnsfo.New(*d, m.targetUp)
 		m.mu.Lock()

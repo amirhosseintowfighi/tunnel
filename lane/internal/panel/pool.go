@@ -70,6 +70,8 @@ type MemberView struct {
 	Conns int     `json:"conns"`
 	Share float64 `json:"share"` // part of new connections it gets now (0..1)
 	RTT   float64 `json:"rtt_ms"`
+	// HidesIP: this exit does not see the clients' own addresses, and why.
+	HidesIP string `json:"hides_ip,omitempty"`
 }
 
 // exitPeer gives an exit's tunnel address on its active carrier, or "" when
@@ -108,6 +110,13 @@ func (m *Manager) poolRoute(f config.Forward, peers map[string]string, rtt map[s
 		if peers[mb.Exit] == "" {
 			views[i].State, views[i].Why = "down", "no working tunnel"
 			return false
+		}
+		if real, why := m.realReady(f, mb.Exit, peers[mb.Exit]); f.ClientIP != "" && !real {
+			views[i].HidesIP = why
+			if f.ClientIP == "proxy_v2" {
+				views[i].State, views[i].Why = "down", "no PROXY header: "+why
+				return false
+			}
 		}
 		if f.Check != "" {
 			h := st.health[mb.Exit]
@@ -224,6 +233,9 @@ func (m *Manager) poolRoute(f config.Forward, peers map[string]string, rtt map[s
 	for _, i := range cand {
 		mb := f.Members[i]
 		route.Targets = append(route.Targets, forward.Target{Exit: mb.Exit, Peer: peers[mb.Exit], Port: mb.Port, Weight: weight(mb)})
+		if f.ClientIP != "" && views[i].HidesIP == "" {
+			route.Real = append(route.Real, peers[mb.Exit])
+		}
 		views[i].Share = float64(weight(mb)) / float64(total)
 		if views[i].State == "ready" || views[i].State == "standby" || views[i].State == "full" {
 			views[i].State = "active"
@@ -437,7 +449,7 @@ func (m *Manager) poolsChanged() bool {
 
 func routeSig(r forward.Route) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s|%s|%v|", r.Exit, r.Peer, r.Sticky)
+	fmt.Fprintf(&b, "%s|%s|%v|%v|", r.Exit, r.Peer, r.Sticky, r.Real)
 	for _, t := range r.Targets {
 		fmt.Fprintf(&b, "%s,%s,%d,%d;", t.Exit, t.Peer, t.Port, t.Weight)
 	}

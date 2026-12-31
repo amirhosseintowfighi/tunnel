@@ -471,8 +471,8 @@ const Ports = {
         const daysLeft = p?.expires ? Math.ceil((p.expires - Date.now() / 1000) / 86400) : null;
         const stTag = f.closed ? `<span class="tag ${f.closed === 'paused' ? 'warn' : 'bad'}">${closedLabel(f.closed)}</span>` : !f.peer && !(f.pool || []).some(x => x.state === 'active') ? `<span class="tag bad">${t('no_tunnel')}</span>` : `<span class="tag ok">${t('open')}</span>`;
         return `<tr>
-        <td class="portcell"><b class="ltr">${esc(f.ports)}</b>${f.to ? ` <span class="mute ltr">→ ${f.to}</span>` : ''}<div class="faint" style="font-size:13.5px"><span class="ltr">${esc(f.proto === 'both' ? 'TCP + UDP' : f.proto.toUpperCase())}</span>${f.label ? GAP + esc(f.label) : ''}${p?.customer ? GAP + esc(p.customer) : ''}</div></td>
-        <td>${f.mode ? poolCell(f) : `<div class="via"><span class="swatch" style="background:${routeVar(f.via || f.exit)}"></span>${esc(exitLabel(e) || f.exit)}${f.via && f.via !== f.exit ? ` <span class="tag warn">${t('backup_via')}</span>` : ''}</div><div class="faint ltr" style="font-size:13.5px">${esc(f.peer || '')}${f.peer ? ':' + esc(f.to || f.ports) : ''}</div>`}</td>
+        <td class="portcell"><b class="ltr">${esc(f.name)}</b>${f.to ? ` <span class="mute ltr">→ ${f.to}</span>` : ''}<div class="faint" style="font-size:13.5px"><span class="ltr">${esc(RawProto.label(f))}</span>${f.label ? GAP + esc(f.label) : ''}${p?.customer ? GAP + esc(p.customer) : ''}</div></td>
+        <td>${f.mode ? poolCell(f) : `<div class="via"><span class="swatch" style="background:${routeVar(f.via || f.exit)}"></span>${esc(exitLabel(e) || f.exit)}${f.via && f.via !== f.exit ? ` <span class="tag warn">${t('backup_via')}</span>` : ''}</div><div class="faint ltr" style="font-size:13.5px">${esc(f.peer || '')}${f.peer && f.proto !== 'ip' ? ':' + esc(f.to || f.ports) : ''}</div>`}</td>
         <td style="min-width:170px"><div class="num">↓ ${Rt(f.rx_bps)}${GAP}↑ ${Rt(f.tx_bps)}</div>
           ${quota ? `<div class="bar" style="margin:5px 0 3px"><i class="${pct > 90 ? 'bad' : pct > 70 ? 'warn' : ''}" style="width:${pct}%"></i></div><div class="faint num" style="font-size:13.5px">${Bt(used)} / ${p.quota_gb} GB</div>` : `<div class="faint" style="font-size:13.5px">${t('month')} <span class="num">${Bt(f.month.rx + f.month.tx)}</span></div>`}</td>
         <td>${stTag}${V6.tag(f)}${ClientIP.tag(f)}${daysLeft !== null ? `<div class="faint" style="font-size:13.5px;margin-top:3px">${daysLeft > 0 ? t('days_left', daysLeft) : t('ended')}</div>` : ''}</td>
@@ -493,7 +493,7 @@ const Ports = {
     $$('[data-pool]', root).forEach(b => b.onclick = () => poolDrawer(+b.dataset.pool));
     $$('[data-del]', root).forEach(b => b.onclick = async () => {
       const f = S.ov.forwards.find(x => x.id == b.dataset.del);
-      if (await confirmBox(t('remove_fwd_q', f.ports), t('remove'), true)) act(() => post('forwards/remove', { id: f.id }));
+      if (await confirmBox(t('remove_fwd_q', f.name), t('remove'), true)) act(() => post('forwards/remove', { id: f.id }));
     });
   },
 };
@@ -502,13 +502,14 @@ function fwdModal(f) {
   const ex = S.ov.exits;
   const cur = f || { proto: 'tcp', exit: ex[0]?.name, backups: [] };
   const seg = (name, val, opts) => `<div class="seg" role="group" data-seg="${name}">${opts.map(([v, l]) => `<button type="button" data-v="${v}" aria-pressed="${v === val}">${l}</button>`).join('')}</div>`;
-  modal(`<h2>${f ? t('edit') + GAP + esc(f.ports) : t('new_forward')}</h2>
+  modal(`<h2>${f ? t('edit') + GAP + esc(f.name) : t('new_forward')}</h2>
     <form class="form" id="ff" style="margin-top:12px">
-      <div class="row2"><div class="field"><label for="fp">${t('ports_label')}</label>
+      <div class="row2" id="fportrow"><div class="field"><label for="fp">${t('ports_label')}</label>
         <div style="display:flex;gap:6px"><input type="text" id="fp" dir="ltr" required value="${esc(cur.ports || '')}" placeholder="443"><button type="button" class="btn sm" id="frand" style="height:40px">${t('random')}</button></div>
         <span class="hint">${t('ports_hint')}</span></div>
         <div class="field"><label for="ft">${t('dest_port')}</label><input type="number" id="ft" dir="ltr" min="1" max="65535" value="${cur.to || ''}"><span class="hint">${t('dest_hint')}</span></div></div>
-      <div class="field"><label>${t('proto')}</label>${seg('proto', cur.proto, [['tcp', 'TCP'], ['udp', 'UDP'], ['both', 'TCP + UDP']])}</div>
+      <div class="field"><label>${t('proto')}</label>${seg('proto', RawProto.kind(cur), [['tcp', 'TCP'], ['udp', 'UDP'], ['both', 'TCP + UDP'], ['l2tp-ipsec', t('rp_l2tp')], ['ip', t('rp_ip')]])}</div>
+      ${RawProto.fields(cur)}
       ${ex.length > 1 ? `<div class="field"><label>${t('served_by')}</label>${seg('kind', cur.mode ? 'pool' : 'one', [['one', t('one_exit')], ['pool', t('pool_exits')]])}</div>` : ''}
       <div id="kone" ${cur.mode ? 'hidden' : ''}>
       <div class="field"><label for="fe">${t('exit_l')}</label><select id="fe">${ex.map(e => `<option value="${esc(e.name)}" ${e.name === cur.exit ? 'selected' : ''}>${esc(exitLabel(e))} (${esc(e.host)})</option>`).join('')}</select></div>
@@ -523,10 +524,11 @@ function fwdModal(f) {
     </form>`, m => {
     $$('[data-seg] button', m).forEach(b => b.onclick = () => {
       $$('button', b.parentElement).forEach(x => x.setAttribute('aria-pressed', x === b));
+      if (b.parentElement.dataset.seg === 'proto') RawProto.update(m, b.dataset.v);
       if (b.parentElement.dataset.seg === 'kind') { $('#kone', m).hidden = b.dataset.v !== 'one'; $('#kpool', m).hidden = b.dataset.v !== 'pool'; }
     });
     bindPoolFields(m);
-    V6.bind(m); ClientIP.bind(m);
+    V6.bind(m); ClientIP.bind(m); RawProto.bind(m, () => $('[data-seg=proto] [aria-pressed=true]', m).dataset.v);
     $('#fc', m).onclick = closeOverlay;
     $('#frand', m).onclick = async () => { const proto = $('[data-seg=proto] [aria-pressed=true]', m).dataset.v; try { $('#fp', m).value = (await api('ports/random?proto=' + proto)).port; } catch (e) {} };
     $('#ff', m).onsubmit = async e => {
@@ -534,6 +536,8 @@ function fwdModal(f) {
       const exit = $('#fe', m).value;
       const body = { id: f?.id || 0, ports: $('#fp', m).value.trim(), to: +$('#ft', m).value || 0, proto: $('[data-seg=proto] [aria-pressed=true]', m).dataset.v, exit, label: $('#fl', m).value.trim(),
         backups: $$('#fb input:checked', m).map(i => i.value).filter(v => v !== exit), off: f?.off || false, ...V6.read(m), ...ClientIP.read(m) };
+      const miss = RawProto.read(m, body, f);
+      if (miss) { $('#fm', m).textContent = miss; return; }
       if ($('[data-seg=kind] [aria-pressed=true]', m)?.dataset.v === 'pool') {
         Object.assign(body, readPoolFields(m));
         if (!body.members.length) { $('#fm', m).textContent = t('pool_need'); return; }
@@ -589,7 +593,7 @@ function poolCell(f) {
     <div class="faint" style="font-size:13.5px">${pool.map(x => `<span class="${x.state === 'down' ? 'bad-t' : ''}">${esc(exitLabel(exitByName(x.exit)) || x.exit)}</span>`).join(', ')}</div>`;
 }
 function poolDrawer(id) {
-  const d = drawer(`${t('pool')}${GAP}<span class="ltr">${esc(S.ov.forwards.find(x => x.id === id)?.ports || '')}</span>`, [['p', t('pool')]], () => {
+  const d = drawer(`${t('pool')}${GAP}<span class="ltr">${esc(S.ov.forwards.find(x => x.id === id)?.name || '')}</span>`, [['p', t('pool')]], () => {
     const f = S.ov.forwards.find(x => x.id === id);
     if (!f) return '';
     const pool = f.pool || [];
@@ -621,7 +625,7 @@ function planModal(f) {
   const p = f.plan || {};
   // the date here, not in UTC: near midnight they differ
   const exp = p.expires ? new Date(p.expires * 1000 - new Date(p.expires * 1000).getTimezoneOffset() * 60e3).toISOString().slice(0, 10) : '';
-  modal(`<h2>${t('plan_t')}${GAP}<span class="ltr">${esc(f.ports)}</span></h2>
+  modal(`<h2>${t('plan_t')}${GAP}<span class="ltr">${esc(f.name)}</span></h2>
     ${f.plan ? `<p>${t('period')}: <span class="num">${Bt(f.period.rx + f.period.tx)}${p.quota_gb ? ` / ${p.quota_gb} GB` : ''}</span>${GAP}${t('ends')}: ${p.expires ? dateStr(p.expires) : t('unlimited')}</p>` : '<p></p>'}
     <form class="form" id="pf">
       <div class="field"><label for="pfs">${t('pf_pick')}</label><div style="display:flex;gap:8px"><select id="pfs" style="flex:1"><option value="">—</option></select>
@@ -682,7 +686,7 @@ function clientsDrawer(f) {
   const load = async () => {
     try { [data, days] = await Promise.all([api('forwards/clients?id=' + f.id), api('forwards/history?id=' + f.id)]); if (S.drawer === d) d.update(); } catch (e) {}
   };
-  const d = drawer(`${t('clients')}${GAP}<span class="ltr">${esc(f.ports)}</span>`, [['c', t('clients')]], () => {
+  const d = drawer(`${t('clients')}${GAP}<span class="ltr">${esc(f.name)}</span>`, [['c', t('clients')]], () => {
     const ff = S.ov.forwards.find(x => x.id === f.id) || f;
     const list = data?.clients || [];
     return `<div class="grid g3" style="gap:10px">
@@ -729,7 +733,7 @@ const Stats = {
   },
   html() {
     const sc = S.stats.scope, d = Stats.data || {};
-    const opts = [['server', t('whole_server')], ...S.ov.exits.map(e => ['exit.' + e.name, exitLabel(e)]), ...S.ov.forwards.map(f => ['port.' + f.id, `${t('port')} ${f.ports}`])];
+    const opts = [['server', t('whole_server')], ...S.ov.exits.map(e => ['exit.' + e.name, exitLabel(e)]), ...S.ov.forwards.map(f => ['port.' + f.id, `${t('port')} ${f.name}`])];
     const seg = ['1h', '6h', '24h', '7d', '30d', '90d', 'all'].map(r => `<button data-r="${r}" aria-pressed="${r === S.stats.range}">${r === 'all' ? t('total') : r}</button>`).join('');
     let h = head(t('stats'), '');
     h += `<div class="pagebar">

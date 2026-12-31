@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"lane/internal/config"
+	"lane/internal/forward"
 	"lane/internal/notify"
 )
 
@@ -55,7 +56,7 @@ func (m *Manager) RemoveExit(name string) error {
 	for _, f := range m.f.Client.Forwards {
 		if f.Exit == name {
 			m.mu.Unlock()
-			return fmt.Errorf("ports %s still go through %s: move or remove them first", f.Ports, name)
+			return fmt.Errorf("ports %s still go through %s: move or remove them first", forward.Name(f), name)
 		}
 	}
 	m.f.Client.Exits = append(m.f.Client.Exits[:idx], m.f.Client.Exits[idx+1:]...)

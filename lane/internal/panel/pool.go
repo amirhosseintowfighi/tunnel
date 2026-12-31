@@ -396,9 +396,9 @@ func (m *Manager) recordCheck(f config.Forward, exit string, err error) {
 		if !now {
 			word, fa = "out: "+err.Error(), "خارج شد: "+err.Error()
 		}
-		m.logf("[pool %s] %s %s", f.Ports, exit, word)
-		m.Note.Send(notify.Event{Kind: "pool", Exit: exit, Detail: f.Ports, To: map[bool]string{true: "up", false: "down"}[now],
-			Text: fmt.Sprintf("Pool %s: exit %s %s", f.Ports, exit, word), TextFa: fmt.Sprintf("پول %s: خروجی %s %s", f.Ports, exit, fa)})
+		m.logf("[pool %s] %s %s", forward.Name(f), exit, word)
+		m.Note.Send(notify.Event{Kind: "pool", Exit: exit, Detail: forward.Name(f), To: map[bool]string{true: "up", false: "down"}[now],
+			Text: fmt.Sprintf("Pool %s: exit %s %s", forward.Name(f), exit, word), TextFa: fmt.Sprintf("پول %s: خروجی %s %s", forward.Name(f), exit, fa)})
 	}
 }
 
@@ -454,7 +454,7 @@ func (m *Manager) poolsChanged() bool {
 
 func routeSig(r forward.Route) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s|%s|%v|%v|%s|%v|", r.Exit, r.Peer, r.Sticky, r.Real, r.Peer6, r.Real6)
+	fmt.Fprintf(&b, "%s|%s|%v|%v|%s|%v|%v|", r.Exit, r.Peer, r.Sticky, r.Real, r.Peer6, r.Real6, r.Exits)
 	for _, t := range r.Targets {
 		fmt.Fprintf(&b, "%s,%s,%s,%d,%d;", t.Exit, t.Peer, t.Peer6, t.Port, t.Weight)
 	}

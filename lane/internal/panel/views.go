@@ -13,6 +13,7 @@ import (
 // ForwardView is a forward plus its live state, for the panel and the API.
 type ForwardView struct {
 	config.Forward
+	Name       string       `json:"name"` // its ports and IP protocols
 	Key        string       `json:"key"`
 	Via        string       `json:"via"`  // exit the traffic uses now
 	Peer       string       `json:"peer"` // its address
@@ -80,7 +81,7 @@ func (m *Manager) Forwards() []ForwardView {
 	for _, f := range m.Client().Forwards {
 		u := m.Fwd.U(f.ID)
 		key := fmt.Sprintf("port.%d", f.ID)
-		v := ForwardView{Forward: f, Key: f.Proto + "/" + f.Ports, Via: rt[f.ID].Exit, Peer: rt[f.ID].Peer, Closed: cl[f.ID],
+		v := ForwardView{Forward: f, Name: forward.Name(f), Key: f.Proto + "/" + forward.Name(f), Via: rt[f.ID].Exit, Peer: rt[f.ID].Peer, Closed: cl[f.ID],
 			Rx: u.Rx, Tx: u.Tx, Since: u.Since, Period: RT{u.PRx, u.PTx}, Pool: pv[f.ID], HidesIP: why[f.ID]}
 		if f.V6() {
 			v.V6Why, v.V6Deaf = why6[f.ID], note6[f.ID]

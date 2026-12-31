@@ -153,7 +153,7 @@ func (m *Manager) tick(now time.Time) {
 				to = "open"
 			}
 			fa := map[string]string{"quota": "حجم تمام شد و بسته شد", "expired": "مدت تمام شد و بسته شد", "paused": "متوقف شد", "off": "خاموش شد", "open": "دوباره باز شد"}[to]
-			m.Note.Send(notify.Event{Kind: "port", Exit: f.Exit, To: to, From: old[f.ID], Detail: f.Ports, Text: "Port " + f.Ports + ": " + to, TextFa: "پورت " + f.Ports + " " + fa})
+			m.Note.Send(notify.Event{Kind: "port", Exit: f.Exit, To: to, From: old[f.ID], Detail: forward.Name(f), Text: "Port " + forward.Name(f) + ": " + to, TextFa: "پورت " + forward.Name(f) + " " + fa})
 		}
 	}
 	m.lmu.Lock()

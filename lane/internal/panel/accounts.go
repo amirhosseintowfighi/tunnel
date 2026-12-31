@@ -245,11 +245,11 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 	sort.Slice(fs, func(i, j int) bool { return fs[i].ID < fs[j].ID })
 	c("fastlane_port_bytes_total", "Bytes through each forwarded port since it was counted.")
 	for _, f := range fs {
-		fmt.Fprintf(&b, "fastlane_port_bytes_total{port=%q,dir=\"rx\"} %d\nfastlane_port_bytes_total{port=%q,dir=\"tx\"} %d\n", f.Ports, f.Rx, f.Ports, f.Tx)
+		fmt.Fprintf(&b, "fastlane_port_bytes_total{port=%q,dir=\"rx\"} %d\nfastlane_port_bytes_total{port=%q,dir=\"tx\"} %d\n", f.Name, f.Rx, f.Name, f.Tx)
 	}
 	g("fastlane_port_open", "1 when the port passes traffic.")
 	for _, f := range fs {
-		fmt.Fprintf(&b, "fastlane_port_open{port=%q} %d\n", f.Ports, b2i(f.Closed == ""))
+		fmt.Fprintf(&b, "fastlane_port_open{port=%q} %d\n", f.Name, b2i(f.Closed == ""))
 	}
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
 	w.Write([]byte(b.String()))

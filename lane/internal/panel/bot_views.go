@@ -58,6 +58,7 @@ type ovFwd struct {
 	Exit   string       `json:"exit"`
 	Ports  string       `json:"ports"`
 	Proto  string       `json:"proto"`
+	Name   string       `json:"name"`
 	Label  string       `json:"label"`
 	Via    string       `json:"via"`
 	Closed string       `json:"closed"`
@@ -195,7 +196,7 @@ func (b *tgBot) portsView(u config.TGUser) (string, [][]btn, error) {
 		} else if f.Closed != "" {
 			dot = "🔴"
 		}
-		name := f.Ports + "/" + f.Proto
+		name := f.Name + "/" + f.Proto
 		if f.Label != "" {
 			name += " " + f.Label
 		}
@@ -223,12 +224,12 @@ func (b *tgBot) portsView(u config.TGUser) (string, [][]btn, error) {
 		if u.Role == "admin" && i < 15 {
 			row := []btn{}
 			if f.Plan != nil && f.Plan.Paused {
-				row = append(row, btn{"▶️ " + f.Ports, "pr:" + strconv.Itoa(f.ID)})
+				row = append(row, btn{"▶️ " + f.Name, "pr:" + strconv.Itoa(f.ID)})
 			} else {
-				row = append(row, btn{"⏸ " + f.Ports, "pz:" + strconv.Itoa(f.ID)})
+				row = append(row, btn{"⏸ " + f.Name, "pz:" + strconv.Itoa(f.ID)})
 			}
 			if f.Plan != nil && (f.Plan.Expires > 0 || f.Plan.QuotaGB > 0) {
-				row = append(row, btn{"♻️ " + b.tr("تمدید ۳۰ روز ", "Renew 30d ") + f.Ports, "rn:" + strconv.Itoa(f.ID)})
+				row = append(row, btn{"♻️ " + b.tr("تمدید ۳۰ روز ", "Renew 30d ") + f.Name, "rn:" + strconv.Itoa(f.ID)})
 			}
 			kb = append(kb, row)
 		}

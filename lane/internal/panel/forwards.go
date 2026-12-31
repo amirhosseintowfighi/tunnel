@@ -57,7 +57,7 @@ func (m *Manager) checkForward(f config.Forward, skipID int) error {
 	}
 	for _, o := range m.f.Client.Forwards {
 		if o.ID != skipID && forward.Overlaps(o, f) {
-			return fmt.Errorf("port %s is already forwarded (%s)", o.Ports, o.Exit)
+			return fmt.Errorf("port %s is already forwarded (%s)", forward.Name(o), o.Exit)
 		}
 	}
 	return nil
@@ -65,6 +65,7 @@ func (m *Manager) checkForward(f config.Forward, skipID int) error {
 
 // AddForward creates a forward and returns its id.
 func (m *Manager) AddForward(f config.Forward) (int, error) {
+	forward.Norm(&f)
 	normClientIP(&f)
 	if err := m.askReal(f); err != nil {
 		return 0, err
@@ -95,12 +96,13 @@ func (m *Manager) AddForward(f config.Forward) (int, error) {
 	}
 	m.Fwd.ResetCounters(id)
 	m.Fwd.NewPeriod(id)
-	m.logf("[panel] port %s/%s forwarded through %s", f.Proto, f.Ports, f.Exit)
+	m.logf("[panel] port %s/%s forwarded through %s", f.Proto, forward.Name(f), f.Exit)
 	return id, m.applyForwards()
 }
 
 // UpdateForward replaces a forward's settings (its plan is kept unless given).
 func (m *Manager) UpdateForward(f config.Forward) error {
+	forward.Norm(&f)
 	normClientIP(&f)
 	for _, o := range m.Client().Forwards {
 		if o.ID == f.ID && (o.ClientIP != f.ClientIP || !slices.Equal(exitsOf(o), exitsOf(f))) {
@@ -176,7 +178,7 @@ func (m *Manager) RemoveForward(id int) error {
 	}
 	m.Fwd.Forget(id)
 	m.Met.Reset(fmt.Sprintf("port.%d", id))
-	m.logf("[panel] forward %s/%s removed", f.Proto, f.Ports)
+	m.logf("[panel] forward %s/%s removed", f.Proto, forward.Name(f))
 	return m.applyForwards()
 }
 
@@ -231,7 +233,7 @@ func (m *Manager) SetPlan(id int, p *config.Plan, restart bool) error {
 	if restart || old == nil {
 		m.Fwd.NewPeriod(id)
 	}
-	m.Note.Send(notify.Event{Kind: "changed", Exit: f.Exit, Detail: "plan " + f.Ports, Text: "Plan of port " + f.Ports + " changed", TextFa: "پلن پورت " + f.Ports + " تغییر کرد"})
+	m.Note.Send(notify.Event{Kind: "changed", Exit: f.Exit, Detail: "plan " + forward.Name(f), Text: "Plan of port " + forward.Name(f) + " changed", TextFa: "پلن پورت " + forward.Name(f) + " تغییر کرد"})
 	return m.applyForwards()
 }
 
@@ -270,7 +272,7 @@ func (m *Manager) Renew(id, days int, reset bool) error {
 	if reset {
 		m.Fwd.NewPeriod(id)
 	}
-	m.Note.Send(notify.Event{Kind: "changed", Exit: f.Exit, Detail: "renew " + f.Ports, Text: fmt.Sprintf("Port %s renewed (%d days)", f.Ports, days), TextFa: fmt.Sprintf("پورت %s تمدید شد (%d روز)", f.Ports, days)})
+	m.Note.Send(notify.Event{Kind: "changed", Exit: f.Exit, Detail: "renew " + forward.Name(f), Text: fmt.Sprintf("Port %s renewed (%d days)", forward.Name(f), days), TextFa: fmt.Sprintf("پورت %s تمدید شد (%d روز)", forward.Name(f), days)})
 	return m.applyForwards()
 }
 
@@ -298,6 +300,16 @@ func (m *Manager) routes() map[int]forward.Route {
 	views, whys := map[int][]MemberView{}, map[int]string{}
 	whys6, notes6 := map[int]string{}, map[int]string{}
 	defer func() {
+		var exits []string
+		for _, f := range m.Client().Forwards {
+			if r, ok := out[f.ID]; ok && len(f.IPProtos) > 0 {
+				if exits == nil {
+					exits = m.exitAddrs()
+				}
+				r.Exits = exits
+				out[f.ID] = r
+			}
+		}
 		m.lmu.Lock()
 		m.poolView, m.realWhy = views, whys
 		m.sixWhy, m.sixNote = whys6, notes6
@@ -365,6 +377,8 @@ func (m *Manager) applyForwards() error {
 	err := m.Fwd.Apply(fs, rt, cl)
 	if err != nil {
 		m.logf("[panel] forwarding rules: %v", err)
+	} else {
+		m.reroute(fs, rt, cl)
 	}
 	return err
 }

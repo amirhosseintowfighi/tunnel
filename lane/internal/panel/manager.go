@@ -79,6 +79,7 @@ type Manager struct {
 	sixBusy   sync.WaitGroup // what may still make an IPv6 link
 	real      realIPs
 	cj        carrierJobs
+	names     exitNames
 	sixWhy    map[int]string // ports that clients with IPv6 cannot use now
 	sixNote   map[int]string // ports with IPv6 whose service does not listen on it
 	realWhy   map[int]string // ports whose exit does not see the clients' addresses now

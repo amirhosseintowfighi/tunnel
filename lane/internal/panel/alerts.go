@@ -98,7 +98,7 @@ func (s *Server) alerts(admin bool, exits []ExitView, fwds []ForwardView, now ti
 		}
 	}
 	for _, f := range fwds {
-		who := f.Ports
+		who := f.Name
 		if f.Label != "" {
 			who += " (" + f.Label + ")"
 		}

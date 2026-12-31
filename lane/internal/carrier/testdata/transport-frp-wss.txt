@@ -1,0 +1,70 @@
+### client
+serverAddr = "198.51.100.7"
+serverPort = 8443
+loginFailExit = false
+auth.method = "token"
+auth.token = "TOKEN"
+log.to = "console"
+log.level = "warn"
+transport.tcpMux = false
+transport.poolCount = 4
+transport.protocol = "websocket"
+transport.tls.enable = false
+
+[[proxies]]
+name = "fastlane-frp"
+type = "tcp"
+localIP = "127.77.1.6"
+localPort = 29000
+remotePort = 28000
+
+### server
+bindAddr = "0.0.0.0"
+bindPort = 8443
+proxyBindAddr = "127.77.1.5"
+auth.method = "token"
+auth.token = "TOKEN"
+log.to = "console"
+log.level = "warn"
+transport.tcpMux = false
+transport.maxPoolCount = 8
+
+### reversed, exit
+serverAddr = "203.0.113.9"
+serverPort = 8443
+loginFailExit = false
+auth.method = "token"
+auth.token = "TOKEN"
+log.to = "console"
+log.level = "warn"
+transport.tcpMux = false
+transport.poolCount = 4
+transport.protocol = "websocket"
+transport.tls.enable = false
+
+[[proxies]]
+name = "fastlane-frp"
+type = "tcp"
+localIP = "127.77.1.5"
+localPort = 28000
+remotePort = 29000
+
+### reversed, entry
+bindAddr = "127.77.1.6"
+bindPort = 29500
+proxyBindAddr = "127.77.1.6"
+auth.method = "token"
+auth.token = "TOKEN"
+log.to = "console"
+log.level = "warn"
+detailedErrorsToClient = false
+transport.tcpMux = false
+transport.maxPoolCount = 8
+maxPortsPerClient = 1
+allowPorts = [{ single = 29000 }]
+
+[[httpPlugins]]
+name = "fastlane"
+addr = "127.77.1.6:29501"
+path = "/"
+ops = ["NewProxy"]

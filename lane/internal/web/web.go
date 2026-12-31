@@ -215,7 +215,13 @@ func Pump(ctx context.Context, c net.Conn, br *bufio.Reader, dev tun.Device, o .
 	}
 }
 
+const userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+
 const decoy = `<!doctype html><html><head><title>Welcome to nginx!</title></head><body><h1>Welcome to nginx!</h1><p>If you see this page, the nginx web server is successfully installed and working.</p></body></html>`
+
+func showDecoy(c net.Conn) {
+	fmt.Fprintf(c, "HTTP/1.1 200 OK\r\nServer: nginx\r\nContent-Type: text/html\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", len(decoy), decoy)
+}
 
 // Serve accepts TLS connections on l. Anything that is not a valid tunnel
 // request receives the decoy page.
@@ -240,7 +246,7 @@ func Serve(ctx context.Context, l net.Listener, cert tls.Certificate, secret []b
 			}
 			ck, _ := req.Cookie("sid")
 			if req.URL.Path != Path || ck == nil || !checkToken(secret, ck.Value) {
-				fmt.Fprintf(c, "HTTP/1.1 200 OK\r\nServer: nginx\r\nContent-Type: text/html\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", len(decoy), decoy)
+				showDecoy(c)
 				c.Close()
 				return
 			}
@@ -260,17 +266,9 @@ func Dial(ctx context.Context, addr, sni, pin string, secret []byte, dev tun.Dev
 	}, dev, popts, logf)
 }
 
-// dialOne connects with a Chrome ClientHello and verifies the pinned cert.
-func dialOne(ctx context.Context, addr, sni, pin string, secret []byte) (net.Conn, *bufio.Reader, error) {
-	raw, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "tcp", addr)
-	if err != nil {
-		return nil, nil, err
-	}
-	// A filter may let the TCP connection open and then drop everything; without
-	// a deadline the carrier would wait for the answer for ever.
-	raw.SetDeadline(time.Now().Add(handshakeTimeout))
-	stop := context.AfterFunc(ctx, func() { raw.Close() })
-	defer stop()
+// chrome does the handshake with Chrome's ClientHello and accepts only the
+// certificate with that SHA-256.
+func chrome(ctx context.Context, raw net.Conn, sni, pin string) (net.Conn, error) {
 	uc := utls.UClient(raw, &utls.Config{
 		ServerName: sni, InsecureSkipVerify: true,
 		VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
@@ -284,12 +282,30 @@ func dialOne(ctx context.Context, addr, sni, pin string, secret []byte) (net.Con
 			return nil
 		},
 	}, utls.HelloChrome_Auto)
-	if err = uc.HandshakeContext(ctx); err != nil {
+	if err := uc.HandshakeContext(ctx); err != nil {
+		return nil, err
+	}
+	return uc, nil
+}
+
+// dialOne connects with a Chrome ClientHello and verifies the pinned cert.
+func dialOne(ctx context.Context, addr, sni, pin string, secret []byte) (net.Conn, *bufio.Reader, error) {
+	raw, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return nil, nil, err
+	}
+	// A filter may let the TCP connection open and then drop everything; without
+	// a deadline the carrier would wait for the answer for ever.
+	raw.SetDeadline(time.Now().Add(handshakeTimeout))
+	stop := context.AfterFunc(ctx, func() { raw.Close() })
+	defer stop()
+	uc, err := chrome(ctx, raw, sni, pin)
+	if err != nil {
 		raw.Close()
 		return nil, nil, err
 	}
-	fmt.Fprintf(uc, "GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36\r\nAccept: */*\r\nCookie: sid=%s\r\n\r\n",
-		Path, sni, token(secret, time.Now().Unix()))
+	fmt.Fprintf(uc, "GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: %s\r\nAccept: */*\r\nCookie: sid=%s\r\n\r\n",
+		Path, sni, userAgent, token(secret, time.Now().Unix()))
 	br := bufio.NewReader(uc)
 	resp, err := http.ReadResponse(br, nil)
 	if err != nil {

@@ -36,7 +36,14 @@ type Keys struct {
 	PrivateKey string // Reality private key (base64 raw url), exit only
 	PublicKey  string // Reality public key (base64 raw url), in the invite
 	ShortID    string // Reality short id (hex)
-	SNI        string // the borrowed site, e.g. www.microsoft.com
+	SNI        string // the borrowed site, or the name in the certificate
+
+	// Of the transports other than Reality over TCP (see stream.go).
+	Transport string // a name of config.Transports["xray"]
+	Path      string // path, service name or, for kcp, password
+	CDN       string // domain of the listening server behind a CDN
+	Pin       string // SHA-256 of the certificate
+	Cert, Key string // PEM, the listening side only
 }
 
 // GenKeys makes a fresh Reality identity for the given disguise SNI.
@@ -75,18 +82,8 @@ func ServerConfig(k Keys, bind string, listenPort int, flAddr string, flPort int
     "listen": %q,
     "port": %d,
     "protocol": "vless",
-    "settings": {"clients": [{"id": %q, "flow": ""}], "decryption": "none"},
-    "streamSettings": {
-      "network": "tcp",
-      "security": "reality",
-      "realitySettings": {
-        "show": false,
-        "dest": %q,
-        "serverNames": [%q],
-        "privateKey": %q,
-        "shortIds": [%q]
-      }
-    },
+    "settings": {"clients": [{"id": %q, "flow": ""}], "decryption": %q},
+    "streamSettings": %s,
     "sniffing": {"enabled": false}
   }],
   "outbounds": [{
@@ -96,7 +93,7 @@ func ServerConfig(k Keys, bind string, listenPort int, flAddr string, flPort int
       "finalRules": [{"action": "allow", "ip": ["127.0.0.0/8"]}]
     }
   }]
-}`, bind, listenPort, k.UUID, k.SNI+":443", k.SNI, k.PrivateKey, k.ShortID, flAddr, flPort)
+}`, bind, listenPort, k.UUID, k.crypt("600s", k.PrivateKey), serverStream(k), flAddr, flPort)
 }
 
 // ClientConfig returns the entry's Xray config: a dokodemo inbound on
@@ -115,17 +112,8 @@ func ClientConfig(k Keys, exitHost string, exitPort int, localAddr string, local
   }],
   "outbounds": [{
     "protocol": "vless",
-    "settings": {"vnext": [{"address": %q, "port": %d, "users": [{"id": %q, "encryption": "none", "flow": ""}]}]},
-    "streamSettings": {
-      "network": "tcp",
-      "security": "reality",
-      "realitySettings": {
-        "serverName": %q,
-        "fingerprint": "chrome",
-        "publicKey": %q,
-        "shortId": %q
-      }
-    }
+    "settings": {"vnext": [{"address": %q, "port": %d, "users": [{"id": %q, "encryption": %q, "flow": ""}]}]},
+    "streamSettings": %s
   }]
-}`, localAddr, localPort, exitHost, exitPort, k.UUID, k.SNI, k.PublicKey, k.ShortID)
+}`, localAddr, localPort, k.host(exitHost), exitPort, k.UUID, k.crypt("0rtt", k.PublicKey), clientStream(k))
 }

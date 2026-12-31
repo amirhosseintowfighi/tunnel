@@ -14,8 +14,9 @@ import (
 	"lane/internal/ui"
 )
 
-// askReverse asks who opens the connections, if a chosen carrier leaves a choice.
-func askReverse(sel []int) bool {
+// askReverse asks who opens the connections, if a chosen carrier leaves a
+// choice, and whether to choose a transport for each of them.
+func askReverse(sel []int) (reverse, transports bool) {
 	var names []string
 	for _, i := range sel {
 		if t := config.Catalog[i]; config.CanReverse(t.Proto) {
@@ -23,12 +24,15 @@ func askReverse(sel []int) bool {
 		}
 	}
 	if len(names) == 0 {
-		return false
+		return false, false
 	}
-	return ui.Choose("Who opens the connections of "+strings.Join(names, ", ")+"?", []string{
+	n := ui.Choose("Who opens the connections of "+strings.Join(names, ", ")+"?", []string{
 		"the entry connects to this server (usual)",
 		"this server connects to the entry - for when the entry cannot reach this one; the entry needs an open TCP port and a public address",
-	}, 0) == 1
+		"the entry connects, and choose for each how it travels (WebSocket, KCP, QUIC, gRPC, through a CDN...)",
+		"this server connects, and choose for each how it travels",
+	}, 0)
+	return n%2 == 1, n > 1
 }
 
 // askEntryPort asks for a port of the entry. This server cannot see what is

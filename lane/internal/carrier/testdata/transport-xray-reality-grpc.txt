@@ -1,0 +1,141 @@
+### client
+{
+  "log": {"loglevel": "warning"},
+  "inbounds": [{
+    "listen": "127.77.1.6",
+    "port": 29000,
+    "protocol": "dokodemo-door",
+    "settings": {"address": "127.0.0.1", "port": 1, "network": "tcp"},
+    "sniffing": {"enabled": false}
+  }],
+  "outbounds": [{
+    "protocol": "vless",
+    "settings": {"vnext": [{"address": "198.51.100.7", "port": 8443, "users": [{"id": "UUID", "encryption": "none", "flow": ""}]}]},
+    "streamSettings": {
+      "grpcSettings": {
+        "idle_timeout": 60,
+        "multiMode": true,
+        "serviceName": "secretpath"
+      },
+      "network": "grpc",
+      "realitySettings": {
+        "fingerprint": "chrome",
+        "publicKey": "PUB",
+        "serverName": "www.example.com",
+        "shortId": "ab12"
+      },
+      "security": "reality"
+    }
+  }]
+}
+### server
+{
+  "log": {"loglevel": "warning"},
+  "inbounds": [{
+    "listen": "0.0.0.0",
+    "port": 8443,
+    "protocol": "vless",
+    "settings": {"clients": [{"id": "UUID", "flow": ""}], "decryption": "none"},
+    "streamSettings": {
+      "grpcSettings": {
+        "idle_timeout": 60,
+        "multiMode": true,
+        "serviceName": "secretpath"
+      },
+      "network": "grpc",
+      "realitySettings": {
+        "dest": "www.example.com:443",
+        "privateKey": "PRIV",
+        "serverNames": [
+          "www.example.com"
+        ],
+        "shortIds": [
+          "ab12"
+        ],
+        "show": false
+      },
+      "security": "reality"
+    },
+    "sniffing": {"enabled": false}
+  }],
+  "outbounds": [{
+    "protocol": "freedom",
+    "settings": {
+      "redirect": "127.77.1.5:28000",
+      "finalRules": [{"action": "allow", "ip": ["127.0.0.0/8"]}]
+    }
+  }]
+}
+### reversed, exit
+{
+  "log": {"loglevel": "warning"},
+  "outbounds": [{"tag": "none", "protocol": "blackhole"}, {
+    "tag": "fastlane",
+    "protocol": "freedom",
+    "settings": {
+      "redirect": "127.77.1.5:28000",
+      "finalRules": [{"action": "allow", "ip": ["127.0.0.0/8"]}]
+    }
+  }, {
+    "tag": "to-entry-0",
+    "protocol": "vless",
+    "settings": {"address": "203.0.113.9", "port": 8443, "id": "UUID", "encryption": "none", "flow": "", "reverse": {"tag": "from-entry"}},
+    "streamSettings": {
+      "grpcSettings": {
+        "idle_timeout": 60,
+        "multiMode": true,
+        "serviceName": "secretpath"
+      },
+      "network": "grpc",
+      "realitySettings": {
+        "fingerprint": "chrome",
+        "publicKey": "PUB",
+        "serverName": "www.example.com",
+        "shortId": "ab12"
+      },
+      "security": "reality"
+    }
+  }],
+  "routing": {"rules": [{"inboundTag": ["from-entry"], "outboundTag": "fastlane"}]}
+}
+### reversed, entry
+{
+  "log": {"loglevel": "warning"},
+  "inbounds": [{
+    "tag": "door",
+    "listen": "127.77.1.6",
+    "port": 29500,
+    "protocol": "vless",
+    "settings": {"clients": [{"id": "UUID", "flow": "", "reverse": {"tag": "exit"}}], "decryption": "none"},
+    "streamSettings": {
+      "grpcSettings": {
+        "idle_timeout": 60,
+        "multiMode": true,
+        "serviceName": "secretpath"
+      },
+      "network": "grpc",
+      "realitySettings": {
+        "dest": "www.example.com:443",
+        "privateKey": "PRIV",
+        "serverNames": [
+          "www.example.com"
+        ],
+        "shortIds": [
+          "ab12"
+        ],
+        "show": false
+      },
+      "security": "reality"
+    },
+    "sniffing": {"enabled": false}
+  }, {
+    "tag": "local",
+    "listen": "127.77.1.6",
+    "port": 29000,
+    "protocol": "dokodemo-door",
+    "settings": {"address": "127.0.0.1", "port": 1, "network": "tcp"},
+    "sniffing": {"enabled": false}
+  }],
+  "outbounds": [{"tag": "none", "protocol": "blackhole"}],
+  "routing": {"rules": [{"inboundTag": ["local"], "outboundTag": "exit"}]}
+}

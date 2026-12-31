@@ -644,7 +644,7 @@ func (x *exitServer) listenTCP(ctx context.Context, port int, lg Logf) (net.List
 // would not say.
 func (x *exitServer) bindFor(ctx context.Context, sc config.ServerCarrier, lg Logf) (string, error) {
 	var at net.Addr
-	if sc.Proto == "lightway" && sc.Wire != "tcp" {
+	if sc.Proto == "lightway" && sc.Wire != "tcp" || sc.Via().UDP {
 		pc, err := x.listenUDP(sc.Port)
 		if err != nil {
 			return "", err
@@ -850,7 +850,7 @@ func (x *exitServer) run(ctx context.Context, sc config.ServerCarrier, lg Logf) 
 	case "xray":
 		return xrayServer(ctx, sc, bind, dev, lg)
 	case "frp":
-		return frpServer(ctx, sc, bind, dev, lg)
+		return frpServer(ctx, sc, bind, entryIP, dev, lg)
 	case "backhaul":
 		return backhaulServer(ctx, sc, bind, entryIP, dev, lg)
 	}

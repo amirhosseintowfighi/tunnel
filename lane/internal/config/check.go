@@ -61,6 +61,9 @@ func (c Carrier) Check() error {
 	if err := c.checkDirection(); err != nil {
 		return bad("%v", err)
 	}
+	if err := c.checkTransport(); err != nil {
+		return bad("%v", err)
+	}
 	if c.VNI < 0 || c.VNI >= 1<<24 || c.GREKey < 0 || int64(c.GREKey) >= 1<<32 || c.SSHPool < 0 || c.SSHPool > 64 {
 		return bad("a number is out of range")
 	}
@@ -72,7 +75,7 @@ func (c Carrier) Check() error {
 }
 
 // loose are the fields that hold more than one word.
-var loose = map[string]bool{"CACert": true, "CertPEM": true, "KeyPEM": true, "SSHKey": true, "SSHPub": true}
+var loose = map[string]bool{"CACert": true, "CertPEM": true, "KeyPEM": true, "SSHKey": true, "SSHPub": true, "TLSCert": true, "TLSKey": true}
 
 // dashed are base64url values, one in 64 of which starts with "-". They are only
 // ever written into JSON, never on a command line.

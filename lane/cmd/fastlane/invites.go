@@ -9,9 +9,9 @@ import (
 	"strconv"
 	"strings"
 
+	"lane/internal/carrier"
 	"lane/internal/config"
 	"lane/internal/ui"
-	"lane/internal/xray"
 )
 
 func dirOf(p string) string { return filepath.Dir(p) }
@@ -64,24 +64,13 @@ func revoke(s *config.Server, i int) (renewed, open []string, err error) {
 			c.Secret = randHex(32)
 		case "lightway":
 			c.LWPass = randHex(16)
-		case "frp", "backhaul":
-			c.Token = randHex(18)
-			c.Wrapped = c.Proto == "backhaul" // everybody gets a new invite anyway
-		case "xray":
-			if c.Xray == nil {
+		case "frp", "backhaul", "xray":
+			if c.Proto == "xray" && c.Xray == nil {
 				continue
 			}
-			key, err := xray.GenKeys(c.Xray.SNI)
-			if err != nil {
+			if err := carrier.Renew(c); err != nil {
 				return nil, nil, err
 			}
-			x := *c.Xray
-			x.UUID = key.UUID
-			if c.Reversed() { // here the clients have the private key, too
-				x.PublicKey, x.PrivateKey, x.ShortID = key.PublicKey, key.PrivateKey, key.ShortID
-				c.Token = randHex(18)
-			}
-			c.Xray = &x
 		case "vxlan", "gre", "6to4", "4in6":
 			open = append(open, c.Name)
 			continue

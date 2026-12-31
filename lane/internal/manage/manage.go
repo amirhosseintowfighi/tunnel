@@ -79,6 +79,8 @@ type Offer struct {
 	// Reverse: this exit can also open its connections itself. One that does not
 	// say so is older and would make an ordinary carrier of it.
 	Reverse bool `json:"reverse,omitempty"`
+	// Transports that it knows besides the usual one. An older exit says none.
+	Transports []string `json:"transports,omitempty"`
 }
 
 // Past is a line of the history.
@@ -326,6 +328,9 @@ func (a *Agent) offered() []Offer {
 	a.offers, a.offAt = nil, time.Now()
 	for _, t := range config.Catalog {
 		o := Offer{Name: t.Name, Reverse: config.CanReverse(t.Proto)}
+		if l := config.TransportNames(t.Proto); len(l) > 1 {
+			o.Transports = l[1:]
+		}
 		if err := a.Preflight(t.Proto, t.Wire); err != nil {
 			o.Why = err.Error()
 		}
@@ -417,7 +422,7 @@ func (a *Agent) make(n New, t *tx) (config.ServerCarrier, error) {
 	if err := a.Preflight(tp.Proto, tp.Wire); err != nil {
 		return c, fmt.Errorf("%s cannot run on the exit: %w", tp.Name, err)
 	}
-	c.Carrier = config.Carrier{Name: tp.Name, Short: tp.Short, Proto: tp.Proto, Wire: tp.Wire, Port: tp.Port, Direction: n.Direction}
+	c.Carrier = config.Carrier{Name: tp.Name, Short: tp.Short, Proto: tp.Proto, Wire: tp.Wire, Port: carrier.DefaultPort(tp, n.Transport), Direction: n.Direction, Transport: n.Transport}
 	// The old carriers keep their places while the new one is on trial, and what
 	// the history holds should fit in again.
 	all := slices.Clone(a.s.Carriers)
@@ -455,7 +460,7 @@ func (a *Agent) make(n New, t *tx) (config.ServerCarrier, error) {
 			c.Port = p
 			return !slices.ContainsFunc(all, func(o config.ServerCarrier) bool { return overlap(o.Carrier, c.Carrier) })
 		}
-		for _, p := range append([]int{tp.Port, 8443, 2053, 2083, 2087, 2096}, mrand.IntN(40000)+20000, mrand.IntN(40000)+20000) {
+		for _, p := range append([]int{c.Port, 8443, 2053, 2083, 2087, 2096}, mrand.IntN(40000)+20000, mrand.IntN(40000)+20000) {
 			if (!tp.RandomPort || p >= 20000) && free(p) {
 				break
 			}

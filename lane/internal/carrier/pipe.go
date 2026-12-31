@@ -14,7 +14,6 @@ import (
 
 	"lane/internal/addon"
 	"lane/internal/config"
-	"lane/internal/ops"
 	"lane/internal/secure"
 	"lane/internal/tun"
 	"lane/internal/web"
@@ -116,7 +115,7 @@ func sealPipe(c net.Conn, key []byte, dialer bool) (net.Conn, error) {
 // FastLane TUN into its local inbound. It blocks until ctx ends.
 func xrayClient(ctx context.Context, e config.Exit, c config.Carrier, dev tun.Device, lg Logf) error {
 	if c.Xray == nil {
-		return errors.New("xray carrier is missing its Reality parameters")
+		return errors.New("xray carrier is missing its parameters")
 	}
 	_, local, err := pipeAddrs(c.Subnet)
 	if err != nil {
@@ -126,20 +125,20 @@ func xrayClient(ctx context.Context, e config.Exit, c config.Carrier, dev tun.De
 	if err != nil {
 		return err
 	}
-	cfg := xray.ClientConfig(xrayKeys(c.Xray, ""), e.Host, c.Port, local, pipeEntryPort)
+	cfg := xray.ClientConfig(xrayKeys(c, "", "", ""), e.Host, c.Port, local, pipeEntryPort)
 	path := filepath.Join(RunDir, DevName("fl", e.Index, c.Short), "xray.json")
 	if err := writeFile(path, cfg, 0o600); err != nil {
 		return err
 	}
 	spawn(ctx, func() { supervise(ctx, lg, nil, nil, nil, bin, "run", "-c", path) })
-	pipeDial(ctx, net.JoinHostPort(local, fmt.Sprint(pipeEntryPort)), nil, dev, lg)
+	pipeDial(ctx, net.JoinHostPort(local, fmt.Sprint(pipeEntryPort)), pipeKey(c), dev, lg)
 	return nil
 }
 
 // xrayServer runs Xray-core's Reality inbound and bridges it to the FastLane TUN.
 func xrayServer(ctx context.Context, sc config.ServerCarrier, bind string, dev tun.Device, lg Logf) error {
-	if sc.Xray == nil || sc.XrayPriv == "" {
-		return errors.New("xray carrier is missing its Reality key")
+	if sc.Xray == nil || !sc.Via().TLS && sc.XrayPriv == "" || sc.Via().TLS && sc.KeyPEM == "" {
+		return errors.New("xray carrier is missing its key")
 	}
 	local, _, err := pipeAddrs(sc.Subnet)
 	if err != nil {
@@ -149,17 +148,25 @@ func xrayServer(ctx context.Context, sc config.ServerCarrier, bind string, dev t
 	if err != nil {
 		return err
 	}
-	cfg := xray.ServerConfig(xrayKeys(sc.Xray, sc.XrayPriv), bind, sc.Port, local, pipeExitPort)
+	cfg := xray.ServerConfig(xrayKeys(sc.Carrier, sc.XrayPriv, sc.CertPEM, sc.KeyPEM), bind, sc.Port, local, pipeExitPort)
 	path := filepath.Join(RunDir, "fs"+sc.Short, "xray.json")
 	if err := writeFile(path, cfg, 0o600); err != nil {
 		return err
 	}
 	spawn(ctx, func() { supervise(ctx, lg, nil, nil, nil, bin, "run", "-c", path) })
-	return pipeServe(ctx, net.JoinHostPort(local, fmt.Sprint(pipeExitPort)), nil, dev, lg)
+	return pipeServe(ctx, net.JoinHostPort(local, fmt.Sprint(pipeExitPort)), pipeKey(sc.Carrier), dev, lg)
 }
 
-func xrayKeys(p *config.XrayParams, priv string) xray.Keys {
-	return xray.Keys{UUID: p.UUID, PublicKey: p.PublicKey, PrivateKey: priv, ShortID: p.ShortID, SNI: p.SNI}
+// xrayKeys gathers what the config files need; priv, crt and key are for the
+// side that listens.
+func xrayKeys(c config.Carrier, priv, crt, key string) xray.Keys {
+	p := c.Xray
+	k := xray.Keys{UUID: p.UUID, PublicKey: p.PublicKey, PrivateKey: priv, ShortID: p.ShortID, SNI: p.SNI,
+		Transport: c.Transport, Path: p.Path, CDN: c.CDN, Pin: c.ServerPin, Cert: crt, Key: key}
+	if c.Via().TLS {
+		k.SNI = c.SNI
+	}
+	return k
 }
 
 //
@@ -180,7 +187,18 @@ func frpClient(ctx context.Context, e config.Exit, c config.Carrier, dev tun.Dev
 	if err != nil {
 		return err
 	}
-	cfg := frpClientConfig(c, e.Host, local)
+	host, f := e.Host, c
+	if front(c) {
+		lk, err := lockOf(c, e.Host, "", "")
+		if err != nil {
+			return err
+		}
+		if err := wrapDial(ctx, at(local, pipeDoorPort), at(host, c.Port), lk); err != nil {
+			return err
+		}
+		host, f.Port = local, pipeDoorPort
+	}
+	cfg := frpClientConfig(f, host, local)
 	path := filepath.Join(RunDir, DevName("fl", e.Index, c.Short), "frpc.toml")
 	if err := writeFile(path, cfg, 0o600); err != nil {
 		return err
@@ -189,7 +207,7 @@ func frpClient(ctx context.Context, e config.Exit, c config.Carrier, dev tun.Dev
 	return pipeServe(ctx, net.JoinHostPort(local, fmt.Sprint(pipeEntryPort)), pipeKey(c), dev, lg)
 }
 
-func frpServer(ctx context.Context, sc config.ServerCarrier, bind string, dev tun.Device, lg Logf) error {
+func frpServer(ctx context.Context, sc config.ServerCarrier, bind, peer string, dev tun.Device, lg Logf) error {
 	remote, _, err := pipeAddrs(sc.Subnet)
 	if err != nil {
 		return err
@@ -198,7 +216,16 @@ func frpServer(ctx context.Context, sc config.ServerCarrier, bind string, dev tu
 	if err != nil {
 		return err
 	}
-	cfg := frpServerConfig(sc.Carrier, bind, remote)
+	f := sc.Carrier
+	if front(f) {
+		var cancel context.CancelFunc
+		if ctx, cancel, err = openDoor(ctx, sc, at(bind, f.Port), at(remote, pipeDoorPort), peer, lg); err != nil {
+			return err
+		}
+		defer cancel()
+		bind, f.Port = remote, pipeDoorPort
+	}
+	cfg := frpServerConfig(f, bind, remote)
 	path := filepath.Join(RunDir, "fs"+sc.Short, "frps.toml")
 	if err := writeFile(path, cfg, 0o600); err != nil {
 		return err
@@ -224,14 +251,18 @@ func backhaulClient(ctx context.Context, e config.Exit, c config.Carrier, dev tu
 		return err
 	}
 	exit := net.JoinHostPort(e.Host, fmt.Sprint(c.Port))
-	if c.Wrapped {
+	lk, err := lockOf(c, e.Host, "", "")
+	if err != nil {
+		return err
+	}
+	if lk != nil {
 		door := net.JoinHostPort(local, fmt.Sprint(pipeDoorPort))
-		if err := wrapDial(ctx, door, exit, wrapKey(c), lg); err != nil {
+		if err := wrapDial(ctx, door, exit, lk); err != nil {
 			return err
 		}
 		exit = door
 	}
-	cfg := backhaulClientConfig(exit, c.Token)
+	cfg := backhaulClientConfig(c, exit)
 	path := filepath.Join(RunDir, DevName("fl", e.Index, c.Short), "backhaul.toml")
 	if err := writeFile(path, cfg, 0o600); err != nil {
 		return err
@@ -250,23 +281,15 @@ func backhaulServer(ctx context.Context, sc config.ServerCarrier, bind, peer str
 		return err
 	}
 	listen := net.JoinHostPort(bind, fmt.Sprint(sc.Port))
-	if sc.Wrapped {
-		l, err := ops.ListenTCP(ctx, listen)
-		if err != nil {
+	if sc.Wrapped || front(sc.Carrier) {
+		var cancel context.CancelFunc
+		if ctx, cancel, err = openDoor(ctx, sc, listen, at(remote, pipeDoorPort), peer, lg); err != nil {
 			return err
 		}
-		listen = net.JoinHostPort(remote, fmt.Sprint(pipeDoorPort))
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithCancel(ctx)
 		defer cancel()
-		spawn(ctx, func() {
-			defer cancel()
-			if err := serveGate(ctx, l, listen, wrapKey(sc.Carrier), peer, lg); err != nil && ctx.Err() == nil {
-				lg("%v", err)
-			}
-		})
+		listen = at(remote, pipeDoorPort)
 	}
-	cfg := backhaulServerConfig(listen, sc.Token, at(remote, pipeExitPort), at(local, pipeEntryPort))
+	cfg := backhaulServerConfig(sc.Carrier, listen, at(remote, pipeExitPort), at(local, pipeEntryPort))
 	path := filepath.Join(RunDir, "fs"+sc.Short, "backhaul.toml")
 	if err := writeFile(path, cfg, 0o600); err != nil {
 		return err
@@ -284,19 +307,36 @@ auth.method = "token"
 auth.token = %q
 log.to = "console"
 log.level = "warn"
-transport.tcpMux = false
+transport.tcpMux = %t
 transport.poolCount = 4
-
+%s
 [[proxies]]
 name = "fastlane-%s"
 type = "tcp"
 localIP = %q
 localPort = %d
 remotePort = %d
-`, host, c.Port, c.Token, c.Name, local, pipeEntryPort, pipeExitPort)
+`, host, c.Port, c.Token, c.Transport == "tcpmux", frpProtocol(c), c.Name, local, pipeEntryPort, pipeExitPort)
+}
+
+// frpProtocol is what frpc is told about the transport, nothing for the usual.
+func frpProtocol(c config.Carrier) string {
+	switch c.Transport {
+	case "kcp", "quic":
+		return fmt.Sprintf("transport.protocol = %q\n", c.Transport)
+	case "ws":
+		return "transport.protocol = \"websocket\"\n"
+	case "wss": // the TLS is FastLane's, see front
+		return "transport.protocol = \"websocket\"\ntransport.tls.enable = false\n"
+	}
+	return ""
 }
 
 func frpServerConfig(c config.Carrier, bind, remote string) string {
+	udp := ""
+	if c.Via().UDP {
+		udp = fmt.Sprintf("%sBindPort = %d\n", c.Transport, c.Port)
+	}
 	return fmt.Sprintf(`bindAddr = %q
 bindPort = %d
 proxyBindAddr = %q
@@ -304,31 +344,49 @@ auth.method = "token"
 auth.token = %q
 log.to = "console"
 log.level = "warn"
-transport.tcpMux = false
+transport.tcpMux = %t
 transport.maxPoolCount = 8
-`, bind, c.Port, remote, c.Token)
+%s`, bind, c.Port, remote, c.Token, c.Transport == "tcpmux", udp)
 }
 
-func backhaulClientConfig(to, token string) string {
+// backhaulTransport is the name that the program knows: its TLS is not used,
+// because its client accepts every certificate.
+func backhaulTransport(c config.Carrier) string {
+	switch c.Transport {
+	case "":
+		return "tcp"
+	case "wss":
+		return "ws"
+	case "wssmux":
+		return "wsmux"
+	}
+	return c.Transport
+}
+
+// Nagle's algorithm is on in Backhaul. With the delayed ACK of the other end it
+// holds a small packet back for 40 ms: nodelay turns it off.
+func backhaulClientConfig(c config.Carrier, to string) string {
 	return fmt.Sprintf(`[client]
 remote_addr = %q
-transport = "tcp"
+transport = %q
 token = %q
 connection_pool = 8
 web_port = 0
 log_level = "warn"
-`, to, token)
+nodelay = true
+`, to, backhaulTransport(c), c.Token)
 }
 
-func backhaulServerConfig(listen, token, from, to string) string {
+func backhaulServerConfig(c config.Carrier, listen, from, to string) string {
 	return fmt.Sprintf(`[server]
 bind_addr = %q
-transport = "tcp"
+transport = %q
 token = %q
 web_port = 0
 log_level = "warn"
+nodelay = true
 ports = [
     "%s=%s"
 ]
-`, listen, token, from, to)
+`, listen, backhaulTransport(c), c.Token, from, to)
 }

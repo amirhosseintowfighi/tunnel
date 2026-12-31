@@ -1,0 +1,30 @@
+### client
+serverAddr = "198.51.100.7"
+serverPort = 8443
+loginFailExit = false
+auth.method = "token"
+auth.token = "TOKEN"
+log.to = "console"
+log.level = "warn"
+transport.tcpMux = false
+transport.poolCount = 4
+transport.protocol = "kcp"
+
+[[proxies]]
+name = "fastlane-frp"
+type = "tcp"
+localIP = "127.77.1.6"
+localPort = 29000
+remotePort = 28000
+
+### server
+bindAddr = "0.0.0.0"
+bindPort = 8443
+proxyBindAddr = "127.77.1.5"
+auth.method = "token"
+auth.token = "TOKEN"
+log.to = "console"
+log.level = "warn"
+transport.tcpMux = false
+transport.maxPoolCount = 8
+kcpBindPort = 8443

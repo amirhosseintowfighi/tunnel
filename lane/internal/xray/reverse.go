@@ -27,17 +27,7 @@ func ReverseEntryConfig(k Keys, addr string, door, local int) string {
     "port": %[2]d,
     "protocol": "vless",
     "settings": {"clients": [{"id": %[4]q, "flow": "", "reverse": {"tag": "exit"}}], "decryption": "none"},
-    "streamSettings": {
-      "network": "tcp",
-      "security": "reality",
-      "realitySettings": {
-        "show": false,
-        "dest": %[5]q,
-        "serverNames": [%[6]q],
-        "privateKey": %[7]q,
-        "shortIds": [%[8]q]
-      }
-    },
+    "streamSettings": %[5]s,
     "sniffing": {"enabled": false}
   }, {
     "tag": "local",
@@ -49,7 +39,7 @@ func ReverseEntryConfig(k Keys, addr string, door, local int) string {
   }],
   "outbounds": [{"tag": "none", "protocol": "blackhole"}],
   "routing": {"rules": [{"inboundTag": ["local"], "outboundTag": "exit"}]}
-}`, addr, door, local, k.UUID, k.SNI+":443", k.SNI, k.PrivateKey, k.ShortID)
+}`, addr, door, local, k.UUID, serverStream(k))
 }
 
 // ReverseExitConfig is the exit's. Xray carries every stream of one registration
@@ -62,17 +52,8 @@ func ReverseExitConfig(k Keys, entry string, port, conns int, flAddr string, flP
     "tag": "to-entry-%d",
     "protocol": "vless",
     "settings": {"address": %q, "port": %d, "id": %q, "encryption": "none", "flow": "", "reverse": {"tag": "from-entry"}},
-    "streamSettings": {
-      "network": "tcp",
-      "security": "reality",
-      "realitySettings": {
-        "serverName": %q,
-        "fingerprint": "chrome",
-        "publicKey": %q,
-        "shortId": %q
-      }
-    }
-  }`, i, entry, port, k.UUID, k.SNI, k.PublicKey, k.ShortID)
+    "streamSettings": %s
+  }`, i, entry, port, k.UUID, clientStream(k))
 	}
 	return fmt.Sprintf(`{
   "log": {"loglevel": "warning"},

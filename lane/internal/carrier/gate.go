@@ -11,8 +11,6 @@ import (
 	"net/netip"
 	"sync"
 	"time"
-
-	"lane/internal/secure"
 )
 
 const (
@@ -117,10 +115,9 @@ func (g *gate) say() bool {
 }
 
 // serveGate passes the connections of l on to the program at to, until ctx
-// ends. With a key, only a connection that proves to know it gets that far, and
-// what the program says travels inside a Noise session. peer is the address of
+// ends. With a lock, only a connection that opens it gets that far. peer is the address of
 // the other server, if it is known.
-func serveGate(ctx context.Context, l net.Listener, to string, key []byte, peer string, lg Logf) error {
+func serveGate(ctx context.Context, l net.Listener, to string, lk lock, peer string, lg Logf) error {
 	spawn(ctx, func() { <-ctx.Done(); l.Close() })
 	g := newGate(peer)
 	for {
@@ -148,10 +145,10 @@ func serveGate(ctx context.Context, l net.Listener, to string, key []byte, peer 
 			stop := context.AfterFunc(ctx, func() { c.Close() })
 			defer stop()
 			out := c
-			if key != nil {
-				s, err := secure.NewStream(c, key, false)
+			if lk != nil {
+				s, err := lk.Accept(c)
 				if err != nil {
-					if !errors.Is(err, io.EOF) && g.say() { // not for a port scan
+					if lk.tells() && !errors.Is(err, io.EOF) && g.say() { // not for a port scan
 						lg("a connection from %s without the key of this carrier was refused", src)
 					}
 					return
@@ -168,8 +165,8 @@ func serveGate(ctx context.Context, l net.Listener, to string, key []byte, peer 
 }
 
 // wrapDial listens on the loopback address at for the helper program and takes
-// each of its connections to the other server inside a Noise session.
-func wrapDial(ctx context.Context, at, to string, key []byte, lg Logf) error {
+// each of its connections to the other server through the lock.
+func wrapDial(ctx context.Context, at, to string, lk lock) error {
 	l, err := net.Listen("tcp", at)
 	if err != nil {
 		return err
@@ -189,7 +186,7 @@ func wrapDial(ctx context.Context, at, to string, key []byte, lg Logf) error {
 				}
 				stop := context.AfterFunc(ctx, func() { out.Close() })
 				defer stop()
-				s, err := secure.NewStream(out, key, true)
+				s, err := lk.Dial(ctx, out)
 				if err != nil {
 					out.Close()
 					return

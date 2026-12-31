@@ -56,7 +56,16 @@ type Carrier struct {
 	Wrapped bool `json:"wrapped,omitempty"`
 	// Direction says which side opens the connections: "" the entry, "reverse"
 	// the exit (xray, frp, backhaul). Port is then a port of the entry.
-	Direction  string `json:"direction,omitempty"`
+	Direction string `json:"direction,omitempty"`
+	// Transport is how the helper program carries it (see Transports), "" the
+	// usual way. CDN is the domain that points at the listening server through a
+	// CDN; without one the certificate is pinned (ServerPin).
+	Transport string `json:"transport,omitempty"`
+	CDN       string `json:"cdn,omitempty"`
+	// TLSCert and TLSKey are in the invite only if the entry is the one that
+	// listens, for a transport with TLS.
+	TLSCert    string `json:"tls_cert,omitempty"`
+	TLSKey     string `json:"tls_key,omitempty" secret:"1"`
 	SpoofEntry string `json:"spoof_entry,omitempty"`
 	SpoofExit  string `json:"spoof_exit,omitempty"`
 	Off        bool   `json:"off,omitempty"` // turned off on both servers, keys kept
@@ -70,6 +79,8 @@ type XrayParams struct {
 	SNI       string `json:"sni"`
 	// PrivateKey is in the invite only if the entry is the one that listens.
 	PrivateKey string `json:"private_key,omitempty" secret:"1"`
+	// Path is the path or service name that only this carrier knows.
+	Path string `json:"path,omitempty" secret:"1"`
 }
 
 type SayehParams struct {

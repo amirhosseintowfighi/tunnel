@@ -24,7 +24,6 @@ import (
 	"lane/internal/addon"
 	"lane/internal/config"
 	"lane/internal/ops"
-	"lane/internal/secure"
 	"lane/internal/tun"
 	"lane/internal/web"
 	"lane/internal/xray"
@@ -55,7 +54,11 @@ func reverseEntry(ctx context.Context, e config.Exit, c config.Carrier, dev tun.
 	if err != nil {
 		return fmt.Errorf("port %d of this server: %w", c.Port, err)
 	}
-	var door []byte
+	door, err := lockOf(c, "", c.TLSCert, c.TLSKey)
+	if err != nil {
+		l.Close()
+		return err
+	}
 	var cfg, file string
 	switch c.Proto {
 	case "frp":
@@ -66,10 +69,9 @@ func reverseEntry(ctx context.Context, e config.Exit, c config.Carrier, dev tun.
 		spawn(ctx, func() { frpRules(ctx, h, c.Name, lg) })
 		cfg, file = frpEntryConfig(c, entry), "frps.toml"
 	case "backhaul":
-		door = wrapKey(c)
-		cfg, file = backhaulServerConfig(at(entry, pipeDoorPort), c.Token, at(entry, pipeEntryPort), at(exit, pipeExitPort)), "backhaul.toml"
+		cfg, file = backhaulServerConfig(c, at(entry, pipeDoorPort), at(entry, pipeEntryPort), at(exit, pipeExitPort)), "backhaul.toml"
 	case "xray":
-		cfg, file = xray.ReverseEntryConfig(xrayKeys(c.Xray, c.Xray.PrivateKey), entry, pipeDoorPort, pipeEntryPort), "xray.json"
+		cfg, file = xray.ReverseEntryConfig(xrayKeys(c, c.Xray.PrivateKey, c.TLSCert, c.TLSKey), entry, pipeDoorPort, pipeEntryPort), "xray.json"
 	}
 	path := filepath.Join(RunDir, DevName("fl", e.Index, c.Short), file)
 	if err := writeFile(path, cfg, 0o600); err != nil {
@@ -124,9 +126,9 @@ func reverseExit(ctx context.Context, sc config.ServerCarrier, host string, dev 
 		return err
 	}
 	to := at(host, c.Port)
-	var door []byte
-	if c.Wrapped {
-		door = wrapKey(c)
+	door, err := lockOf(c, host, "", "")
+	if err != nil {
+		return err
 	}
 	if err := reach(ctx, to, door); err != nil {
 		return err
@@ -136,14 +138,21 @@ func reverseExit(ctx context.Context, sc config.ServerCarrier, host string, dev 
 	var cfg, file string
 	switch c.Proto {
 	case "frp":
-		cfg, file = frpExitConfig(c, host, exit), "frpc.toml"
+		f, to := c, host
+		if door != nil {
+			if err := wrapDial(ctx, at(exit, pipeDoorPort), at(host, c.Port), door); err != nil {
+				return err
+			}
+			to, f.Port = exit, pipeDoorPort
+		}
+		cfg, file = frpExitConfig(f, to, exit), "frpc.toml"
 	case "backhaul":
-		if err := wrapDial(ctx, at(exit, pipeDoorPort), to, door, lg); err != nil {
+		if err := wrapDial(ctx, at(exit, pipeDoorPort), to, door); err != nil {
 			return err
 		}
-		cfg, file = backhaulClientConfig(at(exit, pipeDoorPort), c.Token), "backhaul.toml"
+		cfg, file = backhaulClientConfig(c, at(exit, pipeDoorPort)), "backhaul.toml"
 	case "xray":
-		cfg, file = xray.ReverseExitConfig(xrayKeys(c.Xray, ""), host, c.Port, web.PoolSize, exit, pipeExitPort), "xray.json"
+		cfg, file = xray.ReverseExitConfig(xrayKeys(c, "", "", ""), host, c.Port, web.PoolSize, exit, pipeExitPort), "xray.json"
 	}
 	path := filepath.Join(RunDir, "fs"+c.Short, file)
 	if err := writeFile(path, cfg, 0o600); err != nil {
@@ -186,16 +195,16 @@ func reverseExit(ctx context.Context, sc config.ServerCarrier, host string, dev 
 
 const reachEvery = 3 * time.Second
 
-// reach tells whether the entry takes connections, and with a key whether it is
+// reach tells whether the entry takes connections, and with a lock whether it is
 // the entry of this carrier.
-func reach(ctx context.Context, to string, key []byte) error {
+func reach(ctx context.Context, to string, lk lock) error {
 	c, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp", to)
 	if err != nil {
 		return fmt.Errorf("the entry does not answer on TCP %s: is this tunnel on there, and the port open in its firewall? (%w)", to, err)
 	}
 	defer c.Close()
-	if key != nil {
-		if _, err := secure.NewStream(c, key, true); err != nil {
+	if lk != nil {
+		if _, err := lk.Dial(ctx, c); err != nil {
 			return fmt.Errorf("what answers on TCP %s is not the entry of this tunnel, or it has another invite (%w)", to, err)
 		}
 	}
@@ -211,7 +220,7 @@ auth.token = %q
 log.to = "console"
 log.level = "warn"
 detailedErrorsToClient = false
-transport.tcpMux = false
+transport.tcpMux = %t
 transport.maxPoolCount = 8
 maxPortsPerClient = 1
 allowPorts = [{ single = %d }]
@@ -221,7 +230,7 @@ name = "fastlane"
 addr = %q
 path = "/"
 ops = ["NewProxy"]
-`, entry, pipeDoorPort, entry, c.Token, pipeEntryPort, at(entry, pipeAskPort))
+`, entry, pipeDoorPort, entry, c.Token, c.Transport == "tcpmux", pipeEntryPort, at(entry, pipeAskPort))
 }
 
 func frpExitConfig(c config.Carrier, host, exit string) string {
@@ -232,16 +241,16 @@ auth.method = "token"
 auth.token = %q
 log.to = "console"
 log.level = "warn"
-transport.tcpMux = false
+transport.tcpMux = %t
 transport.poolCount = 4
-
+%s
 [[proxies]]
 name = %q
 type = "tcp"
 localIP = %q
 localPort = %d
 remotePort = %d
-`, host, c.Port, c.Token, frpName(c.Name), exit, pipeExitPort, pipeEntryPort)
+`, host, c.Port, c.Token, c.Transport == "tcpmux", frpProtocol(c), frpName(c.Name), exit, pipeExitPort, pipeEntryPort)
 }
 
 func frpName(carrier string) string { return "fastlane-" + carrier }

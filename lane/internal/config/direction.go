@@ -37,10 +37,10 @@ func (c Carrier) checkDirection() error {
 		return errors.New("a reversed carrier needs a port of the entry")
 	case !c.Sealed || len(c.Token) < minToken:
 		return errors.New("a reversed carrier needs its own secret")
-	case c.Proto == "backhaul" && !c.Wrapped:
+	case c.Proto == "backhaul" && !c.Wrapped && !c.Via().TLS:
 		return errors.New("a reversed backhaul has to be wrapped")
-	case c.Proto == "xray" && (c.Xray == nil || c.Xray.PrivateKey == "" || c.Xray.UUID == ""):
-		return errors.New("a reversed xray needs its Reality keys")
+	case c.Proto == "xray" && (c.Xray == nil || c.Xray.UUID == "" || (c.Xray.PrivateKey == "") == c.Reality()):
+		return errors.New("a reversed xray needs its xray keys, and no others")
 	}
 	return nil
 }

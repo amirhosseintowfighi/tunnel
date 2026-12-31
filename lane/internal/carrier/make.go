@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
-	"regexp"
 
 	"lane/internal/config"
 	"lane/internal/dgram"
@@ -30,9 +29,11 @@ type Spec struct {
 	SpoofExit  string `json:"spoof_exit,omitempty"`
 	ExitV6     string `json:"exit_v6,omitempty"`   // 4in6: the exit's public IPv6
 	Direction  string `json:"direction,omitempty"` // "" or config.Reverse
+	Transport  string `json:"transport,omitempty"` // a name in config.Transports
+	CDN        string `json:"cdn,omitempty"`       // a domain that points here through a CDN
 }
 
-var siteRe = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`)
+var siteRe = config.DomainRe
 
 // SubnetFor is the /30 of a slot (0..63) of exit index.
 func SubnetFor(index, slot int) string {
@@ -77,6 +78,9 @@ func PortKey(c config.Carrier, port int) string {
 	case c.Wire == "udp" || c.Wire == "dns" || c.Wire == "spoof":
 		return fmt.Sprint("udp ", port)
 	}
+	if c.Via().UDP {
+		return fmt.Sprint("udp ", port)
+	}
 	switch c.Proto {
 	case "web", "ssh", "xray", "frp", "backhaul", "khaymali":
 		return fmt.Sprint("tcp ", port)
@@ -99,6 +103,9 @@ func Holds(c config.Carrier) (l []string) {
 	}
 	for _, p := range Ports(c) {
 		l = append(l, PortKey(c, p))
+	}
+	if c.Proto == "frp" && c.Via().UDP { // frps opens its TCP port in any case
+		l = append(l, fmt.Sprint("tcp ", c.Port))
 	}
 	return l
 }
@@ -154,27 +161,93 @@ func Make(c *config.ServerCarrier, s Spec, host string, idx int) error {
 			return err
 		}
 		c.SSHHostKey, c.ServerPin, c.SSHPool = hk, pin, web.PoolSize
-	case "xray":
-		k, err := xray.GenKeys(s.SNI)
-		if err != nil {
-			return err
+	case "xray", "frp", "backhaul":
+		c.Direction, c.Transport, c.CDN = s.Direction, s.Transport, s.CDN
+		if s.CDN != "" {
+			s.SNI = s.CDN // that is how the CDN knows where to send it
 		}
-		c.Xray = &config.XrayParams{UUID: k.UUID, PublicKey: k.PublicKey, ShortID: k.ShortID, SNI: k.SNI}
-		if s.Direction == config.Reverse { // the entry is the server
-			c.Xray.PrivateKey = k.PrivateKey
-			c.Token, c.Sealed = randHex(18), true
-		} else {
-			c.XrayPriv = k.PrivateKey
-		}
-	case "frp", "backhaul":
-		c.Token, c.Sealed = randHex(18), true
+		return makePipe(c, s.SNI)
 	}
-	c.Wrapped = c.Proto == "backhaul"
-	c.Direction = s.Direction
 	if c.Wire == "spoof" {
 		c.SpoofEntry, c.SpoofExit = s.SpoofEntry, s.SpoofExit
 	}
 	return nil
+}
+
+func makePipe(c *config.ServerCarrier, site string) error {
+	via := c.Via()
+	c.Token, c.Sealed = "", c.Proto != "xray" || c.Reversed() || !c.Reality()
+	if c.Sealed {
+		c.Token = randHex(18)
+	}
+	c.Wrapped = c.Proto == "backhaul" && !via.TLS
+	if c.Proto == "xray" {
+		k, err := xray.GenKeys(site)
+		if err != nil {
+			return err
+		}
+		c.XrayPriv = ""
+		c.Xray = &config.XrayParams{UUID: k.UUID}
+		if c.Reality() {
+			c.Xray.PublicKey, c.Xray.ShortID, c.Xray.SNI = k.PublicKey, k.ShortID, k.SNI
+			if c.Reversed() { // the entry is the server
+				c.Xray.PrivateKey = k.PrivateKey
+			} else {
+				c.XrayPriv = k.PrivateKey
+			}
+		} else if via.UDP {
+			c.Xray.PublicKey, c.XrayPriv = k.PublicKey, k.PrivateKey
+		}
+		if via.Name != "" {
+			c.Xray.Path = randHex(12)
+		}
+	}
+	if via.TLS {
+		crt, key, pin, err := dgram.CertPEM(site)
+		if err != nil {
+			return err
+		}
+		c.SNI, c.ServerPin = site, pin
+		if c.Reversed() {
+			c.TLSCert, c.TLSKey = string(crt), string(key)
+		} else {
+			c.CertPEM, c.KeyPEM = string(crt), string(key)
+		}
+	}
+	return nil
+}
+
+// Renew gives an xray, frp or backhaul carrier new secrets: whoever had the old
+// ones is locked out.
+func Renew(c *config.ServerCarrier) error {
+	if c.Proto == "xray" && c.Xray == nil {
+		return nil
+	}
+	site := c.SNI
+	if c.Reality() {
+		site = c.Xray.SNI
+	}
+	open := !c.Sealed && c.Proto != "xray" // made before v1.3.0: sealing it is a step of its own
+	if err := makePipe(c, site); err != nil {
+		return err
+	}
+	c.Sealed = c.Sealed && !open
+	return nil
+}
+
+// DefaultPort is the usual port of a template with a transport.
+func DefaultPort(t config.Template, transport string) int {
+	if v, _ := config.TransportOf(t.Proto, transport); v.TLS {
+		return 443
+	}
+	return t.Port
+}
+
+// NeedsSite reports whether a template with a transport has to be told the
+// name of a site.
+func NeedsSite(proto, transport, cdn string) bool {
+	v, _ := config.TransportOf(proto, transport)
+	return cdn == "" && (proto == "web" || v.TLS || config.Carrier{Proto: proto, Transport: transport}.Reality())
 }
 
 // CheckSpec tells what is wrong with a choice made far away.
@@ -186,10 +259,23 @@ func CheckSpec(s Spec) error {
 	if s.Direction != "" && (s.Direction != config.Reverse || !config.CanReverse(t.Proto)) {
 		return errors.New(t.Name + " has no direction \"" + s.Direction + "\"")
 	}
+	v, ok := config.TransportOf(t.Proto, s.Transport)
+	switch {
+	case !ok:
+		return fmt.Errorf("%s has no transport %.40q", t.Name, s.Transport)
+	case v.UDP && s.Direction != "":
+		return errors.New(t.Name + " over UDP works only when the entry connects to the exit")
+	case s.CDN != "" && !v.CDN:
+		return errors.New("this transport of " + t.Name + " cannot go through a CDN")
+	case s.CDN != "" && s.Direction != "":
+		return errors.New("a CDN works only when the entry connects to the exit")
+	case s.CDN != "" && !siteRe.MatchString(s.CDN):
+		return errors.New("the CDN needs a domain of yours that points at the exit, for example cdn.example.com")
+	}
 	if s.Port < 0 || s.Port > 65534 || s.Port != 0 && (t.Port == 0 || t.Wire == "dns") {
 		return errors.New("that port cannot be used for " + t.Name)
 	}
-	if (t.Proto == "web" || t.Proto == "xray") && !siteRe.MatchString(s.SNI) {
+	if NeedsSite(t.Proto, s.Transport, s.CDN) && !siteRe.MatchString(s.SNI) {
 		return errors.New(t.Name + " needs the name of a site to look like, for example www.example.com")
 	}
 	if t.Wire == "spoof" {

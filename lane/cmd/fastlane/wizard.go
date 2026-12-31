@@ -151,7 +151,7 @@ func wizardExit(path string, existing *config.File) {
 		die("no carrier is left")
 	}
 
-	reverse := askReverse(sel)
+	reverse, transports := askReverse(sel)
 
 	s := &config.Server{Host: host, Index: idx, Bind: "0.0.0.0", NAT: true}
 	needEntryIP := false
@@ -160,11 +160,14 @@ func wizardExit(path string, existing *config.File) {
 	for slot, i := range sel {
 		t := config.Catalog[i]
 		c := config.ServerCarrier{Carrier: config.Carrier{Name: t.Name, Short: t.Short, Proto: t.Proto, Wire: t.Wire, Port: t.Port, Subnet: carrier.SubnetFor(idx, slot)}}
+		if transports && config.CanReverse(t.Proto) {
+			c.Transport, c.CDN = askTransport(t, reverse)
+		}
 		if reverse && config.CanReverse(t.Proto) {
 			c.Direction, needEntryIP, reversed = config.Reverse, true, true
 			c.Port = askEntryPort(t.Name, s.Carriers)
 		} else if t.Port != 0 && t.Wire != "dns" {
-			def := t.Port
+			def := carrier.DefaultPort(t, c.Transport)
 			if t.RandomPort {
 				def = 20000 + mrand.IntN(40000)
 			}
@@ -197,7 +200,7 @@ func wizardExit(path string, existing *config.File) {
 		if t.NeedsV6 {
 			needV6 = true
 		}
-		spec := askSpec(t, host, c.Reversed())
+		spec := askSpec(t, host, c.Carrier)
 		if err := carrier.Make(&c, spec, host, idx); err != nil {
 			die("%s: %v", t.Name, err)
 		}
@@ -288,16 +291,22 @@ func backupConfig(path string) {
 }
 
 // askSpec asks what only a person can say about a carrier.
-func askSpec(t config.Template, host string, reversed bool) (s carrier.Spec) {
-	if reversed {
-		s.Direction = config.Reverse
-	}
+func askSpec(t config.Template, host string, c config.Carrier) (s carrier.Spec) {
+	reversed := c.Reversed()
+	s.Direction, s.Transport, s.CDN = c.Direction, c.Transport, c.CDN
 	switch t.Proto {
 	case "web":
 		s.SNI = ui.Ask("SNI / site name shown to scanners", "www.example.com")
 	case "4in6":
 		s.ExitV6 = ui.Ask("Public IPv6 of this (exit) server", "")
-	case "xray":
+	case "xray", "frp", "backhaul":
+		if !carrier.NeedsSite(t.Proto, s.Transport, s.CDN) {
+			break
+		}
+		if !c.Reality() {
+			s.SNI = ui.Ask("Site name to show in the certificate of "+t.Name, "www.example.com")
+			break
+		}
 		ui.Info("tip: find a good disguise site with  fastlane sni-scan  (needs TLS 1.3 + h2, reachable from Iran, unrelated to you)")
 		if reversed {
 			ui.Info("here the entry (Iran) server borrows the site: it has to open from there")
@@ -340,6 +349,12 @@ func printPorts(s *config.Server) {
 			ui.Info("  %-12s TCP %d", c.Name, c.Port)
 		case c.Proto == "ssh":
 			ui.Info("  %-12s TCP %d (SSH)", c.Name, c.Port)
+		case c.Via().UDP:
+			ui.Info("  %-12s UDP %d (%s over %s)", c.Name, c.Port, c.Proto, c.Transport)
+		case c.CDN != "":
+			ui.Info("  %-12s TCP %d (from the CDN; %s must point here through it)", c.Name, c.Port, c.CDN)
+		case c.Proto == "xray" && !c.Reality():
+			ui.Info("  %-12s TCP %d (Xray/%s)", c.Name, c.Port, c.Transport)
 		case c.Proto == "xray":
 			ui.Info("  %-12s TCP %d (Xray/Reality)", c.Name, c.Port)
 		case c.Proto == "frp":

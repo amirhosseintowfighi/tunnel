@@ -4,6 +4,7 @@ transport = "tcp"
 token = "TOKEN"
 web_port = 0
 log_level = "warn"
+nodelay = true
 ports = [
     "127.77.1.5:28000=127.77.1.6:29000"
 ]

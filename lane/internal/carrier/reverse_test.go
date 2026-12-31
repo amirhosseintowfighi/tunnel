@@ -52,8 +52,8 @@ func TestHelperConfigs(t *testing.T) {
 	for name, got := range map[string]string{
 		"frpc.toml":             frpClientConfig(c, "198.51.100.7", entry),
 		"frps.toml":             frpServerConfig(c, "0.0.0.0", exit),
-		"backhaul-client.toml":  backhaulClientConfig("198.51.100.7:3080", c.Token),
-		"backhaul-server.toml":  backhaulServerConfig("0.0.0.0:3080", c.Token, at(exit, pipeExitPort), at(entry, pipeEntryPort)),
+		"backhaul-client.toml":  backhaulClientConfig(c, "198.51.100.7:3080"),
+		"backhaul-server.toml":  backhaulServerConfig(c, "0.0.0.0:3080", at(exit, pipeExitPort), at(entry, pipeEntryPort)),
 		"reverse-frps.toml":     frpEntryConfig(c, entry),
 		"reverse-frpc.toml":     frpExitConfig(c, "203.0.113.9", exit),
 		"reverse-xray-in.json":  xray.ReverseEntryConfig(k, entry, pipeDoorPort, pipeEntryPort),
@@ -171,12 +171,12 @@ func TestWrappedDoor(t *testing.T) {
 	}()
 	c := config.Carrier{Token: strings.Repeat("k", 36), Subnet: "10.77.1.8/30"}
 	key := wrapKey(c)
-	go serveGate(ctx, door, echo.Addr().String(), key, "", t.Logf)
+	go serveGate(ctx, door, echo.Addr().String(), noiseLock(key), "", t.Logf)
 
 	free := listen()
 	at := free.Addr().String()
 	free.Close()
-	if err := wrapDial(ctx, at, door.Addr().String(), key, t.Logf); err != nil {
+	if err := wrapDial(ctx, at, door.Addr().String(), noiseLock(key)); err != nil {
 		t.Fatal(err)
 	}
 	conn, err := net.Dial("tcp", at)
@@ -193,7 +193,7 @@ func TestWrappedDoor(t *testing.T) {
 	}
 	<-reached
 
-	if err := reach(ctx, door.Addr().String(), key); err != nil {
+	if err := reach(ctx, door.Addr().String(), noiseLock(key)); err != nil {
 		t.Error("the right key:", err)
 	}
 	<-reached
@@ -201,7 +201,7 @@ func TestWrappedDoor(t *testing.T) {
 	c2 := c
 	c2.Subnet = "10.77.1.12/30"
 	for _, k := range [][]byte{[]byte(c.Token), wrapKey(c2)} {
-		if err := reach(ctx, door.Addr().String(), k); err == nil || !strings.Contains(err.Error(), "not the entry of this tunnel") {
+		if err := reach(ctx, door.Addr().String(), noiseLock(k)); err == nil || !strings.Contains(err.Error(), "not the entry of this tunnel") {
 			t.Error("a wrong key:", err)
 		}
 	}

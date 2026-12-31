@@ -1,0 +1,183 @@
+### client
+{
+  "log": {"loglevel": "warning"},
+  "inbounds": [{
+    "listen": "127.77.1.6",
+    "port": 29000,
+    "protocol": "dokodemo-door",
+    "settings": {"address": "127.0.0.1", "port": 1, "network": "tcp"},
+    "sniffing": {"enabled": false}
+  }],
+  "outbounds": [{
+    "protocol": "vless",
+    "settings": {"vnext": [{"address": "198.51.100.7", "port": 8443, "users": [{"id": "UUID", "encryption": "none", "flow": ""}]}]},
+    "streamSettings": {
+      "httpupgradeSettings": {
+        "host": "www.example.com",
+        "path": "/secretpath"
+      },
+      "network": "httpupgrade",
+      "security": "tls",
+      "tlsSettings": {
+        "alpn": [
+          "http/1.1"
+        ],
+        "fingerprint": "chrome",
+        "pinnedPeerCertSha256": "PIN",
+        "serverName": "www.example.com"
+      }
+    }
+  }]
+}
+### server
+{
+  "log": {"loglevel": "warning"},
+  "inbounds": [{
+    "listen": "0.0.0.0",
+    "port": 8443,
+    "protocol": "vless",
+    "settings": {"clients": [{"id": "UUID", "flow": ""}], "decryption": "none"},
+    "streamSettings": {
+      "httpupgradeSettings": {
+        "path": "/secretpath"
+      },
+      "network": "httpupgrade",
+      "security": "tls",
+      "tlsSettings": {
+        "alpn": [
+          "http/1.1"
+        ],
+        "certificates": [
+          {
+            "certificate": [
+              "CERT",
+              "CERT2"
+            ],
+            "key": [
+              "KEY",
+              "KEY2"
+            ]
+          }
+        ],
+        "minVersion": "1.2"
+      }
+    },
+    "sniffing": {"enabled": false}
+  }],
+  "outbounds": [{
+    "protocol": "freedom",
+    "settings": {
+      "redirect": "127.77.1.5:28000",
+      "finalRules": [{"action": "allow", "ip": ["127.0.0.0/8"]}]
+    }
+  }]
+}
+### client, through a CDN
+{
+  "log": {"loglevel": "warning"},
+  "inbounds": [{
+    "listen": "127.77.1.6",
+    "port": 29000,
+    "protocol": "dokodemo-door",
+    "settings": {"address": "127.0.0.1", "port": 1, "network": "tcp"},
+    "sniffing": {"enabled": false}
+  }],
+  "outbounds": [{
+    "protocol": "vless",
+    "settings": {"vnext": [{"address": "cdn.example.com", "port": 8443, "users": [{"id": "UUID", "encryption": "none", "flow": ""}]}]},
+    "streamSettings": {
+      "httpupgradeSettings": {
+        "host": "cdn.example.com",
+        "path": "/secretpath"
+      },
+      "network": "httpupgrade",
+      "security": "tls",
+      "tlsSettings": {
+        "alpn": [
+          "http/1.1"
+        ],
+        "fingerprint": "chrome",
+        "serverName": "cdn.example.com"
+      }
+    }
+  }]
+}
+### reversed, exit
+{
+  "log": {"loglevel": "warning"},
+  "outbounds": [{"tag": "none", "protocol": "blackhole"}, {
+    "tag": "fastlane",
+    "protocol": "freedom",
+    "settings": {
+      "redirect": "127.77.1.5:28000",
+      "finalRules": [{"action": "allow", "ip": ["127.0.0.0/8"]}]
+    }
+  }, {
+    "tag": "to-entry-0",
+    "protocol": "vless",
+    "settings": {"address": "203.0.113.9", "port": 8443, "id": "UUID", "encryption": "none", "flow": "", "reverse": {"tag": "from-entry"}},
+    "streamSettings": {
+      "httpupgradeSettings": {
+        "host": "www.example.com",
+        "path": "/secretpath"
+      },
+      "network": "httpupgrade",
+      "security": "tls",
+      "tlsSettings": {
+        "alpn": [
+          "http/1.1"
+        ],
+        "fingerprint": "chrome",
+        "pinnedPeerCertSha256": "PIN",
+        "serverName": "www.example.com"
+      }
+    }
+  }],
+  "routing": {"rules": [{"inboundTag": ["from-entry"], "outboundTag": "fastlane"}]}
+}
+### reversed, entry
+{
+  "log": {"loglevel": "warning"},
+  "inbounds": [{
+    "tag": "door",
+    "listen": "127.77.1.6",
+    "port": 29500,
+    "protocol": "vless",
+    "settings": {"clients": [{"id": "UUID", "flow": "", "reverse": {"tag": "exit"}}], "decryption": "none"},
+    "streamSettings": {
+      "httpupgradeSettings": {
+        "path": "/secretpath"
+      },
+      "network": "httpupgrade",
+      "security": "tls",
+      "tlsSettings": {
+        "alpn": [
+          "http/1.1"
+        ],
+        "certificates": [
+          {
+            "certificate": [
+              "CERT",
+              "CERT2"
+            ],
+            "key": [
+              "KEY",
+              "KEY2"
+            ]
+          }
+        ],
+        "minVersion": "1.2"
+      }
+    },
+    "sniffing": {"enabled": false}
+  }, {
+    "tag": "local",
+    "listen": "127.77.1.6",
+    "port": 29000,
+    "protocol": "dokodemo-door",
+    "settings": {"address": "127.0.0.1", "port": 1, "network": "tcp"},
+    "sniffing": {"enabled": false}
+  }],
+  "outbounds": [{"tag": "none", "protocol": "blackhole"}],
+  "routing": {"rules": [{"inboundTag": ["local"], "outboundTag": "exit"}]}
+}

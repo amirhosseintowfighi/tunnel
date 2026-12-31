@@ -293,15 +293,16 @@ async function riskModal(name, carrier) {
   });
 }
 
-function exitDrawer(name) {
+function exitDrawer(name, tab) {
   const e0 = exitByName(name);
   if (!e0) return;
   const dr = drawer(`<span class="swatch" style="background:${routeVar(name)};width:20px;height:6px"></span> ${esc(exitLabel(e0))}`,
-    [['ov', t('overview')], ['doc', t('doctor')], ['lim', t('limits')], ['route', t('routing')], ['man', t('manage')]],
+    [['ov', t('overview')], ['tun', t('tn_tab')], ['doc', t('doctor')], ['lim', t('limits')], ['route', t('routing')], ['man', t('manage')]],
     tab => {
       const e = exitByName(name);
       if (!e) return '';
       if (tab === 'ov') return exitOverview(e);
+      if (tab === 'tun') return Tunnels.view(e);
       if (tab === 'doc') return doctorView(e);
       if (tab === 'lim') return `<section class="panel"><div class="body form">
         <p class="mute" style="margin:0">${t('limits_hint')}</p>
@@ -329,6 +330,7 @@ function exitDrawer(name) {
       bind: (c, tab) => {
         const enc = encodeURIComponent(name);
         bindExitActions(c);
+        if (tab === 'tun') Tunnels.bind(c, name);
         if (tab === 'doc') bindDoctor(c, name);
         if (tab === 'ov') $$('[data-pin]', c).forEach(b => b.onclick = async () => {
           if (!b.dataset.pin) return act(() => post(`exits/${enc}/switch`, { carrier: '' }));
@@ -359,6 +361,7 @@ function exitDrawer(name) {
       },
     });
   dr.exit = name;
+  if (tab) $(`[data-tab=${tab}]`)?.click();
 }
 
 /* ---------------------------------------------------------------- doctor */

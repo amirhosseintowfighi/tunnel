@@ -78,6 +78,7 @@ type Manager struct {
 	six       sixLinks
 	sixBusy   sync.WaitGroup // what may still make an IPv6 link
 	real      realIPs
+	cj        carrierJobs
 	sixWhy    map[int]string // ports that clients with IPv6 cannot use now
 	sixNote   map[int]string // ports with IPv6 whose service does not listen on it
 	realWhy   map[int]string // ports whose exit does not see the clients' addresses now
@@ -102,6 +103,7 @@ func NewManagerIn(path, statusDir, dataDir string, f *config.File, logf func(str
 		Bench: bench.New(filepath.Join(dataDir, "bench.gob.gz")), benchAt: map[bench.Key][2]time.Time{},
 		lv: map[string]*live{}, fwdClosed: map[int]string{}, fwdRoute: map[int]forward.Route{}, dataDir: dataDir}
 	m.six = newSixLinks()
+	m.cj = newCarrierJobs()
 	m.real = realIPs{st: map[string]realState{}, busy: map[string]bool{}, call: callExit}
 	m.configureNotify()
 	return m
@@ -156,6 +158,7 @@ func (m *Manager) Start(ctx context.Context) {
 	go m.realLoop(ctx)
 	m.sixBusy.Add(1)
 	go func() { defer m.sixBusy.Done(); m.sixLoop(ctx) }()
+	go m.autoLoop(ctx)
 	if d := m.f.Client.DNS; d != nil && d.Token != "" && d.Zone != "" && d.Record != "" && len(d.Targets)+len(d.Targets6) > 0 {
 		dns := dnsfo.New(*d, m.targetUp)
 		m.mu.Lock()
@@ -261,6 +264,7 @@ func (m *Manager) startExit(e config.Exit) {
 		return
 	}
 	s := sup.New(cloneClient(*m.f.Client), e, m.statusDir, m.logf)
+	s.SetSettings(limitMoves(e))
 	s.OnSwitch = func() { m.applyForwards() }
 	ctx, cancel := context.WithCancel(m.ctx)
 	r := &runner{s: s, cancel: cancel, done: make(chan struct{})}
@@ -461,13 +465,15 @@ type SettingsReq struct {
 func (m *Manager) resync() {
 	m.mu.Lock()
 	set := sup.SettingsFrom(*m.f.Client)
-	var ss []*sup.Sup
-	for _, x := range m.runs {
-		ss = append(ss, x.s)
+	calm := map[*sup.Sup]func(*sup.Settings){}
+	for _, e := range m.f.Client.Exits {
+		if x := m.runs[e.Name]; x != nil {
+			calm[x.s] = limitMoves(e)
+		}
 	}
 	m.mu.Unlock()
-	for _, s := range ss {
-		s.SetSettings(func(x *sup.Settings) { *x = set })
+	for s, f := range calm {
+		s.SetSettings(func(x *sup.Settings) { *x = set; f(x) })
 	}
 }
 

@@ -42,6 +42,7 @@ type Server struct {
 	tickets  map[string]termTicket
 	terms    atomic.Int32 // open web terminals
 	audit    *auditLog
+	paths    chan struct{} // the path test that runs
 	bot      *tgBot
 	remotes  remotes
 	fleet    fleetState
@@ -168,7 +169,7 @@ func tokenAllowed(scope, method, path string) bool {
 	if method == http.MethodGet {
 		return true
 	}
-	if strings.HasPrefix(path, "/api/exits/") && strings.HasSuffix(path, "/approve") {
+	if strings.HasPrefix(path, "/api/exits/") && (strings.HasSuffix(path, "/approve") || strings.Contains(path, "/carriers")) {
 		return false // the decision of a person
 	}
 	switch scope {
@@ -191,6 +192,7 @@ func (s *Server) Handler() http.Handler {
 func (s *Server) newHandler() http.Handler {
 	if s.sessions == nil {
 		s.sessions, s.locks = map[string]*session{}, map[string]*lock{}
+		s.paths = make(chan struct{}, 1)
 	}
 	if s.audit == nil {
 		s.audit = &auditLog{path: filepath.Join(s.M.dataDir, "audit.log")}
@@ -447,6 +449,7 @@ func (s *Server) routes(api *http.ServeMux) {
 		jsonOut(w, 200, okJSON)
 	})
 	s.exitRoutes(api)
+	s.carrierRoutes(api)
 	s.forwardRoutes(api)
 	s.profileRoutes(api)
 	s.jobRoutes(api)

@@ -35,6 +35,12 @@ sudo fastlane carriers revoke vxlan
 These carriers are encrypted and need no approval, but a lot of ping or DNS traffic can draw a provider's attention, too. If
 you get a complaint, choose another carrier. Following the law and the provider's rules is up to the administrator.
 
+## CDN
+
+`xray` with `ws`, `httpupgrade`, `xhttp` or `grpc` can go through a CDN. It needs no approval, but many CDNs forbid traffic that is
+not a web site, on their free plan or altogether, and may close the domain or the account. Read their terms, and use a domain that
+you can afford to lose.
+
 ## IPsec
 
 `ipsec-udp`, `ipsec-esp`, `ipsec-fou` and `ipsec-moi` are encrypted and need no approval. The kernel encrypts and forwards the

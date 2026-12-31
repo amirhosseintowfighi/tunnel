@@ -63,6 +63,8 @@ attacker who runs code of their choice inside it.
 | frp (made after v1.2.0, or sealed); backhaul made or sealed with the version after v1.4.0 | Noise NNpsk0 inside the helper program; for backhaul also around it | the shared secret of the invite |
 | backhaul sealed with v1.3.0 or v1.4.0 | the same Noise inside, but the program sends its secret in plain text | **whoever listened on the path can pose as either side**; seal it again |
 | frp, xray, backhaul, reversed | the same; for xray also Noise inside | see below |
+| frp and backhaul with `wss` or `wssmux` | the same Noise, inside TLS that looks like Chrome | the shared secret of the invite, plus a pinned certificate and an HMAC cookie |
+| xray with `ws`, `httpupgrade`, `xhttp`, `grpc` | TLS, plus FastLane's own Noise inside | a pinned certificate; **through a CDN only the CDN's certificate**, so the CDN sees the id and the path of the carrier |
 | an old frp, not sealed | frp's own | **the server is not authenticated** |
 | **an old backhaul, not sealed** | **none** (shown by listening in) | only a token |
 | ipsec-udp, -esp, -fou, -moi | ESP with AES-256-GCM in the kernel, replay window of 1024 and extended sequence numbers; new keys every hour from Noise NNpsk0, also after every restart. What was recorded earlier stays unreadable if the secret leaks later | shared secret of the invite: whoever has it can pose as either side |

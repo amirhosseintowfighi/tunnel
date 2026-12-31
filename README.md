@@ -298,7 +298,8 @@ so a strict filter can recognise them. Behind a NAT use `ipsec-udp`. Details: [d
 `xray`, `frp` and `backhaul` run an external program per carrier. Inside `frp` and `backhaul` FastLane encrypts with its
 own keys (Noise), so the external program is transport only. That holds for carriers made after v1.2.0; older ones
 relied on the program alone, and **`backhaul` was not encrypted at all**. Turn it on for them with `fastlane carriers seal`
-([migration](docs/en/migration.md)). `xray` relies on its own VLESS + Reality encryption. The binaries
+([migration](docs/en/migration.md)). `xray` relies on its own VLESS + Reality encryption. All three
+can [travel in other ways](docs/en/phase6.md#h6-what-was-built), such as WebSocket in TLS, gRPC, KCP or QUIC. The binaries
 are downloaded once into `/usr/local/lib/fastlane/bin`, each verified against a pinned SHA-256, and never bundled.
 With these three the **exit can connect to the entry** instead (next version), for when only that way is open; setup and the panel
 ask who connects. The entry then needs a public IPv4 and one open TCP port. Details: [docs/en/phase6.md](docs/en/phase6.md).

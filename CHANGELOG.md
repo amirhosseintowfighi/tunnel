@@ -14,6 +14,9 @@ Update the exits first; an entry tells you when an exit is too old for this.
 - **The exit can connect to the entry** (reversed), for when the exit cannot be reached from Iran but the other way is open. For
   `frp`, `xray` and `backhaul`; setup and the panel ask *Who connects?* The entry needs a public IPv4 and an open TCP port.
   Pools, switching, limits and speed tests stay the same. The entry has to be new too.
+- **More transports for `frp`, `backhaul` and `xray`**: multiplexed TCP, KCP, QUIC, WebSocket, WebSocket or gRPC or XHTTP in TLS,
+  Reality with XHTTP or gRPC. Setup and the panel ask *How it travels*; the default stays. FastLane makes and pins the
+  certificates. `xray` can go through a CDN with a domain of yours. Both servers need this version.
 - **Only from these networks**: a port can be limited to chosen networks.
 
 - **VPN with L2TP/IPsec, GRE, ESP, AH, ping** and a few other protocols without ports can be forwarded, only from networks that
@@ -21,6 +24,9 @@ Update the exits first; an entry tells you when an exit is too old for this.
 - **IPv6 for clients**, per port: IPv4 (default), both, or IPv6 only, with the same plan, limits and pool. A /64 counts as one
   client. The service on the exit has to listen on `::`. Both servers need this version and the `sit` module.
 - **IPv6 in DNS failover:** servers with an IPv6 address get an AAAA record, checked over IPv6.
+
+### Fixed
+- `backhaul` no longer holds small packets back for 40 ms, which made it slow at times.
 
 ### Security
 - **`backhaul`:** the program sends its token in plain text. Whoever read it on the path could get into the tunnel. New `backhaul`

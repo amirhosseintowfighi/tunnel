@@ -21,7 +21,7 @@ Phase 5 is closed: v1.4.0 is out, the signing key is the owner's (`release.pub`)
 | H3 | Raw protocols (GRE, ESP, ICMP) and L2TP/IPsec | absent; **built now** | tcp, udp and both only: `internal/forward/forward.go:180-186` | — |
 | H4 | Managing carriers of both sides from the entry's panel | partial; **built now** | before: only the invite change with a way back: `internal/panel/trial.go:36` | 5.1, over SSH |
 | H5 | Reverse direction (the exit connects) | absent; **built now** | the entry always connects: `internal/carrier/pipe.go:159-275` | — |
-| H6 | More transports for frp, backhaul and xray | partial | one each: `internal/carrier/pipe.go:168-276`, `internal/xray/xray.go:81` | — |
+| H6 | More transports for frp, backhaul and xray | partial; **built now** | one each: `internal/carrier/pipe.go:168-276`, `internal/xray/xray.go:81` | — |
 | H7 | A carrier of WebSocket over TLS | absent | there is `web-tls` (`internal/web/web.go`); WebSocket serves only the terminal | — |
 | H8 | An agent on the server, without SSH | partial | `internal/fleet/tasks.go`, `internal/panel/remotes.go` | extends 5.1 |
 | H9 | Several entries with one leader | absent | — | — |
@@ -39,7 +39,7 @@ Phase 5 is closed: v1.4.0 is out, the signing key is the owner's (`release.pub`)
 ## Order
 
 1. **6.1:** H1, H2, H4, H3 and H5 (done)
-2. **6.2:** H6, H7, H19
+2. **6.2:** H6 (done), H7, H19
 3. **6.3:** H10, H8, H9
 4. **6.4:** H11, H12, H13
 5. **6.5:** H15, and what the owner approves
@@ -180,3 +180,48 @@ Limits:
 - When no tunnel to an existing exit works, the panel cannot reach it. Run `sudo fastlane setup` on the exit and use a new invite.
 - Automatic tunnels add only ordinary carriers.
 - An ordinary `xray` (not reversed) has no second encryption by FastLane; as before it relies on that of xray.
+
+## H6: what was built
+
+`frp`, `backhaul` and `xray` have a new choice: **how it travels**. The default is the one from before, and existing
+carriers work with the configuration they have.
+
+| Carrier | Transports | What the path sees |
+|---|---|---|
+| `frp` | `tcpmux`, `kcp`, `quic`, `ws`, `wss` | frp as before; UDP for `kcp` and `quic`; Chrome visiting a site for `wss` |
+| `backhaul` | `tcpmux`, `ws`, `wsmux`, `wss`, `wssmux` | an encrypted stream without a name; Chrome visiting a site for `wss` and `wssmux` |
+| `xray` | `reality-xhttp`, `reality-grpc`, `kcp`, `ws`, `httpupgrade`, `xhttp`, `grpc` | Reality as before; nameless UDP for `kcp`; ordinary TLS for the rest, directly or through a CDN |
+
+- **The certificate:** for the TLS transports FastLane makes one and puts its fingerprint in the invite. The other side accepts no
+  other. You need no domain.
+- **The outer TLS of frp and backhaul is FastLane's own**, because those programs do not check the certificate properly. A
+  stranger gets a plain web site.
+- **Encryption:** Noise inside frp and backhaul is always on, and nothing turns it off. With Reality `xray` relies
+  on its own, as before; its TLS transports and `kcp` have Noise inside, too, so a CDN cannot read what they carry.
+- **CDN:** for `ws`, `httpupgrade`, `xhttp` and `grpc`. It takes a domain of yours, SSL set to Full, and a port that the CDN serves.
+  Reality makes no sense behind a CDN and is refused. The CDN shows its own certificate and opens the TLS, so what is inside
+  (which the tunnel has encrypted) passes through it. Read the CDN's terms of use.
+- **Where to choose it:** in the exit's setup, and in the *Tunnels* tab of the entry's panel, with the trial and the way back of H4.
+  The UDP transports are not there for reversed carriers.
+- **The usual `backhaul` got better, too:** small packets were sometimes held back for 40 ms (Nagle's algorithm). That is off now, and
+  works with an older server as well.
+- **Version:** both servers need this one. The panel does not offer transports for an older exit.
+
+Limits:
+
+- `kcp` in `frp` and `xray` is for paths that lose packets, and uses more bandwidth. On a clean path it is much slower than the rest.
+- `frp` with `kcp` or `quic` also takes the TCP port of the same number (that is how frps works).
+- `ws` and `wsmux` in `backhaul` run inside FastLane's encrypted session, so the path does not see WebSocket.
+- Through a CDN, `ws` and `grpc` need one request and are faster. `xhttp` sends hundreds of requests per second under load: use it
+  only if those two do not get through.
+- `invite revoke` now also renews the Reality key pair and the certificates of shared carriers.
+
+Left out on purpose:
+
+| Item | Why |
+|---|---|
+| Turning Noise off | the data would rely on the helper program alone; frp does not authenticate the other side |
+| `udp` and `accept_udp` of backhaul | it sends its token in plain text, and the encrypted session does not fit around it |
+| `useEncryption` and `useCompression` of frp | the data is encrypted already: a second time only costs speed, and encrypted data does not compress |
+| `proxyProtocolVersion`, port ranges, several proxies | inside frp there is one stream between two FastLanes. The client's IP is H1's job, and FastLane forwards the ports |
+| `edge_ip` of backhaul | the token would go through TLS that the CDN opens. Use `xray` for a CDN |

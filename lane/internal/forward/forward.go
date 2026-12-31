@@ -626,6 +626,9 @@ func Render(fs []config.Forward, routes map[int]Route, closed map[int]string) st
 func (fam family) allowed(from []string) (out []string) {
 	for _, s := range from {
 		if strings.Contains(s, ":") == (fam.ip == "ip6") {
+			if p, err := netip.ParsePrefix(s); err == nil {
+				s = p.String() // one way to write it, whatever the config has
+			}
 			out = append(out, s)
 		}
 	}

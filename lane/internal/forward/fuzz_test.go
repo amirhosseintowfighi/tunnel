@@ -23,6 +23,7 @@ func FuzzRender(f *testing.F) {
 	f.Add([]byte(`{"exit":"de","ports":"8080","proto":"tcp","client_ip":"preserve","allow_from":["203.0.113.0/24","198.51.100.7/32"],"plan":{"max_ips":2}}`))
 	f.Add([]byte(`{"exit":"de","ports":"8080","proto":"both","listen":"dual","client_ip":"preserve","allow_from":["203.0.113.0/24","2001:db8::/32"],"plan":{"max_ips":2,"max_conns":5,"rate_mbit":3}}`))
 	f.Add([]byte(`{"ports":"443","proto":"tcp","listen":"ipv6","mode":"sticky","members":[{"exit":"a","weight":3},{"exit":"b","port":80}],"allow_from":["::/0"]}`))
+	f.Add([]byte(`{"exit":"de","ports":"8080","proto":"both","listen":"dual","allow_from":["203.0.113.0/24","A000:000::/10"]}`))
 	nft := os.Getenv("FUZZ_NFT") != ""
 	f.Fuzz(func(t *testing.T, b []byte) {
 		var x config.Forward

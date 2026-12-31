@@ -47,6 +47,7 @@ journalctl -u fastlane -n 100 --no-pager
 | `port 443 is in use` | another program has the port; the line names it. [Port 443 is taken](#port-443-is-taken) |
 | `this kernel has no ... module` | the kernel cannot do this carrier; choose another |
 | `the unit is of an older version` | `sudo fastlane service` |
+| `ACTIVE carrier: ...` and downloads hang at that moment | a change of the carrier ends open connections, and programs have to connect again. If it happens often, pin one carrier in the panel |
 
 ## Port 443 is taken
 

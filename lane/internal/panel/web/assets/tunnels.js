@@ -5,6 +5,9 @@ Object.assign(I18N.fa, {
   tn_noask: 'از سرور خارج جوابی نیامد. فهرست زیر چیزی است که همین سرور می‌داند.', tn_retry: 'دوباره بپرس',
   tn_add: 'افزودن تانل', tn_replace: 'تعویض', tn_remove: 'حذف', tn_on: 'روشن', tn_offb: 'خاموش', tn_is_off: 'خاموش', tn_runs: 'روی سرور خارج فعال', tn_bad: 'روی سرور خارج اجرا نمی‌شود', tn_port: 'پورت', tn_same: 'پورت خودکار',
   tn_dir: 'چه کسی وصل می‌شود؟', tn_dir_f: 'این سرور به خارج وصل شود (معمول)', tn_dir_r: 'خارج به این سرور وصل شود (معکوس)', tn_dir_h: 'معکوس برای وقتی است که از ایران به سرور خارج راهی نیست ولی برعکسش باز است. سرعت و محدودیت‌ها فرقی نمی‌کند.', tn_port_r: 'پورت همین سرور. خالی = یک پورت آزاد. باید در فایروال همین سرور باز باشد و پورت مشتری‌ها نباشد.', tn_ip_r: 'اگر خالی بماند، همان آدرسی که سرور خارج می‌داند.', tn_sni_r: 'یک سایت واقعی HTTPS که از همین سرور باز می‌شود و به شما ربطی ندارد.', tn_rev_tag: 'معکوس',
+  tn_via: 'روش عبور', tn_cdn: 'دامنه‌ی CDN (اختیاری)', tn_cdn_h: 'دامنه‌ای از خودتان که با پروکسی CDN به سرور خارج اشاره می‌کند. خالی = اتصال مستقیم. در CDN حالت SSL را Full بگذارید و WebSocket یا gRPC را روشن کنید. پورت هم باید از پورت‌های آن CDN باشد. CDN فقط داده‌ی رمزشده می‌بیند، ولی قوانین استفاده‌اش را بخوانید.', tn_sni_c: 'نام سایت در گواهی', tn_sni_ch: 'هر نام سایتی مثل www.example.com. گواهی را خود FastLane می‌سازد و فقط همان را می‌پذیرد.',
+  tn_t_: 'معمول', tn_t_tcpmux: 'اتصال‌های TCP کمتر', tn_t_kcp: 'KCP روی UDP', tn_t_quic: 'QUIC روی UDP', tn_t_ws: 'WebSocket', tn_t_wss: 'WebSocket با TLS', tn_t_wsmux: 'WebSocket با اتصال‌های کمتر', tn_t_wssmux: 'WebSocket با TLS و اتصال‌های کمتر', 'tn_t_reality-xhttp': 'Reality با XHTTP', 'tn_t_reality-grpc': 'Reality با gRPC', tn_t_httpupgrade: 'HTTPUpgrade با TLS', tn_t_xhttp: 'XHTTP با TLS', tn_t_grpc: 'gRPC با TLS',
+  tn_ti_tcpmux: 'برای جایی که تعداد زیاد اتصال جلب توجه می‌کند. با افت بسته کندتر می‌شود.', tn_ti_kcp: 'برای مسیری که بسته گم می‌کند. پهنای باند بیشتری مصرف می‌کند و فقط وقتی کار می‌کند که UDP باز باشد.', tn_ti_quic: 'در ایران بیشتر وقت‌ها بسته است. اول با آزمایش مسیر، UDP را امتحان کنید.', tn_ti_ws_frp: 'بدون TLS بیرونی، برای مسیری که HTTP ساده را رد می‌کند.', tn_ti_ws_backhaul: 'داخل رمزنگاری FastLane است و در مسیر شبیه WebSocket دیده نمی‌شود.', tn_ti_tls: 'مثل بازدید کروم از یک سایت دیده می‌شود. بیگانه‌ها یک سایت ساده می‌بینند.', tn_ti_cdn: 'مثل بازدید یک سایت دیده می‌شود و می‌تواند از CDN هم رد شود.',
   tn_kind: 'نوع تانل', tn_port_h: 'خالی = خودکار. در فایروال سرور خارج هم باید باز باشد.', tn_sni: 'خود را شبیه این سایت نشان بده', tn_sni_h: 'یک سایت واقعی HTTPS که از ایران باز می‌شود و به شما ربطی ندارد.',
   tn_ip: 'IP عمومی این سرور (ورودی)', tn_ip6: 'IPv6 عمومی این سرور (ورودی)', tn_x6: 'IPv6 عمومی سرور خارج', tn_fe: 'آدرس مبدأ جعلی این سرور', tn_fx: 'آدرس مبدأ جعلی سرور خارج', tn_secs: 'مهلت امتحان (ثانیه)', tn_secs_h: 'اگر تا این مدت تأیید نشود، سرور خارج برمی‌گردد. ۲۰ تا ۳۰۰.',
   tn_cannot: 'روی این سرور خارج اجرا نمی‌شود', tn_try: 'امتحان کن', tn_rm_q: 'تانل {0} از هر دو سرور حذف شود؟ تا ۵ تغییر بعدی از تاریخچه قابل برگشت است.', tn_off_q: 'تانل {0} در هر دو سرور خاموش شود؟',
@@ -25,6 +28,9 @@ Object.assign(I18N.en, {
   tn_noask: 'The exit did not answer. This list is what this server knows.', tn_retry: 'Ask again',
   tn_add: 'Add a tunnel', tn_replace: 'Replace', tn_remove: 'Remove', tn_on: 'Turn on', tn_offb: 'Turn off', tn_is_off: 'Off', tn_runs: 'Runs on the exit', tn_bad: 'Does not run on the exit', tn_port: 'Port', tn_same: 'automatic port',
   tn_dir: 'Who connects?', tn_dir_f: 'This server connects to the exit (usual)', tn_dir_r: 'The exit connects to this server (reversed)', tn_dir_h: 'Reversed is for when the exit cannot be reached from Iran but the other way is open. Speed and limits stay the same.', tn_port_r: 'A port of this server. Empty = a free one. Open it in this server’s firewall; it cannot be a port of your customers.', tn_ip_r: 'Empty = the address the exit knows already.', tn_sni_r: 'A real HTTPS site that opens from this server and has nothing to do with you.', tn_rev_tag: 'reversed',
+  tn_via: 'How it travels', tn_cdn: 'CDN domain (optional)', tn_cdn_h: 'A domain of yours that points at the exit through a CDN. Empty = a direct connection. In the CDN set SSL to Full and turn WebSocket or gRPC on. The port must be one that the CDN serves. The CDN sees only encrypted data, but read its terms of use.', tn_sni_c: 'Site name in the certificate', tn_sni_ch: 'Any site name like www.example.com. FastLane makes the certificate and accepts no other.',
+  tn_t_: 'Usual', tn_t_tcpmux: 'Fewer TCP connections', tn_t_kcp: 'KCP over UDP', tn_t_quic: 'QUIC over UDP', tn_t_ws: 'WebSocket', tn_t_wss: 'WebSocket with TLS', tn_t_wsmux: 'WebSocket, fewer connections', tn_t_wssmux: 'WebSocket with TLS, fewer connections', 'tn_t_reality-xhttp': 'Reality with XHTTP', 'tn_t_reality-grpc': 'Reality with gRPC', tn_t_httpupgrade: 'HTTPUpgrade with TLS', tn_t_xhttp: 'XHTTP with TLS', tn_t_grpc: 'gRPC with TLS',
+  tn_ti_tcpmux: 'For places where many connections attract attention. Slower when packets are lost.', tn_ti_kcp: 'For a path that loses packets. Uses more bandwidth, and works only where UDP is open.', tn_ti_quic: 'Often blocked in Iran. Try UDP with the path test first.', tn_ti_ws_frp: 'No TLS outside, for a path that lets plain HTTP through.', tn_ti_ws_backhaul: 'Runs inside the encryption of FastLane: on the way it does not look like WebSocket.', tn_ti_tls: 'Looks like Chrome visiting a site. Strangers get a plain web site.', tn_ti_cdn: 'Looks like a visit to a site, and can go through a CDN.',
   tn_kind: 'Kind of tunnel', tn_port_h: 'Empty = automatic. The exit’s firewall has to let it in, too.', tn_sni: 'Look like this site', tn_sni_h: 'A real HTTPS site that opens in Iran and has nothing to do with you.',
   tn_ip: 'Public IP of this server (entry)', tn_ip6: 'Public IPv6 of this server (entry)', tn_x6: 'Public IPv6 of the exit', tn_fe: 'Forged source address of this server', tn_fx: 'Forged source address of the exit', tn_secs: 'Time for the trial (seconds)', tn_secs_h: 'Without a confirmation by then, the exit goes back. 20 to 300.',
   tn_cannot: 'Cannot run on this exit', tn_try: 'Try it', tn_rm_q: 'Remove the tunnel {0} from both servers? The history can bring it back for the next 5 changes.', tn_off_q: 'Turn the tunnel {0} off on both servers?',
@@ -80,7 +86,7 @@ const Tunnels = {
       <div class="body form"><p class="mute" style="margin:0">${t('tn_h')}</p><div class="scroll"><table class="tbl stack"><tbody>${v.carriers.map(c => {
         const l = live[c.name], bad = !c.off && c.note;
         const tag = c.off ? `<span class="tag">${t('tn_is_off')}</span>` : bad ? `<span class="tag bad">${t('tn_bad')}</span>` : l?.up ? `<span class="tag ok">${l.name === e.active ? t('in_use') : t('open')}</span>` : v.error ? '' : `<span class="tag">${t('tn_runs')}</span>`;
-        return `<tr><td><b class="ltr">${esc(c.name)}</b><div class="faint ltr" style="font-size:13.5px">${esc(c.proto)}${c.wire ? '/' + esc(c.wire) : ''}${c.port ? ' :' + c.port : ''}</div>${c.direction ? `<span class="tag">${t('tn_rev_tag')}</span>` : ''}</td><td>${tag}${bad ? `<div class="faint ltr" style="font-size:13.5px">${esc(c.note)}</div>` : ''}</td>
+        return `<tr><td><b class="ltr">${esc(c.name)}</b><div class="faint ltr" style="font-size:13.5px">${esc(c.proto)}${c.wire ? '/' + esc(c.wire) : ''}${c.port ? ' :' + c.port : ''}</div>${c.direction ? `<span class="tag">${t('tn_rev_tag')}</span>` : ''}${c.transport ? ` <span class="tag">${this.via(c.transport)}${c.cdn ? ' + CDN' : ''}</span>` : ''}</td><td>${tag}${bad ? `<div class="faint ltr" style="font-size:13.5px">${esc(c.note)}</div>` : ''}</td>
           <td class="end">${v.on ? `<button class="btn sm" data-tn="rep" data-c="${esc(c.name)}" ${can ? '' : 'disabled'}>${t('tn_replace')}</button> <button class="btn sm" data-tn="${c.off ? 'on' : 'off'}" data-c="${esc(c.name)}" ${can ? '' : 'disabled'}>${c.off ? t('tn_on') : t('tn_offb')}</button> <button class="btn sm danger" data-tn="rm" data-c="${esc(c.name)}" ${can ? '' : 'disabled'}>${t('tn_remove')}</button>` : ''}</td></tr>`;
       }).join('')}</tbody></table></div></div></section>`;
     if (!v.on) return h;
@@ -157,6 +163,11 @@ const Tunnels = {
     $$('[data-tn]', c).forEach(b => b.onclick = () => on[b.dataset.tn](b));
   },
 
+  via: x => I18N.en['tn_t_' + x] ? t('tn_t_' + x) : esc(x),
+  viaHint(k, x) {
+    const id = x.cdn ? 'cdn' : x.name.startsWith('wss') ? 'tls' : x.name.startsWith('ws') ? 'ws_' + k.name : x.name;
+    return I18N.en['tn_ti_' + id] ? t('tn_ti_' + id) : '';
+  },
   /* the dialog for a new tunnel, or for one in the place of old */
   async form(name, v, old, change) {
     let risks = {};
@@ -168,12 +179,16 @@ const Tunnels = {
       <div class="foot"><button class="btn" id="tc">${t('cancel')}</button><button class="btn pri" id="ty">${t('tn_try')}</button></div>`, m => {
       const kind = () => v.kinds.find(k => k.name === $('#tk', m).value), val = id => $(id, m)?.value.trim() || undefined;
       const upd = () => {
-        const k = kind(), rev = !!k.reverse && val('#td') === 'reverse', sni = val('#tsn') || '';
+        const k = kind(), rev = !!k.reverse && val('#td') === 'reverse', sni = val('#tsn') || '', cdn = val('#tcd') || '';
+        const vias = (k.via || []).filter(x => !(rev && x.udp)), x = vias.find(x => x.name === val('#tt')) || vias[0], cert = x && x.name && !x.name.startsWith('reality') && x.needs_sni;
+        const site = x ? x.needs_sni : k.needs_sni, thru = !!x?.cdn && !rev;
         $('#tx', m).innerHTML = (k.reverse ? `<div class="field"><label for="td">${t('tn_dir')}</label><select id="td"><option value="">${t('tn_dir_f')}</option><option value="reverse" ${rev ? 'selected' : ''}>${t('tn_dir_r')}</option></select><span class="hint">${t('tn_dir_h')}</span></div>` : '') +
-          (k.port ? field('tp', t('tn_port'), t(rev ? 'tn_port_r' : 'tn_port_h'), '', 'number') : '') + (k.needs_sni ? field('tsn', t('tn_sni'), t(rev ? 'tn_sni_r' : 'tn_sni_h'), sni) : '') +
+          (x ? `<div class="field"><label for="tt">${t('tn_via')}</label><select id="tt">${vias.map(y => `<option value="${esc(y.name)}" ${y === x ? 'selected' : ''}>${this.via(y.name)}</option>`).join('')}</select>${this.viaHint(k, x) ? `<span class="hint">${this.viaHint(k, x)}</span>` : ''}</div>` : '') +
+          (k.port ? field('tp', t('tn_port'), t(rev ? 'tn_port_r' : 'tn_port_h'), '', 'number') : '') + (thru ? field('tcd', t('tn_cdn'), t('tn_cdn_h'), cdn) : '') + (site ? field('tsn', t(cert ? 'tn_sni_c' : 'tn_sni'), t(cert ? 'tn_sni_ch' : rev ? 'tn_sni_r' : 'tn_sni_h'), sni) : '') +
           (rev ? field('tip', t('tn_ip'), v.entry_ip ? t('tn_ip_r') : '') : k.needs_ip && !v.entry_ip ? field('tip', t('tn_ip')) : '') + (k.needs_v6 ? (v.entry_ip6 ? '' : field('ti6', t('tn_ip6'))) + field('tx6', t('tn_x6')) : '') + (k.needs_fake ? field('tfe', t('tn_fe')) + field('tfx', t('tn_fx')) : '') +
           (k.risk ? `<p style="margin:0">${esc(risks[k.risk]?.[LANG] || risks[k.risk]?.en || '')}</p><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="tra"> <span>${t('risk_accept')}</span></label>` : '');
         if (k.reverse) $('#td', m).onchange = upd;
+        if (x) $('#tt', m).onchange = upd;
         $('#ty', m).disabled = !!k.risk;
         if (k.risk) $('#tra', m).onchange = e => { $('#ty', m).disabled = !e.target.checked || !risks[k.risk]; };
       };
@@ -181,9 +196,9 @@ const Tunnels = {
       $('#tc', m).onclick = () => { closeOverlay(); exitDrawer(name, 'tun'); };
       $('#ty', m).onclick = () => {
         const k = kind();
-        if (k.needs_sni && !val('#tsn')) { $('#tsn', m).focus(); return; }
+        if ($('#tsn', m) && !val('#tsn') && !val('#tcd')) { $('#tsn', m).focus(); return; }
         if (val('#td') && !v.entry_ip && !val('#tip')) { $('#tip', m).focus(); return; }
-        const n = { template: k.name, direction: val('#td'), port: +val('#tp') || 0, sni: val('#tsn')?.toLowerCase(), entry_ip: val('#tip'), entry_ip6: val('#ti6'), exit_v6: val('#tx6'), spoof_entry: val('#tfe'), spoof_exit: val('#tfx'), accept: k.risk || undefined };
+        const n = { template: k.name, direction: val('#td'), transport: val('#tt'), cdn: val('#tcd')?.toLowerCase(), port: +val('#tp') || 0, sni: val('#tsn')?.toLowerCase(), entry_ip: val('#tip'), entry_ip6: val('#ti6'), exit_v6: val('#tx6'), spoof_entry: val('#tfe'), spoof_exit: val('#tfx'), accept: k.risk || undefined };
         const secs = +val('#ts') || 0;
         closeOverlay(); exitDrawer(name, 'tun');
         change({ kind: old ? 'replace' : 'add', name: old || undefined, new: n, secs });

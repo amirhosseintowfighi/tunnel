@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"lane/internal/carrier"
 	"lane/internal/config"
 	"lane/internal/control"
 	"lane/internal/manage"
@@ -140,6 +141,8 @@ type CarrierRow struct {
 	Wire      string `json:"wire,omitempty"`
 	Port      int    `json:"port,omitempty"`
 	Direction string `json:"direction,omitempty"`
+	Transport string `json:"transport,omitempty"`
+	CDN       string `json:"cdn,omitempty"`
 	SNI       string `json:"sni,omitempty"`
 	Off       bool   `json:"off,omitempty"`
 	Risk      string `json:"risk,omitempty"`
@@ -158,7 +161,28 @@ type Kind struct {
 	NeedsV6   bool   `json:"needs_v6,omitempty"`
 	NeedsFake bool   `json:"needs_fake,omitempty"`
 	Reverse   bool   `json:"reverse,omitempty"` // the exit can also be the one that connects
+	Via       []Via  `json:"via,omitempty"`     // the transports, the usual one first
 	Why       string `json:"why,omitempty"`     // it cannot run on the exit
+}
+
+// Via is a transport that both servers know.
+type Via struct {
+	Name     string `json:"name"`
+	UDP      bool   `json:"udp,omitempty"`
+	CDN      bool   `json:"cdn,omitempty"`
+	NeedsSNI bool   `json:"needs_sni,omitempty"`
+}
+
+func vias(t config.Template, known []string) (l []Via) {
+	for _, x := range config.Transports[t.Proto] {
+		if x.Name == "" || slices.Contains(known, x.Name) {
+			l = append(l, Via{Name: x.Name, UDP: x.UDP, CDN: x.CDN, NeedsSNI: carrier.NeedsSite(t.Proto, x.Name, "")})
+		}
+	}
+	if len(l) < 2 {
+		return nil
+	}
+	return l
 }
 
 func kindRisk(t config.Template) string {
@@ -206,13 +230,14 @@ func (m *Manager) Carriers(ctx context.Context, exit string) (CarrierView, error
 			continue // an older exit does not have it
 		}
 		k.Why, k.Reverse = l.Offers[i].Why, l.Offers[i].Reverse
+		k.Via = vias(t, l.Offers[i].Transports)
 		v.Kinds = append(v.Kinds, k)
 	}
 	return v, nil
 }
 
 func row(c config.Carrier, approved bool, note string) CarrierRow {
-	return CarrierRow{Name: c.Name, Proto: c.Proto, Wire: c.Wire, Port: c.Port, Direction: c.Direction, SNI: c.SNI, Off: c.Off, Risk: c.Risk(), Approved: approved, Note: note}
+	return CarrierRow{Name: c.Name, Proto: c.Proto, Wire: c.Wire, Port: c.Port, Direction: c.Direction, Transport: c.Transport, CDN: c.CDN, SNI: c.SNI, Off: c.Off, Risk: c.Risk(), Approved: approved, Note: note}
 }
 
 // used is what of the exit's list belongs into the config here.
@@ -326,6 +351,9 @@ func (m *Manager) change(ctx context.Context, exit string, c manage.Change, j *C
 	if n := c.New; n != nil {
 		if n.EntryIP == "" {
 			n.EntryIP = e.ID.PublicIP
+		}
+		if n.Transport != "" && !slices.ContainsFunc(l.Offers, func(o manage.Offer) bool { return o.Name == n.Template && slices.Contains(o.Transports, n.Transport) }) {
+			return errors.New("the exit does not know the transport " + n.Transport + " of " + n.Template + "; is its FastLane older?")
 		}
 		if n.Direction != "" {
 			if !slices.ContainsFunc(l.Offers, func(o manage.Offer) bool { return o.Name == n.Template && o.Reverse }) {

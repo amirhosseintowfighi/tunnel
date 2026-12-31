@@ -1,0 +1,40 @@
+{
+  "log": {"loglevel": "warning"},
+  "outbounds": [{"tag": "none", "protocol": "blackhole"}, {
+    "tag": "fastlane",
+    "protocol": "freedom",
+    "settings": {
+      "redirect": "127.77.1.5:28000",
+      "finalRules": [{"action": "allow", "ip": ["127.0.0.0/8"]}]
+    }
+  }, {
+    "tag": "to-entry-0",
+    "protocol": "vless",
+    "settings": {"address": "203.0.113.9", "port": 8443, "id": "UUID", "encryption": "none", "flow": "", "reverse": {"tag": "from-entry"}},
+    "streamSettings": {
+      "network": "tcp",
+      "security": "reality",
+      "realitySettings": {
+        "serverName": "www.example.com",
+        "fingerprint": "chrome",
+        "publicKey": "PUB",
+        "shortId": "ab12"
+      }
+    }
+  }, {
+    "tag": "to-entry-1",
+    "protocol": "vless",
+    "settings": {"address": "203.0.113.9", "port": 8443, "id": "UUID", "encryption": "none", "flow": "", "reverse": {"tag": "from-entry"}},
+    "streamSettings": {
+      "network": "tcp",
+      "security": "reality",
+      "realitySettings": {
+        "serverName": "www.example.com",
+        "fingerprint": "chrome",
+        "publicKey": "PUB",
+        "shortId": "ab12"
+      }
+    }
+  }],
+  "routing": {"rules": [{"inboundTag": ["from-entry"], "outboundTag": "fastlane"}]}
+}

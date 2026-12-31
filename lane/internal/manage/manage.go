@@ -76,6 +76,9 @@ type Item struct {
 type Offer struct {
 	Name string `json:"name"`
 	Why  string `json:"why,omitempty"` // it cannot run here
+	// Reverse: this exit can also open its connections itself. One that does not
+	// say so is older and would make an ordinary carrier of it.
+	Reverse bool `json:"reverse,omitempty"`
 }
 
 // Past is a line of the history.
@@ -322,7 +325,7 @@ func (a *Agent) offered() []Offer {
 	}
 	a.offers, a.offAt = nil, time.Now()
 	for _, t := range config.Catalog {
-		o := Offer{Name: t.Name}
+		o := Offer{Name: t.Name, Reverse: config.CanReverse(t.Proto)}
 		if err := a.Preflight(t.Proto, t.Wire); err != nil {
 			o.Why = err.Error()
 		}
@@ -414,7 +417,7 @@ func (a *Agent) make(n New, t *tx) (config.ServerCarrier, error) {
 	if err := a.Preflight(tp.Proto, tp.Wire); err != nil {
 		return c, fmt.Errorf("%s cannot run on the exit: %w", tp.Name, err)
 	}
-	c.Carrier = config.Carrier{Name: tp.Name, Short: tp.Short, Proto: tp.Proto, Wire: tp.Wire, Port: tp.Port}
+	c.Carrier = config.Carrier{Name: tp.Name, Short: tp.Short, Proto: tp.Proto, Wire: tp.Wire, Port: tp.Port, Direction: n.Direction}
 	// The old carriers keep their places while the new one is on trial, and what
 	// the history holds should fit in again.
 	all := slices.Clone(a.s.Carriers)
@@ -445,6 +448,8 @@ func (a *Agent) make(n New, t *tx) (config.ServerCarrier, error) {
 	}
 	if n.Port != 0 {
 		c.Port = n.Port
+	} else if c.Reversed() { // the entry knows its free ports and should say one
+		c.Port = mrand.IntN(40000) + 20000
 	} else if tp.Port != 0 && tp.Wire != "dns" {
 		free := func(p int) bool {
 			c.Port = p
@@ -456,7 +461,7 @@ func (a *Agent) make(n New, t *tx) (config.ServerCarrier, error) {
 			}
 		}
 	}
-	if tp.NeedsEntryIP && t.ip == "" {
+	if (tp.NeedsEntryIP || c.Reversed()) && t.ip == "" || c.Reversed() && n.EntryIP != "" {
 		if ip, err := netip.ParseAddr(n.EntryIP); err != nil || !ip.Is4() || !ip.IsGlobalUnicast() {
 			return c, errors.New(tp.Name + " needs the public IPv4 of the entry")
 		}

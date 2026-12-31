@@ -1,0 +1,9 @@
+[server]
+bind_addr = "0.0.0.0:3080"
+transport = "tcp"
+token = "TOKEN"
+web_port = 0
+log_level = "warn"
+ports = [
+    "127.77.1.5:28000=127.77.1.6:29000"
+]

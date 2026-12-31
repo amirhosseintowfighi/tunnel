@@ -17,6 +17,7 @@ type CState struct {
 	Name      string    `json:"name"`
 	Proto     string    `json:"proto"`
 	Wire      string    `json:"wire,omitempty"`
+	Direction string    `json:"direction,omitempty"` // "reverse": the exit connects to this server
 	Dev       string    `json:"dev,omitempty"`
 	Peer      string    `json:"peer,omitempty"`
 	Local     string    `json:"local,omitempty"`
@@ -63,7 +64,7 @@ type State struct {
 
 // NewState describes a carrier of e that has not been started.
 func NewState(e config.Exit, c config.Carrier) CState {
-	st := CState{Name: c.Name, Proto: c.Proto, Wire: c.Wire, Risk: c.Risk(), Blocked: !e.Approved.Allow(c), Earlier: e.Approved.Unconfirmed(c)}
+	st := CState{Name: c.Name, Proto: c.Proto, Wire: c.Wire, Direction: c.Direction, Risk: c.Risk(), Blocked: !e.Approved.Allow(c), Earlier: e.Approved.Unconfirmed(c)}
 	if st.Blocked {
 		st.Note = carrier.ErrNotApproved.Error()
 	}

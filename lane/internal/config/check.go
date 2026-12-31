@@ -58,6 +58,9 @@ func (c Carrier) Check() error {
 	if c.Proto == "ipsec" && (c.Port == 0 || c.Port == 65535) {
 		return bad("bad port %d", c.Port)
 	}
+	if err := c.checkDirection(); err != nil {
+		return bad("%v", err)
+	}
 	if c.VNI < 0 || c.VNI >= 1<<24 || c.GREKey < 0 || int64(c.GREKey) >= 1<<32 || c.SSHPool < 0 || c.SSHPool > 64 {
 		return bad("a number is out of range")
 	}
@@ -73,7 +76,7 @@ var loose = map[string]bool{"CACert": true, "CertPEM": true, "KeyPEM": true, "SS
 
 // dashed are base64url values, one in 64 of which starts with "-". They are only
 // ever written into JSON, never on a command line.
-var dashed = map[string]bool{"PublicKey": true}
+var dashed = map[string]bool{"PublicKey": true, "PrivateKey": true}
 
 // safeStrings checks the characters of every string in the struct v.
 func safeStrings(v reflect.Value, bad func(string, ...any) error) error {

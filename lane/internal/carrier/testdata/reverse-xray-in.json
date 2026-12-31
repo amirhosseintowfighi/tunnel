@@ -1,0 +1,31 @@
+{
+  "log": {"loglevel": "warning"},
+  "inbounds": [{
+    "tag": "door",
+    "listen": "127.77.1.6",
+    "port": 29500,
+    "protocol": "vless",
+    "settings": {"clients": [{"id": "UUID", "flow": "", "reverse": {"tag": "exit"}}], "decryption": "none"},
+    "streamSettings": {
+      "network": "tcp",
+      "security": "reality",
+      "realitySettings": {
+        "show": false,
+        "dest": "www.example.com:443",
+        "serverNames": ["www.example.com"],
+        "privateKey": "PRIV",
+        "shortIds": ["ab12"]
+      }
+    },
+    "sniffing": {"enabled": false}
+  }, {
+    "tag": "local",
+    "listen": "127.77.1.6",
+    "port": 29000,
+    "protocol": "dokodemo-door",
+    "settings": {"address": "127.0.0.1", "port": 1, "network": "tcp"},
+    "sniffing": {"enabled": false}
+  }],
+  "outbounds": [{"tag": "none", "protocol": "blackhole"}],
+  "routing": {"rules": [{"inboundTag": ["local"], "outboundTag": "exit"}]}
+}

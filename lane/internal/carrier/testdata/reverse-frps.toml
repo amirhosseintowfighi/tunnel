@@ -1,0 +1,18 @@
+bindAddr = "127.77.1.6"
+bindPort = 29500
+proxyBindAddr = "127.77.1.6"
+auth.method = "token"
+auth.token = "TOKEN"
+log.to = "console"
+log.level = "warn"
+detailedErrorsToClient = false
+transport.tcpMux = false
+transport.maxPoolCount = 8
+maxPortsPerClient = 1
+allowPorts = [{ single = 29000 }]
+
+[[httpPlugins]]
+name = "fastlane"
+addr = "127.77.1.6:29501"
+path = "/"
+ops = ["NewProxy"]

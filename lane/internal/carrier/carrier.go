@@ -278,6 +278,12 @@ func StartClient(parent context.Context, e config.Exit, c config.Carrier, logf L
 		defer waitFor(bg, 8*time.Second)
 		defer cancel()
 		defer dev.Close()
+		if c.Reversed() {
+			if err := reverseEntry(ctx, e, c, dev, lg); err != nil && ctx.Err() == nil {
+				lg("%v", err)
+			}
+			return
+		}
 		switch proto(c) {
 		case "fastlane":
 			dial, err := clientWire(c, e.Host)
@@ -682,6 +688,15 @@ func (x *exitServer) run(ctx context.Context, sc config.ServerCarrier, lg Logf) 
 	}
 
 	bind := x.bind
+	if sc.Reversed() {
+		if err := sc.Check(); err != nil {
+			return err
+		}
+		if err := needEntry(); err != nil {
+			return err
+		}
+		p = "" // no port of its own
+	}
 	switch p {
 	case "xray", "frp", "backhaul", "khaymali", "lightway":
 		if bind, err = x.bindFor(ctx, sc, lg); err != nil {
@@ -780,6 +795,9 @@ func (x *exitServer) run(ctx context.Context, sc config.ServerCarrier, lg Logf) 
 		return err
 	}
 	speedServer()
+	if sc.Reversed() {
+		return reverseExit(ctx, sc, entryIP, dev, lg)
+	}
 	switch p {
 	case "fastlane":
 		w, err := x.wire(ctx, sc, 1)
@@ -834,7 +852,7 @@ func (x *exitServer) run(ctx context.Context, sc config.ServerCarrier, lg Logf) 
 	case "frp":
 		return frpServer(ctx, sc, bind, dev, lg)
 	case "backhaul":
-		return backhaulServer(ctx, sc, bind, dev, lg)
+		return backhaulServer(ctx, sc, bind, entryIP, dev, lg)
 	}
 	return errors.New("unknown proto " + sc.Proto)
 }

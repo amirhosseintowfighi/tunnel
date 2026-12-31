@@ -1,0 +1,16 @@
+serverAddr = "203.0.113.9"
+serverPort = 7000
+loginFailExit = false
+auth.method = "token"
+auth.token = "TOKEN"
+log.to = "console"
+log.level = "warn"
+transport.tcpMux = false
+transport.poolCount = 4
+
+[[proxies]]
+name = "fastlane-frp"
+type = "tcp"
+localIP = "127.77.1.5"
+localPort = 28000
+remotePort = 29000

@@ -220,4 +220,6 @@ var pipeOpts = web.PumpOpts{Keepalive: 5 * time.Second, Idle: 30 * time.Second}
 const (
 	pipeExitPort  = 28000
 	pipeEntryPort = 29000
+	pipeDoorPort  = 29500 // where a helper program listens that does not face the internet itself
+	pipeAskPort   = 29501 // where frps asks what it may open
 )

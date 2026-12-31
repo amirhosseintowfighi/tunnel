@@ -48,7 +48,15 @@ type Carrier struct {
 	// Sealed (frp, backhaul): FastLane encrypts what it hands to the helper
 	// program, with keys made from Token. Set in every new invite; carriers made
 	// before v1.3.0 do not have it, and both ends must agree.
-	Sealed     bool   `json:"sealed,omitempty"`
+	Sealed bool `json:"sealed,omitempty"`
+	// Wrapped (backhaul): each TCP connection between the servers is a Noise
+	// session made from Token, and the helper program speaks inside it. Backhaul
+	// itself sends its token and the address to connect to in plain text. Set in
+	// every new invite; both ends must agree.
+	Wrapped bool `json:"wrapped,omitempty"`
+	// Direction says which side opens the connections: "" the entry, "reverse"
+	// the exit (xray, frp, backhaul). Port is then a port of the entry.
+	Direction  string `json:"direction,omitempty"`
 	SpoofEntry string `json:"spoof_entry,omitempty"`
 	SpoofExit  string `json:"spoof_exit,omitempty"`
 	Off        bool   `json:"off,omitempty"` // turned off on both servers, keys kept
@@ -60,6 +68,8 @@ type XrayParams struct {
 	PublicKey string `json:"public_key"`
 	ShortID   string `json:"short_id"`
 	SNI       string `json:"sni"`
+	// PrivateKey is in the invite only if the entry is the one that listens.
+	PrivateKey string `json:"private_key,omitempty" secret:"1"`
 }
 
 type SayehParams struct {

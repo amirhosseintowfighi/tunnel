@@ -204,6 +204,9 @@ func (x *exitServer) keep(ctx context.Context, sc config.ServerCarrier, note fun
 			last = msg
 			lg("not running: %v; trying again until it works", err)
 		}
+		if sc.Reversed() { // the entry may be back any moment
+			wait = min(retryMin, reachEvery)
+		}
 		sleepCtx(ctx, wait)
 		wait = min(wait*2, retryMax)
 	}

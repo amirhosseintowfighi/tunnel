@@ -28,7 +28,8 @@ type Spec struct {
 	SNI        string `json:"sni,omitempty"`  // web-tls, xray: the site it looks like
 	SpoofEntry string `json:"spoof_entry,omitempty"`
 	SpoofExit  string `json:"spoof_exit,omitempty"`
-	ExitV6     string `json:"exit_v6,omitempty"` // 4in6: the exit's public IPv6
+	ExitV6     string `json:"exit_v6,omitempty"`   // 4in6: the exit's public IPv6
+	Direction  string `json:"direction,omitempty"` // "" or config.Reverse
 }
 
 var siteRe = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`)
@@ -56,8 +57,11 @@ func ExtraPorts(c config.Carrier) int {
 	return 0
 }
 
-// Ports lists the ports of c.
+// Ports lists the ports that c takes on the exit.
 func Ports(c config.Carrier) (p []int) {
+	if c.Reversed() {
+		return nil
+	}
 	for i := 0; c.Port != 0 && i <= ExtraPorts(c); i++ {
 		p = append(p, c.Port+i)
 	}
@@ -84,6 +88,8 @@ func PortKey(c config.Carrier, port int) string {
 // tunnels of the kernel the pair of addresses.
 func Holds(c config.Carrier) (l []string) {
 	switch p := proto(c); {
+	case c.Reversed():
+		return []string{fmt.Sprint("entry tcp ", c.Port)}
 	case p == "gre", p == "6to4", p == "4in6", p == "golden-gre":
 		return []string{p}
 	case c.Wire == "icmp":
@@ -154,10 +160,17 @@ func Make(c *config.ServerCarrier, s Spec, host string, idx int) error {
 			return err
 		}
 		c.Xray = &config.XrayParams{UUID: k.UUID, PublicKey: k.PublicKey, ShortID: k.ShortID, SNI: k.SNI}
-		c.XrayPriv = k.PrivateKey
+		if s.Direction == config.Reverse { // the entry is the server
+			c.Xray.PrivateKey = k.PrivateKey
+			c.Token, c.Sealed = randHex(18), true
+		} else {
+			c.XrayPriv = k.PrivateKey
+		}
 	case "frp", "backhaul":
 		c.Token, c.Sealed = randHex(18), true
 	}
+	c.Wrapped = c.Proto == "backhaul"
+	c.Direction = s.Direction
 	if c.Wire == "spoof" {
 		c.SpoofEntry, c.SpoofExit = s.SpoofEntry, s.SpoofExit
 	}
@@ -169,6 +182,9 @@ func CheckSpec(s Spec) error {
 	t, ok := Template(s.Template)
 	if !ok {
 		return fmt.Errorf("there is no tunnel type %.40q", s.Template)
+	}
+	if s.Direction != "" && (s.Direction != config.Reverse || !config.CanReverse(t.Proto)) {
+		return errors.New(t.Name + " has no direction \"" + s.Direction + "\"")
 	}
 	if s.Port < 0 || s.Port > 65534 || s.Port != 0 && (t.Port == 0 || t.Wire == "dns") {
 		return errors.New("that port cannot be used for " + t.Name)

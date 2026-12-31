@@ -48,29 +48,35 @@ type slot struct {
 	tries  int         // restarts since it last worked, for the backoff
 	busy   bool        // a start is in progress
 	drops  []time.Time // when it broke while in use, see shaky
+	trial  bool        // it runs, but takes no traffic before it is accepted
+	gone   bool        // it is being removed
 
 	fullAt time.Time // last large speed test
 	early  float64   // how fast that one was over its first bytes, see speedRound
 }
 
 type Sup struct {
-	exit config.Exit
+	name string
 	logf carrier.Logf
 	dir  string
 
 	mu      sync.Mutex
+	exit    config.Exit // Update changes its keys and approvals
 	set     Settings
 	st      State
-	slots   []*slot
+	slots   []*slot  // replaced, never changed in place: see all
 	blocked []CState // carriers that are not approved
 	active  *slot
 	table   int
 	kick    chan struct{} // re-evaluate the choice (pin, carrier restarted)
 	testNow chan struct{} // speed-test every live carrier now (panel)
+	grown   chan struct{} // there are new carriers to start
 	used    []use         // speed-test traffic, last 24h
 	rr      int           // rotation position for challengers
 	plan    SpeedInfo
 	capLog  time.Time
+
+	moves []time.Time // changes only for more speed, see mayMove
 
 	turn sync.Mutex // held while choosing: the main loop and a pin both do it
 	over bool       // Run cleans up: no more routes
@@ -84,7 +90,7 @@ type Sup struct {
 }
 
 func New(cfg config.Client, e config.Exit, statusDir string, logf carrier.Logf) *Sup {
-	s := &Sup{exit: e, dir: statusDir, table: ops.Table(e.Index), set: SettingsFrom(cfg),
+	s := &Sup{name: e.Name, exit: e, grown: make(chan struct{}, 1), dir: statusDir, table: ops.Table(e.Index), set: SettingsFrom(cfg),
 		kick: make(chan struct{}, 1), testNow: make(chan struct{}, 1),
 		beat: time.Now(), st: State{Exit: e.Name, Host: e.Host, Sources: e.Sources, Dests: e.Dests}}
 	s.logf = func(f string, a ...any) {
@@ -124,8 +130,16 @@ func (s *Sup) startSlot(ctx context.Context, sl *slot) {
 	s.mu.Lock()
 	sl.busy = true
 	s.mu.Unlock()
-	h, st := Bring(ctx, s.exit, sl.c, s.logf)
+	h, st := Bring(ctx, s.cfg(), sl.c, s.logf)
 	s.mu.Lock()
+	if sl.gone {
+		sl.busy = false
+		s.mu.Unlock()
+		if h != nil {
+			h.Stop()
+		}
+		return
+	}
 	sl.h, sl.busy = h, false
 	st.Restarts, st.Earlier = sl.st.Restarts, sl.st.Earlier
 	st.DownMbps, st.UpMbps, st.SpeedAt = sl.st.DownMbps, sl.st.UpMbps, sl.st.SpeedAt
@@ -147,7 +161,7 @@ func (s *Sup) Run(ctx context.Context) {
 	defer func() {
 		s.bg.Wait()
 		var wg sync.WaitGroup
-		for _, sl := range s.slots {
+		for _, sl := range s.all() {
 			if h := s.handle(sl); h != nil {
 				wg.Add(1)
 				go func() { defer wg.Done(); h.Stop() }()
@@ -158,11 +172,11 @@ func (s *Sup) Run(ctx context.Context) {
 		s.over = true
 		s.turn.Unlock()
 		ops.ClearPolicy(s.table)
-		os.Remove(filepath.Join(s.dir, s.exit.Name+".json"))
+		os.Remove(filepath.Join(s.dir, s.name+".json"))
 	}()
-	s.logf("starting %d carriers as hot standby", len(s.slots))
+	s.logf("starting %d carriers as hot standby", len(s.all()))
 	var starting sync.WaitGroup
-	for _, sl := range s.slots {
+	for _, sl := range s.all() {
 		sl.busy = true // before the first health round looks at it
 		starting.Add(1)
 		s.bg.Add(1)
@@ -218,6 +232,18 @@ func (s *Sup) Run(ctx context.Context) {
 			continue
 		case <-ctx.Done():
 			return
+		case <-s.grown:
+			for _, sl := range s.all() {
+				s.mu.Lock()
+				start := sl.h == nil && !sl.busy && sl.nextUp.IsZero()
+				sl.busy = sl.busy || start
+				s.mu.Unlock()
+				if start {
+					s.bg.Add(1)
+					go func() { defer s.bg.Done(); s.startSlot(ctx, sl) }()
+				}
+			}
+			continue
 		case <-s.kick:
 			s.choose()
 			s.publish()
@@ -255,7 +281,7 @@ func (s *Sup) Run(ctx context.Context) {
 // healthRound probes every carrier; dead ones are restarted in the background.
 func (s *Sup) healthRound(ctx context.Context) {
 	var wg sync.WaitGroup
-	for _, sl := range s.slots {
+	for _, sl := range s.all() {
 		s.mu.Lock()
 		h := sl.h
 		s.mu.Unlock()
@@ -306,7 +332,7 @@ func (s *Sup) healthRound(ctx context.Context) {
 	s.mu.Lock()
 	s.st.LastCheck = time.Now().Format(time.RFC3339)
 	s.mu.Unlock()
-	for _, sl := range s.slots {
+	for _, sl := range s.all() {
 		s.mu.Lock()
 		dead := sl.h != nil && !sl.st.Up && sl.fails >= 6 // ~1 min down: restart it
 		s.mu.Unlock()
@@ -318,7 +344,7 @@ func (s *Sup) healthRound(ctx context.Context) {
 
 func (s *Sup) maybeRestart(ctx context.Context, sl *slot) {
 	s.mu.Lock()
-	if sl.busy || time.Now().Before(sl.nextUp) || ctx.Err() != nil {
+	if sl.busy || sl.gone || time.Now().Before(sl.nextUp) || ctx.Err() != nil {
 		s.mu.Unlock()
 		return
 	}
@@ -370,7 +396,7 @@ func (s *Sup) liveSlots() []*slot {
 	defer s.mu.Unlock()
 	var out []*slot
 	for _, sl := range s.slots {
-		if sl.h != nil && sl.st.Up {
+		if sl.h != nil && sl.st.Up && !sl.trial && !sl.gone {
 			out = append(out, sl)
 		}
 	}

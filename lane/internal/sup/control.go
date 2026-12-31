@@ -16,9 +16,13 @@ type Settings struct {
 	Budget     int64 // speed-test bytes per 24h for this exit
 	Hysteresis float64
 	Ordered    bool
+	// A carrier that works well is left for a faster one only after MinStay. One
+	// that works at all is left at most MaxMoves times an hour (0 = no such limit).
+	MinStay  time.Duration
+	MaxMoves int
 }
 
-func (s *Sup) Name() string { return s.exit.Name }
+func (s *Sup) Name() string { return s.name }
 
 // Pin forces a carrier ("" = automatic). A pinned carrier that dies still
 // fails over, and traffic returns to it when it is back.

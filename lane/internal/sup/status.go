@@ -32,6 +32,7 @@ type CState struct {
 	Blocked   bool      `json:"blocked,omitempty"`     // risky and not approved: it does not run
 	Earlier   bool      `json:"unconfirmed,omitempty"` // risky, runs because it did before approvals existed
 	Shaky     bool      `json:"shaky,omitempty"`       // broke several times in a row: used only if nothing else works
+	Trial     bool      `json:"trial,omitempty"`       // being tried: it takes no traffic yet
 	Restarts  int       `json:"restarts"`
 	CheckedAt time.Time `json:"checked_at"`
 	SpeedAt   time.Time `json:"speed_at"`
@@ -76,7 +77,7 @@ func (s *Sup) Snapshot() State {
 	st.Carriers = nil
 	for _, sl := range s.slots {
 		c := sl.st
-		c.Shaky = sl.shaky(time.Now())
+		c.Shaky, c.Trial = sl.shaky(time.Now()), sl.trial
 		st.Carriers = append(st.Carriers, c)
 	}
 	st.Carriers = append(st.Carriers, s.blocked...)
@@ -97,7 +98,7 @@ func (s *Sup) publish() {
 	}
 	os.MkdirAll(s.dir, 0o755)
 	b, _ := json.MarshalIndent(st, "", "  ")
-	p := filepath.Join(s.dir, s.exit.Name+".json")
+	p := filepath.Join(s.dir, s.name+".json")
 	if os.WriteFile(p+".tmp", b, 0o644) == nil { // never let a reader see half a file
 		os.Rename(p+".tmp", p)
 	}

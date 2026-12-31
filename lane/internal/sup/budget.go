@@ -42,7 +42,7 @@ type use struct {
 func (s *Sup) planRound(set Settings) []*slot {
 	var live []int
 	for i, sl := range s.slots {
-		if sl.h != nil && sl.st.Up {
+		if sl.h != nil && sl.st.Up && !sl.trial && !sl.gone {
 			live = append(live, i)
 		}
 	}
@@ -66,7 +66,7 @@ func (s *Sup) planRound(set Settings) []*slot {
 	for n := 0; n < len(s.slots) && len(out) < want; n++ {
 		i := (s.rr + n) % len(s.slots)
 		sl := s.slots[i]
-		if sl == s.active || sl.h == nil || !sl.st.Up {
+		if sl == s.active || sl.h == nil || !sl.st.Up || sl.trial || sl.gone {
 			continue
 		}
 		out = append(out, sl)
@@ -91,7 +91,7 @@ func (s *Sup) planInterval() time.Duration {
 // whether it is still as good as it was then.
 func (s *Sup) speedRound(ctx context.Context, list []*slot, large bool) {
 	set := s.Settings()
-	largeBytes := largeTest(set, len(s.slots))
+	largeBytes := largeTest(set, len(s.all()))
 	mark := set.SpeedBytes * 9 / 10
 	for _, sl := range list {
 		if ctx.Err() != nil {
@@ -188,7 +188,7 @@ func (s *Sup) usedLocked() int64 {
 }
 
 // The usage log survives service restarts (it lives next to the status file).
-func (s *Sup) usageFile() string { return filepath.Join(s.dir, s.exit.Name+".usage") }
+func (s *Sup) usageFile() string { return filepath.Join(s.dir, s.name+".usage") }
 
 func (s *Sup) loadUsage() {
 	if s.dir == "" {

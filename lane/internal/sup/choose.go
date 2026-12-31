@@ -59,7 +59,7 @@ func (s *Sup) pick(set Settings, now time.Time) *slot {
 		return than == nil || !set.Ordered && s.value(sl, set) > s.value(than, set)
 	}
 	for _, sl := range s.slots {
-		if !sl.st.Up || sl.h == nil {
+		if !sl.st.Up || sl.h == nil || sl.trial || sl.gone {
 			continue
 		}
 		if s.st.Pinned == sl.c.Name {
@@ -93,7 +93,7 @@ func (s *Sup) choose() {
 	val := func(sl *slot) float64 { return s.value(sl, set) }
 	best := s.pick(set, now)
 	cur := s.active
-	curOK := cur != nil && cur.st.Up && cur.h != nil
+	curOK := cur != nil && cur.st.Up && cur.h != nil && !cur.gone
 	switch {
 	case best == nil:
 		say := !s.saidOut
@@ -109,7 +109,11 @@ func (s *Sup) choose() {
 	case curOK && !cur.shaky(now) && s.st.Pinned != best.c.Name && !set.Ordered && val(best) < val(cur)*set.Hysteresis:
 		s.mu.Unlock() // not enough better to be worth a switch
 		return
+	case curOK && !cur.shaky(now) && s.st.Pinned != best.c.Name && !s.mayMove(set, cur, best, now):
+		s.mu.Unlock()
+		return
 	}
+	voluntary := curOK && !cur.shaky(now) && s.st.Pinned != best.c.Name
 	s.saidOut = false
 	first := s.st.Since.IsZero()
 	s.mu.Unlock()
@@ -117,9 +121,16 @@ func (s *Sup) choose() {
 		s.logf("routing to %s failed: %v", best.c.Name, err)
 		return
 	}
+	if voluntary {
+		s.mu.Lock()
+		s.moves = append(s.moves, now)
+		s.mu.Unlock()
+	}
 	why := ""
 	if pinned == best.c.Name {
 		why = "pinned from the panel"
+	} else if cur != nil && cur.gone {
+		why = cur.c.Name + " is being removed"
 	} else if !curOK && cur != nil {
 		why = cur.c.Name + " is down"
 	} else if cur == nil {
@@ -135,6 +146,15 @@ func (s *Sup) choose() {
 		why = fmt.Sprintf("faster (%.1f vs %.1f Mbit/s)", best.st.DownMbps, scoreOrZero(cur))
 	}
 	s.logf("ACTIVE carrier: %s (%s) - %s", best.c.Name, best.h.Dev, why)
+}
+
+// mayMove reports whether a carrier that works may be left for a better one
+// now. A carrier that broke is always left at once, and one that works badly
+// does not have to be kept for MinStay when a good one is there. Called with mu held.
+func (s *Sup) mayMove(set Settings, cur, best *slot, now time.Time) bool {
+	s.moves = slices.DeleteFunc(s.moves, func(t time.Time) bool { return now.Sub(t) >= time.Hour })
+	rested := now.Sub(s.st.Since) >= set.MinStay || cur.st.Rating() != Good && best.st.Rating() == Good
+	return rested && (set.MaxMoves <= 0 || len(s.moves) < set.MaxMoves)
 }
 
 // latencyScore is higher for lower RTT and loss.
@@ -162,8 +182,8 @@ func linkOf(dev string) string {
 }
 
 func (s *Sup) activate(sl *slot) error {
-	if len(s.exit.Sources)+len(s.exit.Dests) > 0 {
-		if err := ops.PolicyRoute(s.table, sl.h.Dev, linkOf(sl.h.Dev), s.exit.Sources, s.exit.Dests); err != nil {
+	if e := s.cfg(); len(e.Sources)+len(e.Dests) > 0 {
+		if err := ops.PolicyRoute(s.table, sl.h.Dev, linkOf(sl.h.Dev), e.Sources, e.Dests); err != nil {
 			return err
 		}
 	}

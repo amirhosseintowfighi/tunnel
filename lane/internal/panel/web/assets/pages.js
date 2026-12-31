@@ -57,7 +57,7 @@ const Dash = {
         [t('forwarded'), `<span class="num">${ov.forwards.length}</span>`],
         [t('uptime'), dur(n.uptime)], [t('service_uptime'), dur(ov.service_uptime)],
         [t('bbr'), n.bbr ? t('on') : `<a class="tag warn" href="#/settings" data-sec="system">${t('off')}</a>`],
-        ...(ov.dns ? [['DNS', `<span class="ltr">${esc(ov.dns.record)} → ${esc(ov.dns.current || '…')}</span>${ov.dns.last_error ? ` <span class="tag bad" title="${esc(ov.dns.last_error)}">${t('failed')}</span>` : (ov.dns.down || []).length ? ` <span class="tag warn ltr">${t('h_down')}: ${ov.dns.down.map(esc).join(', ')}</span>` : ''}`]] : []),
+        ...(ov.dns ? [['DNS', V6.dns(ov.dns)]] : []), ...(ov.dns?.aaaa ? [['DNS (AAAA)', V6.dns(ov.dns.aaaa)]] : []),
         [t('kernel'), `<span class="ltr">${esc(n.kernel || '')}</span>`, 1], [t('cores'), `<span class="num">${n.cores || '?'}</span>`], [t('version'), `<span class="ltr">${esc(ov.version || '')}</span>`],
       ].map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}
     </dl></section>`;
@@ -311,7 +311,7 @@ function exitDrawer(name) {
         <div><button class="btn pri" id="ls">${t('save')}</button></div></div></section>`;
       if (tab === 'route') return `<section class="panel"><div class="body form">
         <p class="mute" style="margin:0">${t('routing_hint')}</p>
-        <div class="field"><label for="rs">${t('route_from')}</label><input type="text" id="rs" dir="ltr" value="${esc((e.sources || []).join(', '))}" placeholder="10.8.0.0/24"></div>
+        <div class="field"><label for="rs">${t('route_from')}</label><input type="text" id="rs" dir="ltr" value="${esc((e.sources || []).join(', '))}" placeholder="10.8.0.0/24, 2001:db8::/32"></div>
         <div class="field"><label for="rd">${t('route_to')}</label><input type="text" id="rd" dir="ltr" value="${esc((e.dests || []).join(', '))}"></div>
         <div><button class="btn pri" id="rsv">${t('save')}</button></div></div></section>`;
       return `<section class="panel"><div class="body form">
@@ -472,7 +472,7 @@ const Ports = {
         <td>${f.mode ? poolCell(f) : `<div class="via"><span class="swatch" style="background:${routeVar(f.via || f.exit)}"></span>${esc(exitLabel(e) || f.exit)}${f.via && f.via !== f.exit ? ` <span class="tag warn">${t('backup_via')}</span>` : ''}</div><div class="faint ltr" style="font-size:13.5px">${esc(f.peer || '')}${f.peer ? ':' + esc(f.to || f.ports) : ''}</div>`}</td>
         <td style="min-width:170px"><div class="num">↓ ${Rt(f.rx_bps)}${GAP}↑ ${Rt(f.tx_bps)}</div>
           ${quota ? `<div class="bar" style="margin:5px 0 3px"><i class="${pct > 90 ? 'bad' : pct > 70 ? 'warn' : ''}" style="width:${pct}%"></i></div><div class="faint num" style="font-size:13.5px">${Bt(used)} / ${p.quota_gb} GB</div>` : `<div class="faint" style="font-size:13.5px">${t('month')} <span class="num">${Bt(f.month.rx + f.month.tx)}</span></div>`}</td>
-        <td>${stTag}${ClientIP.tag(f)}${daysLeft !== null ? `<div class="faint" style="font-size:13.5px;margin-top:3px">${daysLeft > 0 ? t('days_left', daysLeft) : t('ended')}</div>` : ''}</td>
+        <td>${stTag}${V6.tag(f)}${ClientIP.tag(f)}${daysLeft !== null ? `<div class="faint" style="font-size:13.5px;margin-top:3px">${daysLeft > 0 ? t('days_left', daysLeft) : t('ended')}</div>` : ''}</td>
         <td class="end"><div style="display:inline-flex;gap:4px;flex-wrap:wrap">
           <button class="btn sm" data-plan="${f.id}">${icon('tag')}${t('plan')}</button>
           ${f.mode ? `<button class="btn sm ghost" data-pool="${f.id}" title="${t('pool')}">${icon('pool')}</button>` : ''}
@@ -512,6 +512,7 @@ function fwdModal(f) {
       ${ex.length > 1 ? `<div class="field"><label>${t('backups')}</label><div class="carriers" id="fb">${ex.map(e => `<label class="chip" style="cursor:pointer"><input type="checkbox" value="${esc(e.name)}" ${(cur.backups || []).includes(e.name) ? 'checked' : ''}> ${esc(exitLabel(e))}</label>`).join('')}</div><span class="hint">${t('backups_hint')}</span></div>` : ''}
       </div>
       <div id="kpool" ${cur.mode ? '' : 'hidden'}>${poolFields(cur)}</div>
+      ${V6.field(cur)}
       ${ClientIP.fields(cur)}
       <div class="field"><label for="fl">${t('note')}</label><input type="text" id="fl" maxlength="60" value="${esc(cur.label || '')}"></div>
       <div class="msg err" id="fm"></div>
@@ -522,14 +523,14 @@ function fwdModal(f) {
       if (b.parentElement.dataset.seg === 'kind') { $('#kone', m).hidden = b.dataset.v !== 'one'; $('#kpool', m).hidden = b.dataset.v !== 'pool'; }
     });
     bindPoolFields(m);
-    ClientIP.bind(m);
+    V6.bind(m); ClientIP.bind(m);
     $('#fc', m).onclick = closeOverlay;
     $('#frand', m).onclick = async () => { const proto = $('[data-seg=proto] [aria-pressed=true]', m).dataset.v; try { $('#fp', m).value = (await api('ports/random?proto=' + proto)).port; } catch (e) {} };
     $('#ff', m).onsubmit = async e => {
       e.preventDefault();
       const exit = $('#fe', m).value;
       const body = { id: f?.id || 0, ports: $('#fp', m).value.trim(), to: +$('#ft', m).value || 0, proto: $('[data-seg=proto] [aria-pressed=true]', m).dataset.v, exit, label: $('#fl', m).value.trim(),
-        backups: $$('#fb input:checked', m).map(i => i.value).filter(v => v !== exit), off: f?.off || false, ...ClientIP.read(m) };
+        backups: $$('#fb input:checked', m).map(i => i.value).filter(v => v !== exit), off: f?.off || false, ...V6.read(m), ...ClientIP.read(m) };
       if ($('[data-seg=kind] [aria-pressed=true]', m)?.dataset.v === 'pool') {
         Object.assign(body, readPoolFields(m));
         if (!body.members.length) { $('#fm', m).textContent = t('pool_need'); return; }
@@ -628,7 +629,7 @@ function planModal(f) {
       <div class="row2"><div class="field"><label for="pe">${t('expires')}</label><input type="date" id="pe" dir="ltr" value="${exp}"><span class="hint">${t('expires_hint')}</span></div>
         <div class="field"><label for="ps">${t('rate_mbit')}</label><input type="number" id="ps" min="0" step="any" dir="ltr" value="${p.rate_mbit || ''}"></div></div>
       <div class="row2"><div class="field"><label for="pn">${t('max_conns')}</label><input type="number" id="pn" min="0" dir="ltr" value="${p.max_conns || ''}"></div>
-        <div class="field"><label for="pi">${t('max_ips')}</label><input type="number" id="pi" min="0" dir="ltr" value="${p.max_ips || ''}"></div></div>
+        <div class="field"><label for="pi">${t('max_ips')}</label><input type="number" id="pi" min="0" dir="ltr" value="${p.max_ips || ''}"></div></div>${f.listen ? `<div class="hint">${t('v6_ips')}</div>` : ''}
       <label style="display:flex;gap:10px;align-items:center"><input type="checkbox" id="pp" ${p.paused ? 'checked' : ''}> ${t('paused_l')}</label>
       ${f.plan ? `<label style="display:flex;gap:10px;align-items:center"><input type="checkbox" id="pnew"> ${t('new_period')}</label>` : ''}
       ${f.plan ? `<div class="panel body" style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap"><div class="field" style="width:120px"><label for="rd">${t('renew_days')}</label><input type="number" id="rd" min="0" value="30" dir="ltr"></div>

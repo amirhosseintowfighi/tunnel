@@ -83,6 +83,7 @@ func realWants(fs []config.Forward) map[string]realip.Request {
 		for _, e := range exitsOf(f) {
 			q := out[e]
 			q.Want = true
+			q.Six = q.Six || f.V6()
 			if f.ClientIP == "proxy_v2" {
 				q.Proxy = append(q.Proxy, forward.DestPorts(f, e)...)
 				slices.Sort(q.Proxy)
@@ -122,6 +123,13 @@ func (m *Manager) realReady(f config.Forward, exit, peer string) (bool, string) 
 		}
 	}
 	return true, ""
+}
+
+// realReady6 is realReady for the clients with IPv6 of a port that is ready.
+func (m *Manager) realReady6(exit, peer string) bool {
+	m.real.mu.Lock()
+	defer m.real.mu.Unlock()
+	return m.real.st[realKey(exit, peer)].ans.Six
 }
 
 func noHeader(port string) string { return "gives no PROXY header on its port " + port }

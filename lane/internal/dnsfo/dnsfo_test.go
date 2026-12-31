@@ -156,3 +156,55 @@ func must(t *testing.T, err error) {
 		t.Fatal(err)
 	}
 }
+
+// The AAAA record follows the health of the IPv6 addresses, the A record that of the others.
+func TestAAAA(t *testing.T) {
+	fake := newFakeCF()
+	srv := httptest.NewServer(fake.handler())
+	defer srv.Close()
+	old := cloudflare.BaseURL
+	cloudflare.BaseURL = srv.URL
+	defer func() { cloudflare.BaseURL = old }()
+	var mu sync.Mutex
+	down := map[string]bool{}
+	health := func(_ context.Context, target string, _ int, _ time.Duration) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return !down[target]
+	}
+	rec := func(typ string) string {
+		fake.mu.Lock()
+		defer fake.mu.Unlock()
+		if r := fake.records[typ+"|t.example.com"]; r != nil {
+			return r.Content
+		}
+		return ""
+	}
+	want := func(m *Manager, a, aaaa string, changes int) {
+		t.Helper()
+		m.Reconcile(context.Background())
+		st := m.Status()
+		if rec("A") != a || rec("AAAA") != aaaa || st.AAAA == nil || st.AAAA.Changes != changes {
+			t.Errorf("A %q, AAAA %q, status %+v %+v; want %q %q", rec("A"), rec("AAAA"), st, st.AAAA, a, aaaa)
+		}
+	}
+	c := config.CloudflareDNS{Token: "tok", Zone: "example.com", Record: "t.example.com",
+		Targets: []string{"1.1.1.1", "2001:DB8:0::1", "2.2.2.2"}, Targets6: []string{"2001:db8::2"}}
+	m := New(c, health)
+	want(m, "1.1.1.1", "2001:db8::1", 1)
+	want(m, "1.1.1.1", "2001:db8::1", 1) // the same address in another spelling is no change
+	down["2001:db8::1"] = true
+	want(m, "1.1.1.1", "2001:db8::2", 2)
+	down["2001:db8::2"], down["1.1.1.1"] = true, true
+	want(m, "2.2.2.2", "2001:db8::2", 2) // no healthy one: left as it is, and IPv4 goes on
+	if st := m.Status(); st.LastError != "" || st.AAAA.LastError == "" {
+		t.Errorf("%+v %+v", st, st.AAAA)
+	}
+	c.Type = "AAAA"
+	c.Targets, c.Targets6 = []string{"2001:db8::9"}, nil
+	m = New(c, health)
+	must(t, m.Reconcile(context.Background()))
+	if rec("AAAA") != "2001:db8::9" || rec("A") != "2.2.2.2" || m.Status().AAAA != nil {
+		t.Error(rec("A"), rec("AAAA"))
+	}
+}

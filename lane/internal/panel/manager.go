@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -73,7 +74,10 @@ type Manager struct {
 	dataDir   string
 	pool      pools
 	poolView  map[int][]MemberView
+	six       sixLinks
 	real      realIPs
+	sixWhy    map[int]string // ports that clients with IPv6 cannot use now
+	sixNote   map[int]string // ports with IPv6 whose service does not listen on it
 	realWhy   map[int]string // ports whose exit does not see the clients' addresses now
 	docs      doctors
 	trial     trials
@@ -95,6 +99,7 @@ func NewManagerIn(path, statusDir, dataDir string, f *config.File, logf func(str
 		Sys: sysinfo.NewSampler(ops.DefaultIface), Note: notify.New(host, logf), Jobs: NewJobs(), start: time.Now(),
 		Bench: bench.New(filepath.Join(dataDir, "bench.gob.gz")), benchAt: map[bench.Key][2]time.Time{},
 		lv: map[string]*live{}, fwdClosed: map[int]string{}, fwdRoute: map[int]forward.Route{}, dataDir: dataDir}
+	m.six = newSixLinks()
 	m.real = realIPs{st: map[string]realState{}, busy: map[string]bool{}, call: callExit}
 	m.configureNotify()
 	return m
@@ -147,7 +152,8 @@ func (m *Manager) Start(ctx context.Context) {
 	go m.loop(ctx)
 	go m.poolLoop(ctx)
 	go m.realLoop(ctx)
-	if d := m.f.Client.DNS; d != nil && d.Token != "" && d.Zone != "" && d.Record != "" && len(d.Targets) > 0 {
+	go m.sixLoop(ctx)
+	if d := m.f.Client.DNS; d != nil && d.Token != "" && d.Zone != "" && d.Record != "" && len(d.Targets)+len(d.Targets6) > 0 {
 		dns := dnsfo.New(*d, m.targetUp)
 		m.mu.Lock()
 		m.dns = dns
@@ -190,7 +196,8 @@ func (m *Manager) targetUp(ctx context.Context, target string, port int, timeout
 	if m.isSelf(target) {
 		for _, f := range m.Client().Forwards {
 			rs, err := forward.ParsePorts(f.Ports)
-			if err != nil || f.Proto == "udp" || !inRanges(rs, port) {
+			v6 := strings.Contains(target, ":")
+			if err != nil || f.Proto == "udp" || !inRanges(rs, port) || v6 && !f.V6() || !v6 && !f.V4() {
 				continue
 			}
 			// an exit that is changing carriers gets the usual timeout
@@ -198,7 +205,7 @@ func (m *Manager) targetUp(ctx context.Context, target string, port int, timeout
 				m.lmu.Lock()
 				rt, closed := m.fwdRoute[f.ID], m.fwdClosed[f.ID]
 				m.lmu.Unlock()
-				if closed == "" && (rt.Peer != "" || len(rt.Targets) > 0) {
+				if closed == "" && rt.Open(v6) {
 					return true
 				}
 				if closed != "" || time.Now().After(end) || ctx.Err() != nil {

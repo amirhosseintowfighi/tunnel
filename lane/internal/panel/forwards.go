@@ -133,15 +133,19 @@ func (m *Manager) UpdateForward(f config.Forward) error {
 	return m.applyForwards()
 }
 
-// normClientIP accepts the default under its own name too.
+// normClientIP accepts the defaults under their own names too.
 func normClientIP(f *config.Forward) {
 	if f.ClientIP == "tunnel" {
 		f.ClientIP = ""
 	}
+	if f.Listen == "ipv4" {
+		f.Listen = ""
+	}
 	for i, s := range f.AllowFrom {
 		s = strings.TrimSpace(s)
-		if a, err := netip.ParseAddr(s); err == nil && a.Is4() {
-			s += "/32"
+		if a, err := netip.ParseAddr(s); err == nil && a.Zone() == "" {
+			a = a.Unmap()
+			s = netip.PrefixFrom(a, a.BitLen()).String()
 		}
 		f.AllowFrom[i] = s
 	}
@@ -292,14 +296,17 @@ func (m *Manager) routes() map[int]forward.Route {
 	out := map[int]forward.Route{}
 	peers, rtt := m.exitPeers()
 	views, whys := map[int][]MemberView{}, map[int]string{}
+	whys6, notes6 := map[int]string{}, map[int]string{}
 	defer func() {
 		m.lmu.Lock()
 		m.poolView, m.realWhy = views, whys
+		m.sixWhy, m.sixNote = whys6, notes6
 		m.lmu.Unlock()
 	}()
 	for _, f := range m.Client().Forwards {
 		if f.Mode != "" && len(f.Members) > 0 {
 			out[f.ID], views[f.ID] = m.poolRoute(f, peers, rtt)
+			whys6[f.ID], notes6[f.ID] = m.poolSix(f, out[f.ID], peers)
 			for _, mb := range views[f.ID] {
 				if mb.HidesIP != "" {
 					whys[f.ID] = mb.HidesIP
@@ -321,6 +328,12 @@ func (m *Manager) routes() map[int]forward.Route {
 				r = forward.Route{Exit: n, Peer: p}
 				if real {
 					r.Real, why = []string{p}, ""
+				}
+				if r.Peer6, whys6[f.ID] = m.peer6(f, n, p); r.Peer6 != "" {
+					if real && m.realReady6(n, p) {
+						r.Real6 = []string{r.Peer6}
+					}
+					notes6[f.ID] = strings.Join(m.sixDeaf(f, n, p), ", ")
 				}
 				break
 			}

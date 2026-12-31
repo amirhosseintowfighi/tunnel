@@ -32,6 +32,10 @@ type ForwardView struct {
 	// HidesIP: the port asks for the clients' own addresses but the exit does
 	// not see them now, and why.
 	HidesIP string `json:"hides_ip,omitempty"`
+	// V6Why: the port listens on IPv6 but cannot serve those clients now, and
+	// why. V6Deaf: they are sent on, but nothing on the exit listens on IPv6 there.
+	V6Why  string `json:"v6_why,omitempty"`
+	V6Deaf string `json:"v6_deaf,omitempty"`
 }
 
 type RT struct {
@@ -70,6 +74,7 @@ func (m *Manager) Forwards() []ForwardView {
 	now := time.Now()
 	m.lmu.Lock()
 	rt, cl, pv, why := m.fwdRoute, m.fwdClosed, m.poolView, m.realWhy
+	why6, note6 := m.sixWhy, m.sixNote
 	m.lmu.Unlock()
 	var out []ForwardView
 	for _, f := range m.Client().Forwards {
@@ -77,6 +82,12 @@ func (m *Manager) Forwards() []ForwardView {
 		key := fmt.Sprintf("port.%d", f.ID)
 		v := ForwardView{Forward: f, Key: f.Proto + "/" + f.Ports, Via: rt[f.ID].Exit, Peer: rt[f.ID].Peer, Closed: cl[f.ID],
 			Rx: u.Rx, Tx: u.Tx, Since: u.Since, Period: RT{u.PRx, u.PTx}, Pool: pv[f.ID], HidesIP: why[f.ID]}
+		if f.V6() {
+			v.V6Why, v.V6Deaf = why6[f.ID], note6[f.ID]
+			if err := m.Fwd.V6Error(); err != nil {
+				v.V6Why = "rules: " + err.Error()
+			}
+		}
 		v.Today, v.Month, v.LastMonth = m.periods(key, now)
 		if f.Plan != nil {
 			v.PeriodFrom, v.PeriodEnd = f.Plan.PeriodFrom, forward.PeriodEnd(f.Plan)

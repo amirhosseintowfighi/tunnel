@@ -12,8 +12,11 @@ package dnsfo
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
+	"net/netip"
+	"slices"
 	"sync"
 	"time"
 
@@ -34,7 +37,8 @@ type Status struct {
 	Down      []string  `json:"down"`    // targets that failed the last check
 	LastRun   time.Time `json:"last_run"`
 	LastError string    `json:"last_error,omitempty"`
-	Changes   int       `json:"changes"` // times the record has been repointed
+	Changes   int       `json:"changes"`        // times the record has been repointed
+	AAAA      *Status   `json:"aaaa,omitempty"` // the record of the same name for IPv6
 }
 
 // Manager runs the failover loop.
@@ -43,6 +47,8 @@ type Manager struct {
 	cf     *cloudflare.Client
 	zoneID string
 	health HealthFunc
+
+	six *Manager // the AAAA record next to an A record
 
 	mu sync.Mutex
 	st Status
@@ -53,12 +59,39 @@ func New(cfg config.CloudflareDNS, health HealthFunc) *Manager {
 	if health == nil {
 		health = TCPHealth
 	}
-	return &Manager{
-		cfg:    cfg,
+	m := &Manager{
 		cf:     cloudflare.New(cfg.Token),
 		health: health,
 		st:     Status{Enabled: true, Record: cfg.Record},
 	}
+	four, six := split(cfg)
+	if len(six) > 0 && len(four) > 0 {
+		c6 := cfg
+		c6.Type, c6.Targets, c6.Targets6 = "AAAA", six, nil
+		m.six = New(c6, health)
+	} else if len(six) > 0 {
+		cfg.Type, four = "AAAA", six
+	}
+	cfg.Targets, cfg.Targets6 = four, nil
+	m.cfg = cfg
+	return m
+}
+
+// split sorts the targets by the record they belong to: an IPv6 address among
+// the others can only be meant for an AAAA record.
+func split(cfg config.CloudflareDNS) (four, six []string) {
+	for _, t := range append(slices.Clone(cfg.Targets), cfg.Targets6...) {
+		a, err := netip.ParseAddr(t)
+		if err == nil {
+			t = a.Unmap().String() // as Cloudflare writes it, to compare with
+		}
+		if cfg.Type == "AAAA" || err == nil && a.Unmap().Is6() {
+			six = append(six, t)
+		} else {
+			four = append(four, t)
+		}
+	}
+	return four, six
 }
 
 // TCPHealth reports whether target accepts a TCP connection on port.
@@ -76,7 +109,12 @@ func TCPHealth(ctx context.Context, target string, port int, timeout time.Durati
 func (m *Manager) Status() Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.st
+	st := m.st
+	if m.six != nil {
+		s6 := m.six.Status()
+		st.AAAA = &s6
+	}
+	return st
 }
 
 // Run reconciles on a ticker until ctx ends.
@@ -102,8 +140,24 @@ func (m *Manager) Run(ctx context.Context, lg func(string, ...any)) {
 }
 
 // Reconcile runs one health check + repoint cycle. It is the unit the loop
-// calls and the tests drive directly.
+// calls and the tests drive directly. The records of IPv4 and IPv6 follow the
+// health of their own targets: a server may be reachable by one only.
 func (m *Manager) Reconcile(ctx context.Context) error {
+	if m.six == nil {
+		return m.reconcile(ctx)
+	}
+	var err6 error
+	done := make(chan struct{})
+	go func() { defer close(done); err6 = m.six.reconcile(ctx) }()
+	err := m.reconcile(ctx)
+	<-done
+	if err6 != nil {
+		err6 = fmt.Errorf("AAAA: %w", err6)
+	}
+	return errors.Join(err, err6)
+}
+
+func (m *Manager) reconcile(ctx context.Context) error {
 	cfg := m.cfg
 	port := cfg.CheckPort
 	if port == 0 {

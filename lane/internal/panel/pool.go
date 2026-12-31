@@ -17,6 +17,7 @@ import (
 	"lane/internal/config"
 	"lane/internal/forward"
 	"lane/internal/notify"
+	"lane/internal/six"
 )
 
 // Pools: one port of this server served by several exits. The kernel spreads
@@ -232,9 +233,13 @@ func (m *Manager) poolRoute(f config.Forward, peers map[string]string, rtt map[s
 	}
 	for _, i := range cand {
 		mb := f.Members[i]
-		route.Targets = append(route.Targets, forward.Target{Exit: mb.Exit, Peer: peers[mb.Exit], Port: mb.Port, Weight: weight(mb)})
+		p6, _ := m.peer6(f, mb.Exit, peers[mb.Exit])
+		route.Targets = append(route.Targets, forward.Target{Exit: mb.Exit, Peer: peers[mb.Exit], Peer6: p6, Port: mb.Port, Weight: weight(mb)})
 		if f.ClientIP != "" && views[i].HidesIP == "" {
 			route.Real = append(route.Real, peers[mb.Exit])
+			if p6 != "" && m.realReady6(mb.Exit, peers[mb.Exit]) {
+				route.Real6 = append(route.Real6, p6)
+			}
 		}
 		views[i].Share = float64(weight(mb)) / float64(total)
 		if views[i].State == "ready" || views[i].State == "standby" || views[i].State == "full" {
@@ -421,7 +426,7 @@ func (m *Manager) countConns(pools []config.Forward) {
 		for _, mb := range f.Members {
 			n := 0
 			if p := peers[mb.Exit]; p != "" {
-				n = pc[f.ID][p]
+				n = pc[f.ID][p] + pc[f.ID][six.Addr(p)]
 			}
 			st.conns[mb.Exit] = n
 			switch {
@@ -449,9 +454,9 @@ func (m *Manager) poolsChanged() bool {
 
 func routeSig(r forward.Route) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s|%s|%v|%v|", r.Exit, r.Peer, r.Sticky, r.Real)
+	fmt.Fprintf(&b, "%s|%s|%v|%v|%s|%v|", r.Exit, r.Peer, r.Sticky, r.Real, r.Peer6, r.Real6)
 	for _, t := range r.Targets {
-		fmt.Fprintf(&b, "%s,%s,%d,%d;", t.Exit, t.Peer, t.Port, t.Weight)
+		fmt.Fprintf(&b, "%s,%s,%s,%d,%d;", t.Exit, t.Peer, t.Peer6, t.Port, t.Weight)
 	}
 	return b.String()
 }

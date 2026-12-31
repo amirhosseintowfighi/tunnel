@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"lane/internal/config"
+	"lane/internal/six"
 	"lane/internal/sup"
 )
 
@@ -401,7 +402,7 @@ func (s *Server) routes(api *http.ServeMux) {
 			"alerts":   alertCount(s.alerts(caller(r).Role == "admin", exits, fwds, time.Now())),
 			"settings": s.settingsView(), "events": m.Note.Recent(), "now": time.Now().Unix(),
 			"user": caller(r).Name, "role": caller(r).Role, "lang": or(p.Lang, "fa"), "service_uptime": int64(time.Since(m.start).Seconds()),
-			"terminal": s.terminalOn(), "dns": m.dnsView(),
+			"terminal": s.terminalOn(), "dns": m.dnsView(), "has_v6": six.Outside(),
 			"cpu_hour": cpu, "rtt_hour": rtt, "nic_today": m.sum("nic", time.Now(), time.Now()),
 			"nic_month": m.sum("nic", monthStart(time.Now()), time.Now()),
 		})

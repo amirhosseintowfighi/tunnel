@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## v1.4.0
+
+After the update run `sudo fastlane service` once for the new systemd unit; it cuts the tunnels for some seconds.
 
 ### Added
 - **Tunnel map** in the panel (Overview, *Full map*): each exit with all of its tunnels, their ping and speed, and the one

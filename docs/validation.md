@@ -294,6 +294,9 @@ e0658e47bd8a261d30568b6bbdb13fb42fae2c36040d81a7bf6ff97ca1d98269  fastlane-v1.3.
 اولین اجرای گیت‌هاب: amd64 سبز، و `test/install.sh` روی arm64 هم ۷۵ از ۷۵. دو خطا داشت که هر دو در تست‌ها بود و رفع شد: `e2e_ops.sh` با دو `curl` هم‌زمان
 فایل کوکی را خراب می‌کرد، و shellcheck نسخهٔ گیت‌هاب از دو تابع هم‌نام ایراد می‌گرفت.
 
+بعد از رفع، [اجرای 52903934314](https://github.com/amirhosseintowfighi/tunnel/actions/runs/52903934314) روی amd64 و arm64 کامل سبز شد: ۱۵ از ۱۵ e2e و ۷۵ از ۷۵ نصب.
+وقتی ریلیز v1.4.0 دستی و خالی ساخته شد، مرحلهٔ `hold` برای اولین بار روی گیت‌هاب اجرا شد: ریلیز خالی pre-release شد و latest روی v1.3.0 ماند.
+
 **اجرا نشد:** تعمیر با `apt` و `modprobe` واقعی (فقط با فرمان ساختگی)؛ حامل‌های کرنلی و VM در این بخش
 (کدشان عوض نشد)؛ پیشنهاد حامل با داده‌ی واقعی ایران. بازتولید:
 `cd lane && go test -race ./cmd/fastlane ./internal/{bench,health,ops,carrier,panel} && sudo test/install.sh BUNDLE && sudo test/run.sh streams`

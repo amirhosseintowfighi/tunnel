@@ -127,13 +127,13 @@ printf '127.0.0.1:2255\npanel-pass-1\n' | fastlane panel-passwd > "$T/out" 2>&1;
 api(){ curl -sk --max-time 60 -b "$T/jar" -c "$T/jar" -H 'X-FastLane: 1' -H 'Content-Type: application/json' "$@"; }
 U=https://127.0.0.1:2255/api
 api -d '{"user":"admin","pass":"panel-pass-1"}' $U/login > "$T/out"; api $U/overview | grep -q '"exits"'; ok $? "signed in"
-broken(){ nft delete table ip fastlane_entry; sysctl -qw net.ipv4.ip_forward=0; chmod 644 $C; systemctl disable -q fastlane; }
-whole(){ nft list table ip fastlane_entry > /dev/null 2>&1 && [ "$(cat /proc/sys/net/ipv4/ip_forward)" = 1 ] && [ "$(stat -c %a $C)" = 600 ] && systemctl is-enabled -q fastlane; }
-whole; ok $? "whole to begin with"; broken; is "$(api "$U/health?fresh=1" | python3 -c 'import json,sys; print(*sorted(r["id"] for r in json.load(sys.stdin)["repairs"]))')" "enable forwarding nat perms" "the panel, in its confinement, sees the same"
+broken_entry(){ nft delete table ip fastlane_entry; sysctl -qw net.ipv4.ip_forward=0; chmod 644 $C; systemctl disable -q fastlane; }
+whole_entry(){ nft list table ip fastlane_entry > /dev/null 2>&1 && [ "$(cat /proc/sys/net/ipv4/ip_forward)" = 1 ] && [ "$(stat -c %a $C)" = 600 ] && systemctl is-enabled -q fastlane; }
+whole_entry; ok $? "whole to begin with"; broken_entry; is "$(api "$U/health?fresh=1" | python3 -c 'import json,sys; print(*sorted(r["id"] for r in json.load(sys.stdin)["repairs"]))')" "enable forwarding nat perms" "the panel, in its confinement, sees the same"
 api -d '{"repairs":["nat"]}' $U/health/repair | grep -q error; ok $? "it asks for a confirmation"
 api -d '{"repairs":["nat; touch /x"],"accept":true}' $U/health/repair | grep -q error; ok $? "and takes known names only"
 api -d '{"repairs":["enable","forwarding","nat","perms"],"accept":true}' $U/health/repair > "$T/out"
-for _ in $(seq 30); do sleep 1; api $U/health/log | grep -q 'END ok' && break; done; whole; ok $? "repaired from the panel $(head -c 200 "$T/out")"; api $U/health/log | head -c 900; echo
+for _ in $(seq 30); do sleep 1; api $U/health/log | grep -q 'END ok' && break; done; whole_entry; ok $? "repaired from the panel $(head -c 200 "$T/out")"; api $U/health/log | head -c 900; echo
 grep -q 'BEGIN by panel:admin' /var/lib/fastlane/repair.log; ok $? "the log says who"
 systemctl stop fastlane; rm -r /etc/fastlane; mv "$T/exit" /etc/fastlane; systemctl start fastlane; stable "$V"; ok $? "the exit runs again"
 

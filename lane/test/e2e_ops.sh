@@ -37,11 +37,11 @@ rm -f /var/lib/fastlane/metrics.gob.gz /var/lib/fastlane/forwards.json
 ip netns exec lcli "$BIN" run -c $T/entry.json > $T/entry.log 2>&1 &
 sleep 2
 U=https://10.0.1.2:2244
-C="ip netns exec lcli curl -sk --max-time 100 -c $T/jar -b $T/jar"
+C="ip netns exec lcli curl -sk --max-time 100 -b $T/jar" # only the login writes the jar: requests at the same time would lose the cookie
 P(){ $C -H 'X-FastLane: 1' -d "$2" $U/api/$1; }
 J(){ python3 -c "import json,sys;d=json.load(sys.stdin);print($1)"; }
 active(){ $C $U/api/overview | J "d['exits'][0]['active']"; }
-P login '{"user":"admin","pass":"secret123"}' > /dev/null
+C="$C -c $T/jar" P login '{"user":"admin","pass":"secret123"}' > /dev/null
 
 echo "### probe before adding"
 ID=$(P probe "{\"invite\":\"$INV\"}" | J "d['id']")

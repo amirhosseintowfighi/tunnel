@@ -3,7 +3,7 @@
 # fastlane-spoof (forged-source UDP). Exit wizard -> run -> entry wizard -> run
 # -> both carriers come up -> user TCP rides the active one.
 set -u
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit
 BIN=${BIN:-$PWD/bin/fastlane}; T=$(mktemp -d)
 cleanup(){ pkill -x fastlane 2>/dev/null; for n in rcli rmid rsrv; do ip netns del $n 2>/dev/null; done; rm -rf /run/fastlane; }
 cleanup; trap cleanup EXIT
@@ -45,23 +45,29 @@ json.dump(d,open(sys.argv[1],'w'),indent=2)
 PY
 ip netns exec rcli sysctl -qw net.ipv4.conf.all.rp_filter=0
 ip netns exec rcli $BIN run -c $T/entry.json > $T/entry.log 2>&1 &
+up(){ python3 -c "import json;print(' '.join(c['name'] for c in json.load(open('/run/fastlane/de.json'))['carriers'] if c.get('up')))" 2>/dev/null; }
 for i in $(seq 1 60); do grep -q 'ACTIVE carrier' $T/entry.log && break; sleep 1; done
+# the second one can need a moment longer than the first
+for i in $(seq 1 60); do UP=$(up); case "$UP" in *fastlane-raw*fastlane-spoof*|*fastlane-spoof*fastlane-raw*) break;; esac; sleep 1; done
 echo "  carriers that came up:"
 strip < $T/entry.log | grep -E 'is up|did not come up' | sed 's/^/    /'
 
 echo "### 3. both raw carriers up?"
-UP=$(python3 -c "import json;print(' '.join(c['name'] for c in json.load(open('/run/fastlane/de.json'))['carriers'] if c.get('up')))" 2>/dev/null)
 echo "  up: $UP"
 rc=0
 for n in fastlane-raw fastlane-spoof; do case " $UP " in *" $n "*) echo "  $n: UP";; *) echo "  $n: DOWN"; rc=1;; esac; done
 
 echo "### 4. user TCP through the active carrier"
 ip -n rcli addr add 10.8.0.5/32 dev lo; ip -n rsrv addr add 203.0.113.9/32 dev lo
-ip netns exec rsrv iperf3 -s -1 -B 203.0.113.9 >/dev/null 2>&1 &
-sleep 0.5
-ip netns exec rcli iperf3 -c 203.0.113.9 -B 10.8.0.5 -t 3 -J 2>/dev/null | python3 -c "import json,sys
-try: print('  OK, %.0f Mbit/s' % (json.load(sys.stdin)['end']['sum_received']['bits_per_second']/1e6))
-except Exception: print('  FAIL'); exit(1)" || rc=1
+# The first speed test may move the traffic to the faster carrier, and that ends
+# open connections (each carrier has its own address): measure after it.
+for i in $(seq 1 30); do python3 -c "import json;exit(any(not c.get('down_mbps') or not c.get('up_mbps') for c in json.load(open('/run/fastlane/de.json'))['carriers']))" 2>/dev/null && break; sleep 1; done
+sleep 1; ip netns exec rsrv iperf3 -s -1 -B 203.0.113.9 >/dev/null 2>&1 &
+sleep 1.5
+ip netns exec rcli timeout 20 iperf3 -c 203.0.113.9 -B 10.8.0.5 -t 3 -J 2>/dev/null | python3 -c "import json,sys
+try: v=json.load(sys.stdin)['end']['sum_received']['bits_per_second']/1e6
+except Exception: v=0
+print('  OK, %.0f Mbit/s' % v if v>5 else '  FAIL: %.1f Mbit/s' % v); exit(v<=5)" || rc=1
 
 [ $rc = 0 ] && echo "PASS" || echo "FAIL"
 exit $rc

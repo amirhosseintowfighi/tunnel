@@ -6,10 +6,10 @@
 package forward
 
 import (
-	"bufio"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -23,7 +23,9 @@ import (
 	"lane/internal/fsafe"
 
 	"lane/internal/config"
+	"lane/internal/ct"
 	"lane/internal/realip"
+	"lane/internal/six"
 )
 
 const Table = "fastlane_fwd"
@@ -57,10 +59,19 @@ type Engine struct {
 	Usage map[int]*Usage
 	seen  map[int]map[string]int64 // forward -> client ip -> last time a connection was open
 	run   func(script string) error
+	kind  string // family of the table that is loaded
+	errV6 error  // why the ports work for IPv4 only
+}
+
+// V6Error says why the rules for IPv6 did not load (nil = they did, or no port needs them).
+func (e *Engine) V6Error() error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.errV6
 }
 
 func New(path string) *Engine {
-	e := &Engine{path: path, last: map[string]int64{}, Usage: map[int]*Usage{}, seen: map[int]map[string]int64{}, run: nftScript}
+	e := &Engine{path: path, last: map[string]int64{}, Usage: map[int]*Usage{}, seen: map[int]map[string]int64{}, run: nftScript, kind: "ip"}
 	if b, err := os.ReadFile(path); err == nil {
 		json.Unmarshal(b, &e.Usage)
 	}
@@ -250,13 +261,21 @@ func Validate(f config.Forward, reserved []int) error {
 	default:
 		return errors.New("client address must be empty (hidden), preserve or proxy_v2")
 	}
+	switch f.Listen {
+	case "", "dual", "ipv6":
+	default:
+		return errors.New("listen must be empty (IPv4), dual or ipv6")
+	}
 	if len(f.AllowFrom) > 64 {
 		return errors.New("64 allowed networks at most")
 	}
 	for i, s := range f.AllowFrom {
 		p, err := netip.ParsePrefix(s)
-		if err != nil || !p.Addr().Is4() || p != p.Masked() {
-			return fmt.Errorf("bad allowed network %.60q (use 203.0.113.0/24)", s)
+		if err != nil || p.Addr().Is4In6() || p != p.Masked() {
+			return fmt.Errorf("bad allowed network %.60q (use 203.0.113.0/24 or 2001:db8::/32)", s)
+		}
+		if p.Addr().Is4() && !f.V4() || p.Addr().Is6() && !f.V6() {
+			return fmt.Errorf("allowed network %s: the port does not listen on that kind of address", s)
 		}
 		for _, o := range f.AllowFrom[:i] { // nft refuses a set with overlaps
 			if netip.MustParsePrefix(o).Overlaps(p) {
@@ -368,18 +387,60 @@ type Route struct {
 	// Real holds the tunnel addresses above whose exit takes the clients' own
 	// addresses now; towards the others they stay hidden (see config.Forward.ClientIP).
 	Real []string
+	// Peer6 and Real6 are the same for clients with IPv6. Peer6 "" = none can
+	// be served now, whatever Peer is.
+	Peer6 string
+	Real6 []string
 }
+
+// v6 is the route as clients with IPv6 see it: only the places they can reach.
+func (rt Route) v6() Route {
+	r := Route{Exit: rt.Exit, Peer: rt.Peer6, Sticky: rt.Sticky, Real: rt.Real6}
+	for _, t := range rt.Targets {
+		if t.Peer6 != "" {
+			t.Peer = t.Peer6
+			r.Targets = append(r.Targets, t)
+		}
+	}
+	return r
+}
+
+// Open says whether clients of that family are sent somewhere.
+func (rt Route) Open(v6 bool) bool {
+	if v6 {
+		rt = rt.v6()
+	}
+	return !rt.none()
+}
+
+func (rt Route) none() bool { return rt.Peer == "" && len(rt.Targets) == 0 }
 
 // Target is one place a pool sends connections.
 type Target struct {
 	Exit   string `json:"exit"`
 	Peer   string `json:"peer"`
+	Peer6  string `json:"peer6,omitempty"`
 	Port   int    `json:"port,omitempty"` // 0 = the port the client used
 	Weight int    `json:"weight"`
 }
 
+// family is what differs between the rules for IPv4 and IPv6.
+type family struct {
+	nfproto, ip, addrType string
+	set                   string // prefix of the name of the set of client addresses
+	client                string // what counts as one client
+	private               string // sources that are never passed on as a client's own
+}
+
+// A subscriber with IPv6 gets a whole /64 and changes address in it every day,
+// so that is what counts as one.
+var (
+	v4 = family{"meta nfproto ipv4 ", "ip", "ipv4_addr", "ips_", "ip saddr", realip.Private}
+	v6 = family{"meta nfproto ipv6 ", "ip6", "ipv6_addr", "ips6_", "ip6 saddr and ffff:ffff:ffff:ffff::", six.Private}
+)
+
 // dnatExpr builds the "dnat ..." statement of a route.
-func dnatExpr(rt Route, to int) string {
+func (fam family) dnatExpr(rt Route, to int) string {
 	ts := rt.Targets
 	if len(ts) <= 1 {
 		peer, port := rt.Peer, to
@@ -390,9 +451,9 @@ func dnatExpr(rt Route, to int) string {
 			}
 		}
 		if port > 0 {
-			return fmt.Sprintf("dnat to %s:%d", peer, port)
+			return fmt.Sprintf("dnat %s to %s", fam.ip, net.JoinHostPort(peer, strconv.Itoa(port)))
 		}
-		return "dnat to " + peer
+		return fmt.Sprintf("dnat %s to %s", fam.ip, peer)
 	}
 	withPort := to > 0
 	for _, t := range ts {
@@ -421,18 +482,27 @@ func dnatExpr(rt Route, to int) string {
 	}
 	sel := fmt.Sprintf("numgen random mod %d", total)
 	if rt.Sticky {
-		sel = fmt.Sprintf("jhash ip saddr mod %d seed 0x464c", total)
+		sel = fmt.Sprintf("jhash %s saddr mod %d seed 0x464c", fam.ip, total)
 	}
-	if withPort {
-		return fmt.Sprintf("dnat ip to %s map { %s }", sel, strings.Join(elems, ", "))
+	return fmt.Sprintf("dnat %s to %s map { %s }", fam.ip, sel, strings.Join(elems, ", "))
+}
+
+// tableOf is the kind of table that these forwards need: the one for both
+// families only if a port listens on IPv6, so that nothing changes for the rest.
+func tableOf(fs []config.Forward) string {
+	for _, f := range fs {
+		if f.V6() {
+			return "inet"
+		}
 	}
-	return fmt.Sprintf("dnat to %s map { %s }", sel, strings.Join(elems, ", "))
+	return "ip"
 }
 
 // Render builds the nftables ruleset. closed gives each forward's state.
 func Render(fs []config.Forward, routes map[int]Route, closed map[int]string) string {
 	var b strings.Builder
-	b.WriteString("table ip " + Table + " {\n")
+	kind := tableOf(fs)
+	b.WriteString("table " + kind + " " + Table + " {\n")
 	var pre, filt, nat []string
 	for _, f := range fs {
 		rs, err := ParsePorts(f.Ports)
@@ -444,41 +514,77 @@ func Render(fs []config.Forward, routes map[int]Route, closed map[int]string) st
 		if f.ClientIP != "" {
 			mark = fmt.Sprintf("0x%08x", realip.Mark|id)
 		}
+		// Traffic, speed and connections are counted once for both families.
 		fmt.Fprintf(&b, " counter up_%d {}\n counter down_%d {}\n", id, id)
+		type side struct {
+			family
+			rt   Route
+			only string // limits a rule to this family, where the table has both
+		}
+		var sides []side
+		if f.V4() {
+			sides = append(sides, side{v4, routes[id], ""})
+		}
+		if f.V6() {
+			sides = append(sides, side{v6, routes[id].v6(), ""})
+		}
+		if kind == "inet" {
+			for i := range sides {
+				sides[i].only = sides[i].nfproto
+			}
+		}
 		p := f.Plan
-		if p != nil && p.MaxIPs > 0 {
-			fmt.Fprintf(&b, " set ips_%d { type ipv4_addr; size %d; flags dynamic,timeout; timeout 5m; }\n", id, p.MaxIPs)
+		maxIPs := 0
+		if p != nil {
+			maxIPs = p.MaxIPs
 		}
 		l4 := "meta l4proto { tcp, udp }"
 		if f.Proto != "both" {
 			l4 = "meta l4proto " + f.Proto
 		}
-		pre = append(pre, fmt.Sprintf("fib daddr type local %s th dport %s jump r_%d", l4, expr(rs), id))
+		only := ""
+		if len(sides) == 1 {
+			only = sides[0].only
+		}
+		pre = append(pre, fmt.Sprintf("%sfib daddr type local %s th dport %s jump r_%d", only, l4, expr(rs), id))
 
 		var ch []string
-		rt := routes[id]
-		switch {
-		case closed[id] != "":
-			ch = append(ch, "drop")
-		case rt.Peer == "" && len(rt.Targets) == 0:
+		open := false
+		for _, s := range sides {
+			if maxIPs > 0 {
+				fmt.Fprintf(&b, " set %s%d { type %s; size %d; flags dynamic,timeout; timeout 5m; }\n", s.set, id, s.addrType, maxIPs)
+			}
+			open = open || !s.rt.none()
+		}
+		if closed[id] != "" || !open {
 			ch = append(ch, "drop") // no working tunnel: refuse rather than answer locally
-		default:
-			if len(f.AllowFrom) > 0 {
-				ch = append(ch, fmt.Sprintf("ip saddr != { %s } drop", strings.Join(f.AllowFrom, ", ")))
+		} else {
+			for _, s := range sides {
+				if from := s.allowed(f.AllowFrom); len(from) > 0 {
+					ch = append(ch, fmt.Sprintf("%s saddr != { %s } drop", s.ip, strings.Join(from, ", ")))
+				} else if len(f.AllowFrom) > 0 {
+					ch = append(ch, s.only+"drop") // the networks are all of the other family
+				}
 			}
 			if p != nil && p.MaxConns > 0 {
 				ch = append(ch, fmt.Sprintf("ct count over %d drop", p.MaxConns))
 			}
-			to := f.To
-			if to == 0 && len(rt.Targets) > 1 && len(rs) == 1 && rs[0].Lo == rs[0].Hi {
-				to = rs[0].Lo
+			for _, s := range sides {
+				if s.rt.none() {
+					ch = append(ch, s.only+"drop")
+					continue
+				}
+				to := f.To
+				if to == 0 && len(s.rt.Targets) > 1 && len(rs) == 1 && rs[0].Lo == rs[0].Hi {
+					to = rs[0].Lo
+				}
+				ips := ""
+				if maxIPs > 0 {
+					ips = fmt.Sprintf("update @%s%d { %s } ", s.set, id, s.client)
+				}
+				ch = append(ch, fmt.Sprintf("%s%s %sct mark set %s %s", s.only, l4, ips, mark, s.dnatExpr(s.rt, to)))
 			}
-			ips := ""
-			if p != nil && p.MaxIPs > 0 {
-				ips = fmt.Sprintf("update @ips_%d { ip saddr } ", id)
-			}
-			ch = append(ch, fmt.Sprintf("%s %sct mark set %s %s", l4, ips, mark, dnatExpr(rt, to)))
-			if ips != "" {
+			if maxIPs > 0 {
 				ch = append(ch, "drop")
 			}
 		}
@@ -487,8 +593,10 @@ func Render(fs []config.Forward, routes map[int]Route, closed map[int]string) st
 		filt = append(filt,
 			fmt.Sprintf("ct mark %s ct direction original counter name up_%d", mark, id),
 			fmt.Sprintf("ct mark %s ct direction reply counter name down_%d", mark, id))
-		if p != nil && p.MaxIPs > 0 {
-			filt = append(filt, fmt.Sprintf("ct mark %s ct direction original update @ips_%d { ip saddr }", mark, id))
+		if maxIPs > 0 {
+			for _, s := range sides {
+				filt = append(filt, fmt.Sprintf("%sct mark %s ct direction original update @%s%d { %s }", s.only, mark, s.set, id, s.client))
+			}
 		}
 		if p != nil && p.RateMbit > 0 {
 			kb := LimitKB(p.RateMbit)
@@ -497,8 +605,10 @@ func Render(fs []config.Forward, routes map[int]Route, closed map[int]string) st
 				filt = append(filt, fmt.Sprintf("ct mark %s ct direction %s limit rate over %d kbytes/second burst %d kbytes drop", mark, dir, kb, burst))
 			}
 		}
-		if f.ClientIP != "" && len(rt.Real) > 0 {
-			nat = append(nat, fmt.Sprintf("ct mark %s ip daddr { %s } ip saddr != %s accept", mark, strings.Join(rt.Real, ", "), realip.Private))
+		for _, s := range sides {
+			if f.ClientIP != "" && len(s.rt.Real) > 0 {
+				nat = append(nat, fmt.Sprintf("ct mark %s %s daddr { %s } %s saddr != %s accept", mark, s.ip, strings.Join(s.rt.Real, ", "), s.ip, s.private))
+			}
 		}
 		if closed[id] != "" {
 			filt = append(filt, fmt.Sprintf("ct mark %s drop", mark)) // also cut connections already open
@@ -512,30 +622,84 @@ func Render(fs []config.Forward, routes map[int]Route, closed map[int]string) st
 	return b.String()
 }
 
+// allowed picks the networks of this family.
+func (fam family) allowed(from []string) (out []string) {
+	for _, s := range from {
+		if strings.Contains(s, ":") == (fam.ip == "ip6") {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
 // Apply loads the ruleset (keeping counted traffic) or removes it when there
-// are no forwards.
+// are no forwards. If the kernel refuses the rules for both families, the ports
+// still work for IPv4, and the error says so.
 func (e *Engine) Apply(fs []config.Forward, routes map[int]Route, closed map[int]string) error {
 	e.Poll()
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.last = map[string]int64{}
 	if len(fs) == 0 {
-		exec.Command("nft", "delete", "table", "ip", Table).Run()
+		Remove()
 		return nil
 	}
 	os.WriteFile("/proc/sys/net/netfilter/nf_conntrack_acct", []byte("1"), 0o644)
 	os.WriteFile("/proc/sys/net/ipv4/ip_forward", []byte("1"), 0o644)
-	script := "table ip " + Table + " {}\ndelete table ip " + Table + "\n" + Render(fs, routes, closed)
-	return e.run(script)
+	kind := tableOf(fs)
+	if kind == "inet" {
+		six.Forward()
+	}
+	err := e.run(script(kind, fs, routes, closed))
+	if err == nil {
+		e.kind, e.errV6 = kind, nil
+		return nil
+	}
+	if kind == "ip" {
+		return err
+	}
+	var only4 []config.Forward
+	for _, f := range fs {
+		if f.V4() {
+			f.Listen = ""
+			f.AllowFrom = v4.allowed(f.AllowFrom)
+			only4 = append(only4, f)
+		}
+	}
+	if len(only4) == 0 {
+		return err
+	}
+	if err4 := e.run(script("ip", only4, routes, closed)); err4 != nil {
+		return err4
+	}
+	e.kind = "ip"
+	e.errV6 = err
+	return nil
+}
+
+// script replaces the rules in one step, whichever kind of table they were in.
+func script(kind string, fs []config.Forward, routes map[int]Route, closed map[int]string) string {
+	old := ""
+	for _, k := range []string{"ip", "inet"} {
+		old += "table " + k + " " + Table + " {}\ndelete table " + k + " " + Table + "\n"
+	}
+	return old + Render(fs, routes, closed)
 }
 
 // Remove deletes the ruleset.
-func Remove() { exec.Command("nft", "delete", "table", "ip", Table).Run() }
+func Remove() {
+	for _, k := range []string{"ip", "inet"} {
+		exec.Command("nft", "delete", "table", k, Table).Run()
+	}
+}
 
 // Poll reads the kernel counters and adds what is new to each forward's
 // usage. It returns the bytes added per forward (rx, tx).
 func (e *Engine) Poll() map[int][2]int64 {
-	out, err := exec.Command("nft", "-j", "list", "counters", "table", "ip", Table).Output()
+	e.mu.Lock()
+	kind := e.kind
+	e.mu.Unlock()
+	out, err := exec.Command("nft", "-j", "list", "counters", "table", kind, Table).Output()
 	if err != nil {
 		return nil
 	}
@@ -647,46 +811,17 @@ func (e *Engine) Clients(id int) (open int, list []Client) {
 // Remember updates the 24-hour client memory of every forward.
 func (e *Engine) Remember() { e.Clients(-1) }
 
-// ours says whether a connection mark is one of a forward (-1 = no mark).
-func ours(mark int64) bool {
-	return mark >= 0 && (mark&^0xffffff == markBase || mark&^0xffffff == realip.Mark)
-}
+// flows lists the connections of all forwards: the marks of both kinds differ
+// in the last bit of their first byte only.
+func flows() []ct.Flow { return ct.Marked(markBase, 0xfe000000) }
 
-// conntrack reads /proc/net/nf_conntrack and groups connections by forward.
-func conntrack() map[int]map[string]*Client {
+// conntrack groups the open connections by forward and client.
+func conntrack() map[int]map[string]*Client { return group(flows()) }
+
+func group(fs []ct.Flow) map[int]map[string]*Client {
 	out := map[int]map[string]*Client{}
-	f, err := os.Open("/proc/net/nf_conntrack")
-	if err != nil {
-		return out
-	}
-	defer f.Close()
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 64<<10), 1<<20)
-	for sc.Scan() {
-		var src string
-		var bytes []int64
-		mark := int64(-1)
-		for _, w := range strings.Fields(sc.Text()) {
-			k, v, ok := strings.Cut(w, "=")
-			if !ok {
-				continue
-			}
-			switch k {
-			case "src":
-				if src == "" {
-					src = v
-				}
-			case "bytes":
-				n, _ := strconv.ParseInt(v, 10, 64)
-				bytes = append(bytes, n)
-			case "mark":
-				mark, _ = strconv.ParseInt(v, 10, 64)
-			}
-		}
-		if !ours(mark) || src == "" {
-			continue
-		}
-		id := int(mark & 0xffffff)
+	for _, f := range fs {
+		id, src := int(f.Mark&0xffffff), f.Src.String()
 		m := out[id]
 		if m == nil {
 			m = map[string]*Client{}
@@ -698,10 +833,8 @@ func conntrack() map[int]map[string]*Client {
 			m[src] = c
 		}
 		c.Conns++
-		if len(bytes) == 2 {
-			c.Tx += bytes[0]
-			c.Rx += bytes[1]
-		}
+		c.Tx += f.Up
+		c.Rx += f.Down
 	}
 	return out
 }
@@ -710,40 +843,15 @@ func conntrack() map[int]map[string]*Client {
 // were sent to (the exit's tunnel address).
 func PeerConns() map[int]map[string]int {
 	out := map[int]map[string]int{}
-	f, err := os.Open("/proc/net/nf_conntrack")
-	if err != nil {
-		return out
-	}
-	defer f.Close()
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 64<<10), 1<<20)
-	for sc.Scan() {
-		line := sc.Text()
-		if strings.Contains(line, "TIME_WAIT") || strings.Contains(line, "CLOSE") {
+	for _, f := range flows() {
+		if f.Closing || !f.Peer.IsValid() {
 			continue
 		}
-		var srcs []string
-		mark := int64(-1)
-		for _, w := range strings.Fields(line) {
-			k, v, ok := strings.Cut(w, "=")
-			if !ok {
-				continue
-			}
-			switch k {
-			case "src":
-				srcs = append(srcs, v)
-			case "mark":
-				mark, _ = strconv.ParseInt(v, 10, 64)
-			}
-		}
-		if !ours(mark) || len(srcs) < 2 {
-			continue
-		}
-		id := int(mark & 0xffffff)
+		id := int(f.Mark & 0xffffff)
 		if out[id] == nil {
 			out[id] = map[string]int{}
 		}
-		out[id][srcs[1]]++
+		out[id][f.Peer.String()]++
 	}
 	return out
 }

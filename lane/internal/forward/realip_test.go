@@ -21,6 +21,12 @@ func TestClientIP(t *testing.T) {
 		{func(f *config.Forward) { f.AllowFrom = []string{"203.0.113.5/24"} }, "bad allowed"},
 		{func(f *config.Forward) { f.AllowFrom = []string{"0.0.0.0/0 } accept"} }, "bad allowed"},
 		{func(f *config.Forward) { f.AllowFrom = []string{"203.0.113.0/24", "203.0.113.7/32"} }, "overlap"},
+		{func(f *config.Forward) { f.AllowFrom = []string{"2001:db8::/32"} }, "does not listen"},
+		{func(f *config.Forward) { f.Listen = "ipv6"; f.AllowFrom = []string{"203.0.113.0/24"} }, "does not listen"},
+		{func(f *config.Forward) { f.Listen = "dual"; f.AllowFrom = []string{"203.0.113.0/24", "2001:db8::/32"} }, ""},
+		{func(f *config.Forward) { f.Listen = "dual"; f.AllowFrom = []string{"::ffff:203.0.113.0/120"} }, "bad allowed"},
+		{func(f *config.Forward) { f.Listen = "dual"; f.AllowFrom = []string{"fe80::1%eth0/128"} }, "bad allowed"},
+		{func(f *config.Forward) { f.Listen = "[::]" }, "listen must"},
 	} {
 		f := ok
 		c.edit(&f)

@@ -54,8 +54,8 @@ func TestRenderIsValidNft(t *testing.T) {
 		{ID: 6, Ports: "7000-7010", Proto: "both", Mode: "sticky", Members: []config.Member{{Exit: "de"}, {Exit: "nl"}}},
 	}
 	routes := map[int]Route{1: {Exit: "de", Peer: "10.77.1.1"}, 2: {Exit: "de", Peer: "10.77.1.1"}, 3: {Exit: "nl", Peer: "10.77.2.1"},
-		5: {Exit: "de", Peer: "10.77.1.1", Targets: []Target{{"de", "10.77.1.1", 0, 2}, {"nl", "10.77.2.1", 80, 1}}},
-		6: {Exit: "de", Peer: "10.77.1.1", Sticky: true, Targets: []Target{{"de", "10.77.1.1", 0, 1}, {"nl", "10.77.2.1", 0, 3}}}}
+		5: {Exit: "de", Peer: "10.77.1.1", Targets: []Target{{Exit: "de", Peer: "10.77.1.1", Port: 0, Weight: 2}, {Exit: "nl", Peer: "10.77.2.1", Port: 80, Weight: 1}}},
+		6: {Exit: "de", Peer: "10.77.1.1", Sticky: true, Targets: []Target{{Exit: "de", Peer: "10.77.1.1", Port: 0, Weight: 1}, {Exit: "nl", Peer: "10.77.2.1", Port: 0, Weight: 3}}}}
 	s := Render(fs, routes, map[int]string{1: "", 4: ""})
 	for _, want := range []string{"numgen random mod 3 map { 0-1 : 10.77.1.1 . 8080, 2 : 10.77.2.1 . 80 }", "jhash ip saddr mod 4 seed 0x464c map { 0 : 10.77.1.1, 1-3 : 10.77.2.1 }"} {
 		if !strings.Contains(s, want) {

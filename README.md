@@ -396,6 +396,9 @@ From v1.1.0 the panel is new: Persian and English, dark and light, and it works 
     `lightway` cannot do it;
   * **IPv6** (next version): clients connect over IPv4, both, or IPv6 only. The service on the exit has to listen on `::`;
   * **only from these networks**: limit a port to chosen networks;
+  * **VPN with L2TP/IPsec, and GRE, ESP or ping** (next version): protocols without ports go to the exit too, only from networks
+    that you name and after you accept a warning. ESP does not get through most home routers, so clients need NAT-T (UDP port
+    4500). For several clients at once turn on the client's own IP too. Limits: [docs/en/phase6.md](docs/en/phase6.md);
   * download/upload speed, this month's traffic, open connections and the list of client IPs (with their traffic);
   * **plans** to sell a port: customer name, traffic (GB) per period, a new period every N days, end date,
     speed cap, maximum connections, maximum client IPs at once, pause; **Renew** adds days and can start a new period;

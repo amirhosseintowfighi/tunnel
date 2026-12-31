@@ -32,6 +32,7 @@ As of phase 3, 2026-12-27. This describes the code as it is, not a goal. Identif
 | An entry that was taken over, while `real-ip` is on at the exit | Claims any client IP to services of the exit | Off by default and only switched on at the exit; private, loopback and the exit's own addresses are refused; nothing with a foreign source goes on to the internet; requests are signed over a one-time number | **The exit trusts the address the entry gives.** Access by IP in a service is only as good as the entry |
 | An entry that was taken over, while `manage` is on at the exit | Changes the exit's tunnels, tests ports | Off by default and only switched on at the exit; five fixed commands, no shell and no files; signature and one-time number; only inside an encrypted carrier; all of it in the exit's log | **It can change or cut the carriers for every entry of that exit** and sees their keys. Leave it off when others use the exit too |
 | Someone on the internet, when a port has IPv6 | Reach a service or an internal network of the exit over the IPv6 link | The link is only inside the encrypted tunnel; the exit takes only the addresses of that entry and sends nothing to private networks; off by default | IPv6 forwarding is switched on at both servers; the firewall you had must be right for IPv6 too |
+| Someone on the internet, when GRE, ESP or ping is forwarded | Use the entry as a relay | Only from networks that the administrator named (IPv4 up to /8, IPv6 up to /16); the rest reaches the server itself, as before; only to that one exit; a closed list of protocols; of ICMP only pings; off by default, with a warning to accept, not with an API token, in the audit log | These protocols do not prove who sent a packet: **a forged source from the same network is let through.** Security is up to the VPN service; GRE, and L2TP without IPsec, are not encrypted |
 | Someone who reaches a PROXY v2 service directly | Sends a made-up header | The panel says to let the service listen on `127.0.0.1` only | FastLane cannot check or force this |
 | someone between two FastLane panels | MITM at the first connection | the fingerprint is shown before a token is sent, then pinned | an administrator who does not compare it |
 
@@ -70,6 +71,9 @@ attacker who runs code of their choice inside it.
 Carriers without encryption, raw and spoof do not start until an administrator accepted the warning on **that** server. An
 invite cannot accept anything for its receiver, nor can an API token. An approval is tied to the kind of risk: if that changes,
 FastLane asks again. More: [carriers.md](carriers.md).
+
+Forwarding GRE, ESP and ping sends traffic of others with your server's IP. Name only your own clients' networks, and check the
+terms (AUP) of your provider.
 
 ## Invites are untrusted input
 

@@ -13,6 +13,8 @@ Update the exits first; an entry tells you when an exit is too old for this.
   exit has to allow it once with `sudo fastlane real-ip on`. Websites still see the exit's IP. `lightway` cannot do it.
 - **Only from these networks**: a port can be limited to chosen networks.
 
+- **VPN with L2TP/IPsec, GRE, ESP, AH, ping** and a few other protocols without ports can be forwarded, only from networks that
+  you name and after a warning. API tokens cannot do it. ESP needs a way without NAT; otherwise clients use NAT-T (UDP 4500).
 - **IPv6 for clients**, per port: IPv4 (default), both, or IPv6 only, with the same plan, limits and pool. A /64 counts as one
   client. The service on the exit has to listen on `::`. Both servers need this version and the `sit` module.
 - **IPv6 in DNS failover:** servers with an IPv6 address get an AAAA record, checked over IPv6.
@@ -23,6 +25,8 @@ Update the exits first; an entry tells you when an exit is too old for this.
 ### Fixed
 - On kernels without `/proc/net/nf_conntrack` (Ubuntu 24.04 among them) the list of clients was empty and pools did not
   see the open connections.
+- UDP clients that never pause (WireGuard, a game) stayed on a tunnel that was down, or on a port that was removed. They now
+  follow the rules at once.
 - `khaymali` could stay down after its session ended: the exit kept the device busy and refused the new session until
   something was sent into the tunnel.
 

@@ -18,7 +18,7 @@ Phase 5 is closed: v1.4.0 is out, the signing key is the owner's (`release.pub`)
 |---|---|---|---|---|
 | H1 | The client's own IP on the exit, PROXY v2 | absent; **done now** | every port was masqueraded: `internal/forward/forward.go:450` | — |
 | H2 | IPv6 next to IPv4 | absent; **built now** | `table ip`: `internal/forward/forward.go:386`; only the AAAA record exists: `internal/cloudflare/cloudflare.go:111` | — |
-| H3 | Raw protocols (GRE, ESP, ICMP) and L2TP/IPsec | absent | tcp, udp and both only: `internal/forward/forward.go:180-186` | — |
+| H3 | Raw protocols (GRE, ESP, ICMP) and L2TP/IPsec | absent; **built now** | tcp, udp and both only: `internal/forward/forward.go:180-186` | — |
 | H4 | Managing carriers of both sides from the entry's panel | partial; **built now** | before: only the invite change with a way back: `internal/panel/trial.go:36` | 5.1, over SSH |
 | H5 | Reverse direction (the exit connects) | absent | the entry always connects: `internal/carrier/pipe.go:159-275` | — |
 | H6 | More transports for frp, backhaul and xray | partial | one each: `internal/carrier/pipe.go:168-276`, `internal/xray/xray.go:81` | — |
@@ -38,7 +38,7 @@ Phase 5 is closed: v1.4.0 is out, the signing key is the owner's (`release.pub`)
 
 ## Order
 
-1. **6.1:** H1, H2 and H4 (done), then H3 and H5
+1. **6.1:** H1, H2, H4 and H3 (done), then H5
 2. **6.2:** H6, H7, H19
 3. **6.3:** H10, H8, H9
 4. **6.4:** H11, H12, H13
@@ -116,3 +116,37 @@ tunnels. No SSH is needed and no password is stored.
   6 hours. Risky kinds are not accepted, tunnels that you made are never removed, and while the exit cannot be reached it only waits.
 - **Access:** administrators only, with CSRF, the panel's audit log and the exit's log. API tokens cannot change anything here.
 - Both servers need this version. Existing configs do not change.
+
+## H3: what was built
+
+The form of a forward has two new choices: **VPN with L2TP/IPsec** (UDP ports 500, 1701 and 4500 together with ESP) and **IP
+protocol** for protocols without ports.
+
+- **Protocols:** gre, esp, ah, icmp and icmpv6 (these two only as pings), ipip, 6in4, etherip, ipcomp, l2tpv3, sctp, udplite and
+  mpls. The API takes their numbers too. All others are refused.
+- **Only from networks that you name:** without them nothing is made, and a network larger than /8 (IPv4) or /16 (IPv6) is
+  refused. Packets from elsewhere reach the server itself, as before.
+- **FastLane's own tunnels are left alone:** the addresses of all exits are always excepted, so a `gre` or `ipsec-esp` carrier
+  does not get mixed up with a forward of GRE or ESP.
+- **A warning to accept:** a box in the panel, `accept_ip_protos` in the API. API tokens may not. Adding a protocol or a network
+  asks again. The audit log records it.
+- **Plans, quota, speed, statistics, backup exits and pools** work; pools only in the modes that keep a client on one exit (not
+  balance and least).
+- **When an exit fails:** a VPN sends without a pause, and the kernel looks at the rules only for the first packet. So connections
+  without TCP to a dead tunnel or of a removed forward are dropped from the kernel's list, and their next packet finds the new way.
+  Ordinary UDP ports get this too. The VPN itself may have to connect again, because another server answers.
+
+Limits:
+
+- **ESP behind NAT is not guaranteed.** Most home routers do not pass it. Keep NAT-T (UDP 4500) on.
+- **Several clients at once** with GRE, ESP or AH work only with the client's own IP (`sudo fastlane real-ip on` on the exit). With
+  the tunnel's address all of them look like one to the exit, and only one works.
+- **AH** signs the addresses of a packet and the destination is changed here: ordinary IPsec with AH does not work.
+- **GRE and ESP may be blocked on the way.** The path test (H4) looks at the way between the two servers only, not at the way from
+  a client to the entry.
+- **Port 1701** (L2TP without IPsec) is not encrypted. Set up the service on the exit so that it refuses L2TP without IPsec.
+- **The service runs on the exit itself** and has to answer from the address that the packet came to (the tunnel's). Large packets may
+  be cut in pieces: use an MTU of about 1200 to 1300 inside the VPN.
+- For IPsec in tunnel mode with `real-ip` on, the exit needs this version too.
+- An older version does not know this field: it leaves the protocols out and keeps the ports. If it saves the config, they have to
+  be made again.

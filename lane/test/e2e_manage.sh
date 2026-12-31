@@ -1,12 +1,14 @@
 #!/bin/bash
 # The entry's panel changes the tunnels of an exit: tried, confirmed, taken back.
-# PART=auto tests the automatic choice instead: 4 minutes.
+# PART=auto tests the automatic choice instead: 4 minutes. PART=reverse adds
+# tunnels that the exit opens (needs frps, frpc and xray).
 #   lcli = Iran (entry), lmid = the internet, lsrv = exit
 set -u
 cd "$(dirname "$0")/.." || exit
 BIN=${BIN:-$PWD/bin/fastlane}; T=$(mktemp -d)
 NS="lcli lmid lsrv"
 cleanup(){ pkill -x fastlane 2>/dev/null; sleep 0.5; for n in $NS; do ip netns del $n 2>/dev/null; done; rm -rf /run/fastlane; }
+if [ "${PART:-}" = reverse ]; then for b in frps frpc xray; do [ -x /usr/local/lib/fastlane/bin/$b ] || { echo "SKIP: $b is not installed (fastlane addon fetch)"; exit 77; }; done; fi
 cleanup; trap cleanup EXIT
 for n in $NS; do ip netns add $n; ip netns exec $n ip link set lo up; done
 link(){ ip link add $1 type veth peer name $2; ip link set $1 netns $3; ip link set $2 netns lmid; ip -n $3 link set $1 up; ip -n lmid link set $2 up; }
@@ -87,6 +89,44 @@ N
   ok "$(grep -q 'ssh:9001 is not tried, its path test says blocked' $T/entry.log && echo 1)" "the blocked one was skipped after a path test"
   for _ in $(seq 1 30); do A=$($C $U/api/overview | J "d['exits'][0]['active']"); [ "$A" = ssh ] && break; sleep 2; done; is "$A" ssh "the traffic uses it"
   is "$(V | J "d['job']['by']")" auto "the page says who did it"
+  end
+fi
+if [ "${PART:-}" = reverse ]; then
+  echo "### the exit connects to the entry"
+  fwd(){ P forwards "{\"exit\":\"de\",\"ports\":\"$1\",\"proto\":\"tcp\"}"; }
+  dir(){ python3 -c "import json;print(*[(c['port'] if '$2'=='port' else c.get('$2')) for c in json.load(open('$T/entry.json'))['client']['exits'][0]['carriers'] if c['name']=='$1'])"; }
+  ok "$(V | J "[k['name'] for k in d['kinds'] if k.get('reverse')]" | grep -q "'xray', 'frp', 'backhaul'" && echo 1)" "the page offers it for three kinds"
+  ok "$(fwd 7000 | grep -q error || echo 1)" "a customer's port 7000"
+  has "$(change '{"kind":"add","new":{"template":"frp","direction":"reverse","port":7000}}')" "forwarded port" "that one is refused"
+  has "$(change '{"kind":"add","new":{"template":"frp","direction":"reverse","port":2244}}')" "this server itself" "so is the panel's"
+  has "$(change '{"kind":"add","new":{"template":"ssh","direction":"reverse"}}')" "cannot open the connections of ssh" "ssh has no such direction"
+  has "$(change '{"kind":"add","new":{"template":"frp","direction":"sideways"}}')" "direction" "an unknown direction is refused"
+  is "$(exits)" "fastlane sayeh" "nothing changed"
+  is "$(change '{"kind":"add","new":{"template":"frp","direction":"reverse"}}')" "done " "frp added without saying a port"
+  FP=$(dir frp port); is "$(dir frp direction)" reverse "reversed, on port $FP of the entry"
+  ok "$(ip netns exec lcli ss -Hltn sport = :$FP | grep -q . && ! ip netns exec lsrv ss -Hltn sport = :$FP | grep -q . && echo 1)" "the entry listens, the exit does not"
+  is "$(up)" "fastlane frp sayeh" "it works"
+  has "$(fwd "$FP")" "used by FastLane itself" "nobody can forward that port now"
+  has "$(change "{\"kind\":\"add\",\"new\":{\"template\":\"frp\",\"direction\":\"reverse\",\"port\":$FP}}")" "tunnel frp" "nor another tunnel have it"
+  echo "### an entry whose firewall is closed"
+  ip netns exec lcli nft -f - <<'N'
+table inet fw { chain i { type filter hook input priority 0;
+  tcp dport 7443 drop
+}
+}
+N
+  mkdir -p $T/w; has "$(change '{"kind":"add","secs":25,"new":{"template":"xray","direction":"reverse","port":7443,"sni":"site.test"}}')" "open in its firewall" "taken back, and the reason names the firewall"
+  sleep 2; is "$(exits)" "fastlane sayeh frp" "nothing changed on the exit"; is "$(entry)" "fastlane frp sayeh" "nor on the entry"
+  ok "$(ip netns exec lcli ss -Hltn sport = :7443 | grep -q . || echo 1)" "the port is closed again"
+  echo "### the other way round, and back"
+  is "$(change '{"kind":"replace","name":"frp","new":{"template":"frp"}}')" "done " "replaced by an ordinary frp"
+  is "$(entry)" "fastlane frp-2 sayeh" "the entry has it"; is "$(dir frp-2 direction)" None "in the usual direction"
+  H=$(V | J "d['history'][0]['id']"); is "$(change "{\"kind\":\"back\",\"back\":\"$H\"}")" "done " "back to the reversed one"
+  is "$(dir frp port) $(dir frp direction)" "$FP reverse" "on its old port"
+  is "$(change '{"kind":"off","name":"frp"}')" "done " "off"; sleep 1
+  ok "$(ip netns exec lcli ss -Hltn sport = :$FP | grep -q . || echo 1)" "the entry closed the port"
+  is "$(change '{"kind":"on","name":"frp"}')" "done " "on again"; is "$(up)" "fastlane frp sayeh" "it works"
+  ok "$(V | grep -qiE '"token"|private_key|"uuid"' || echo 1)" "the page gets no keys"
   end
 fi
 echo "### 2. path test"

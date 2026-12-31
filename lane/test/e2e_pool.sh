@@ -1,5 +1,6 @@
 #!/bin/bash
-# Pool E2E: one port of the Iran server served by two exits.
+# Pool E2E: one port of the Iran server served by two exits. REVERSE=1: over
+# tunnels that the exits open (needs frps and frpc).
 #   lcli = Iran (entry) server, lmid = the internet, lsrv = exit "de", lsrv2 = exit "nl"
 set -u
 cd "$(dirname "$0")/.."
@@ -22,8 +23,14 @@ pass=0; fail=0
 ok(){ if [ $# -ge 2 ] && [ "$1" = 1 ]; then echo "  ✔ $2"; pass=$((pass+1)); else echo "  ✘ ${2:-$1}"; fail=$((fail+1)); fi; }
 
 echo "### setup: two exits (fastlane), entry with panel"
-printf '1\n10.0.2.2\n1\n1\n\ny\ns0\nentry\nn\n' | ip netns exec lsrv $BIN setup -c $T/exit.json > $T/wiz1.out 2>&1
-printf '1\n10.0.3.2\n2\n1\n\ny\ns2\nentry\nn\n' | ip netns exec lsrv2 $BIN setup -c $T/exit2.json > $T/wiz2.out 2>&1
+if [ -n "${REVERSE:-}" ]; then # both exits connect to the entry, with frp; no new connection gets out of the entry
+  [ -x /usr/local/lib/fastlane/bin/frps ] && [ -x /usr/local/lib/fastlane/bin/frpc ] || { echo "SKIP: frp is not installed (fastlane addon fetch)"; exit 77; }
+  W1='13\n2\n7000\n' W2='13\n2\n7001\n' W3='10.0.1.2\n'
+  ip netns exec lmid nft add table ip wall; ip netns exec lmid nft add chain ip wall f '{ type filter hook forward priority 0; }'
+  ip netns exec lmid nft add rule ip wall f iifname m0 ct direction original drop
+else W1='1\n\n' W2='1\n\n' W3=''; fi
+printf "1\n10.0.2.2\n1\n${W1}y\ns0\nentry\n${W3}n\n" | ip netns exec lsrv $BIN setup -c $T/exit.json > $T/wiz1.out 2>&1
+printf "1\n10.0.3.2\n2\n${W2}y\ns2\nentry\n${W3}n\n" | ip netns exec lsrv2 $BIN setup -c $T/exit2.json > $T/wiz2.out 2>&1
 INV=$(grep -o 'FL[12]:[A-Za-z0-9_-]*' $T/wiz1.out | head -1); INV2=$(grep -o 'FL[12]:[A-Za-z0-9_-]*' $T/wiz2.out | head -1)
 [ -n "$INV" ] && [ -n "$INV2" ] || { strip < $T/wiz2.out | tail; exit 1; }
 ip netns exec lsrv $BIN run -c $T/exit.json > $T/exit.log 2>&1 &

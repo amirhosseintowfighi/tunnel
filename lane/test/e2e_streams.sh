@@ -22,7 +22,7 @@ mkdir -p /etc/netns/tsrv; echo "10.0.2.1 site.test" > /etc/netns/tsrv/hosts
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout $T/k.pem -out $T/c.pem -days 2 -subj /CN=site.test -addext subjectAltName=DNS:site.test 2>/dev/null
 ip netns exec tmid openssl s_server -accept 10.0.2.1:443 -cert $T/c.pem -key $T/k.pem -tls1_3 -alpn h2,http/1.1 -www -quiet >/dev/null 2>&1 &
 echo "### 1. exit wizard: web-tls, ssh, xray, frp, backhaul"
-printf '1\n10.0.2.2\n1\n8,11,12,13,14\n\n\n\n\nsite.test\n\n\ny\ns0\nentry\nn\n' | ip netns exec tsrv $BIN setup -c $T/exit.json > $T/we.out 2>&1
+printf '1\n10.0.2.2\n1\n8,11,12,13,14\n\n\n\n\n\nsite.test\n\n\ny\ns0\nentry\nn\n' | ip netns exec tsrv $BIN setup -c $T/exit.json > $T/we.out 2>&1
 INV=$(grep -o 'FL[12]:[A-Za-z0-9_-]*' $T/we.out | head -1)
 [ -n "$INV" ] || { strip < $T/we.out | tail -20; exit 1; }
 python3 - $T/exit.json <<'P' || rc=1

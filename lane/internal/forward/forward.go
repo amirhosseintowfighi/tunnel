@@ -175,6 +175,14 @@ func ParsePorts(s string) ([]Range, error) {
 	return out, nil
 }
 
+// portsOf reads the ports of f; one of IP protocols alone has none.
+func portsOf(f config.Forward) ([]Range, error) {
+	if f.Proto == "ip" && f.Ports == "" {
+		return nil, nil
+	}
+	return ParsePorts(f.Ports)
+}
+
 // DestPorts are the ports of an exit that f sends connections to.
 func DestPorts(f config.Forward, exit string) []string {
 	for _, m := range f.Members {
@@ -224,6 +232,9 @@ func protos(p string) []string {
 func Overlaps(a, b config.Forward) bool {
 	pa, _ := ParsePorts(a.Ports)
 	pb, _ := ParsePorts(b.Ports)
+	if rawOverlap(a, b) {
+		return true
+	}
 	shared := false
 	for _, x := range protos(a.Proto) {
 		for _, y := range protos(b.Proto) {
@@ -245,12 +256,12 @@ func Overlaps(a, b config.Forward) bool {
 
 // Validate checks one forward on its own.
 func Validate(f config.Forward, reserved []int) error {
-	rs, err := ParsePorts(f.Ports)
+	rs, err := portsOf(f)
 	if err != nil {
 		return err
 	}
-	if f.Proto != "tcp" && f.Proto != "udp" && f.Proto != "both" {
-		return errors.New("protocol must be tcp, udp or both")
+	if f.Proto != "tcp" && f.Proto != "udp" && f.Proto != "both" && f.Proto != "ip" {
+		return errors.New("protocol must be tcp, udp, both or ip")
 	}
 	switch f.ClientIP {
 	case "", "preserve":
@@ -282,6 +293,9 @@ func Validate(f config.Forward, reserved []int) error {
 				return fmt.Errorf("allowed networks %s and %s overlap", o, s)
 			}
 		}
+	}
+	if err := validateRaw(f); err != nil {
+		return err
 	}
 	if f.To < 0 || f.To > 65535 {
 		return errors.New("bad destination port")
@@ -391,6 +405,8 @@ type Route struct {
 	// be served now, whatever Peer is.
 	Peer6 string
 	Real6 []string
+	// Exits are the public addresses of all exits, for a forward of IP protocols.
+	Exits []string
 }
 
 // v6 is the route as clients with IPv6 see it: only the places they can reach.
@@ -505,7 +521,7 @@ func Render(fs []config.Forward, routes map[int]Route, closed map[int]string) st
 	b.WriteString("table " + kind + " " + Table + " {\n")
 	var pre, filt, nat []string
 	for _, f := range fs {
-		rs, err := ParsePorts(f.Ports)
+		rs, err := portsOf(f)
 		if err != nil {
 			continue
 		}
@@ -546,7 +562,17 @@ func Render(fs []config.Forward, routes map[int]Route, closed map[int]string) st
 		if len(sides) == 1 {
 			only = sides[0].only
 		}
-		pre = append(pre, fmt.Sprintf("%sfib daddr type local %s th dport %s jump r_%d", only, l4, expr(rs), id))
+		if len(rs) > 0 {
+			pre = append(pre, fmt.Sprintf("%sfib daddr type local %s th dport %s jump r_%d", only, l4, expr(rs), id))
+		}
+		if len(f.IPProtos) > 0 {
+			for _, s := range sides {
+				pre = append(pre, s.rawRules(f, s.only, routes[id].Exits)...)
+			}
+			l4 = "" // what gets into the chain is decided above, and no port is changed
+		} else {
+			l4 += " "
+		}
 
 		var ch []string
 		open := false
@@ -575,14 +601,14 @@ func Render(fs []config.Forward, routes map[int]Route, closed map[int]string) st
 					continue
 				}
 				to := f.To
-				if to == 0 && len(s.rt.Targets) > 1 && len(rs) == 1 && rs[0].Lo == rs[0].Hi {
+				if to == 0 && len(f.IPProtos) == 0 && len(s.rt.Targets) > 1 && len(rs) == 1 && rs[0].Lo == rs[0].Hi {
 					to = rs[0].Lo
 				}
 				ips := ""
 				if maxIPs > 0 {
 					ips = fmt.Sprintf("update @%s%d { %s } ", s.set, id, s.client)
 				}
-				ch = append(ch, fmt.Sprintf("%s%s %sct mark set %s %s", s.only, l4, ips, mark, s.dnatExpr(s.rt, to)))
+				ch = append(ch, fmt.Sprintf("%s%s%sct mark set %s %s", s.only, l4, ips, mark, s.dnatExpr(s.rt, to)))
 			}
 			if maxIPs > 0 {
 				ch = append(ch, "drop")

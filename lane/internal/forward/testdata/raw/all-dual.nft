@@ -1,0 +1,28 @@
+table inet fastlane_fwd {
+ counter up_1 {}
+ counter down_1 {}
+ chain r_1 {
+  ip saddr != { 203.0.113.0/24 } drop
+  ip6 saddr != { 2001:db8::/32 } drop
+  meta nfproto ipv4 ct mark set 0x47000001 dnat ip to 10.77.1.1
+  meta nfproto ipv6 ct mark set 0x47000001 dnat ip6 to fd66:6c61:7374::a4d:101
+ }
+ chain pre {
+  type nat hook prerouting priority dstnat - 5; policy accept;
+  meta nfproto ipv4 iifname != "fl*" ip saddr { 203.0.113.0/24 } ip saddr != { 198.51.100.8, 198.51.100.9 } fib daddr type local meta l4proto 1 icmp type echo-request jump r_1
+  meta nfproto ipv4 iifname != "fl*" ip saddr { 203.0.113.0/24 } ip saddr != { 198.51.100.8, 198.51.100.9 } fib daddr type local meta l4proto { 4, 41, 47, 50, 51, 97, 108, 115, 132, 136, 137 } jump r_1
+  meta nfproto ipv6 iifname != "fl*" ip6 saddr { 2001:db8::/32 } ip6 saddr != { 2001:db8::9 } fib daddr type local meta l4proto 58 icmpv6 type echo-request jump r_1
+  meta nfproto ipv6 iifname != "fl*" ip6 saddr { 2001:db8::/32 } ip6 saddr != { 2001:db8::9 } fib daddr type local meta l4proto { 4, 41, 47, 50, 51, 97, 108, 115, 132, 136, 137 } jump r_1
+ }
+ chain filt {
+  type filter hook forward priority filter - 5; policy accept;
+  ct mark 0x47000001 ct direction original counter name up_1
+  ct mark 0x47000001 ct direction reply counter name down_1
+ }
+ chain outnat {
+  type nat hook postrouting priority srcnat + 5; policy accept;
+  ct mark 0x47000001 ip daddr { 10.77.1.1 } ip saddr != { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3 } accept
+  ct mark 0x47000001 ip6 daddr { fd66:6c61:7374::a4d:101 } ip6 saddr != { ::-1fff:ffff:ffff:ffff:ffff:ffff:ffff:ffff, 2001::/32, 2002::/16, 4000::-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff } accept
+  ct mark & 0xff000000 == { 0x46000000, 0x47000000 } masquerade
+ }
+}

@@ -1,0 +1,21 @@
+table ip fastlane_fwd {
+ counter up_1 {}
+ counter down_1 {}
+ chain r_1 {
+  ip saddr != { 203.0.113.0/24 } drop
+  ct mark set 0x46000001 dnat ip to 10.77.1.1
+ }
+ chain pre {
+  type nat hook prerouting priority dstnat - 5; policy accept;
+  iifname != "fl*" ip saddr { 203.0.113.0/24 } ip saddr != { 198.51.100.8, 198.51.100.9 } fib daddr type local meta l4proto { 132 } jump r_1
+ }
+ chain filt {
+  type filter hook forward priority filter - 5; policy accept;
+  ct mark 0x46000001 ct direction original counter name up_1
+  ct mark 0x46000001 ct direction reply counter name down_1
+ }
+ chain outnat {
+  type nat hook postrouting priority srcnat + 5; policy accept;
+  ct mark & 0xff000000 == { 0x46000000, 0x47000000 } masquerade
+ }
+}

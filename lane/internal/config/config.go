@@ -128,7 +128,7 @@ type Forward struct {
 	ID      int      `json:"id"`
 	Exit    string   `json:"exit"`
 	Ports   string   `json:"ports"`        // "443", "2053-2056" or "8080,8443"
-	Proto   string   `json:"proto"`        // tcp | udp | both
+	Proto   string   `json:"proto"`        // tcp | udp | both | ip (only IPProtos)
 	To      int      `json:"to,omitempty"` // port on the exit (0 = same port)
 	Label   string   `json:"label,omitempty"`
 	Backups []string `json:"backups,omitempty"` // exits to use, in order, while Exit has no working tunnel
@@ -153,6 +153,11 @@ type Forward struct {
 	// Listen says which of this server's addresses the port answers on: "" IPv4,
 	// "dual" IPv4 and IPv6, "ipv6" IPv6 only.
 	Listen string `json:"listen,omitempty"`
+
+	// IPProtos are protocols without ports that go to the exit too ("gre",
+	// "esp"), only from AllowFrom. A version that does not know them leaves them
+	// out and keeps the ports.
+	IPProtos []string `json:"ip_protos,omitempty"`
 }
 
 // V4 and V6 say which clients the port takes.

@@ -79,7 +79,7 @@ jobs:
           go mod verify
           go mod tidy -diff
           scripts/notices.sh --check
-          shellcheck -S warning install.sh scripts/*.sh test/run.sh test/iso.sh test/install.sh test/fuzz.sh test/release.sh test/e2e_ops.sh test/e2e_realip.sh test/e2e_manage.sh test/e2e_ipv6.sh test/e2e_rawproto.sh test/e2e_reverse.sh
+          shellcheck -S warning install.sh scripts/*.sh test/run.sh test/iso.sh test/install.sh test/fuzz.sh test/release.sh test/e2e_ops.sh test/e2e_realip.sh test/e2e_manage.sh test/e2e_ipv6.sh test/e2e_rawproto.sh test/e2e_reverse.sh test/e2e_transports.sh
           for f in internal/panel/web/assets/*.js; do node --check "$f"; done
       - name: Tests with the race detector
         working-directory: lane

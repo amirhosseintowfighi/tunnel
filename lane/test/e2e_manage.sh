@@ -126,7 +126,16 @@ N
   is "$(change '{"kind":"off","name":"frp"}')" "done " "off"; sleep 1
   ok "$(ip netns exec lcli ss -Hltn sport = :$FP | grep -q . || echo 1)" "the entry closed the port"
   is "$(change '{"kind":"on","name":"frp"}')" "done " "on again"; is "$(up)" "fastlane frp sayeh" "it works"
-  ok "$(V | grep -qiE '"token"|private_key|"uuid"' || echo 1)" "the page gets no keys"
+  echo "### other transports"
+  has "$(change '{"kind":"add","new":{"template":"frp","transport":"carrier-pigeon"}}')" "does not know the transport" "an unknown one is refused"
+  has "$(change '{"kind":"add","new":{"template":"frp","transport":"kcp","direction":"reverse"}}')" "only when the entry connects" "so is a reversed one over UDP"
+  has "$(change '{"kind":"add","new":{"template":"xray","transport":"ws","cdn":"x\",\"y"}}')" "domain" "and a CDN name that is none"
+  is "$(exits)" "fastlane sayeh frp" "nothing changed"
+  is "$(change '{"kind":"add","new":{"template":"xray","transport":"grpc","sni":"www.example.com"}}')" "done " "xray with gRPC in TLS added"
+  is "$(dir xray transport) $(dir xray port)" "grpc 443" "on the port of web sites"; is "$(up)" "fastlane frp sayeh xray" "it works"
+  is "$(change '{"kind":"replace","name":"xray","new":{"template":"xray","transport":"kcp"}}')" "done " "replaced by mKCP"
+  is "$(dir xray-2 transport)" kcp "the entry has it"; is "$(up)" "fastlane frp sayeh xray-2" "it works, too"
+  ok "$(V | grep -qiE '"token"|private_key|"uuid"|tls_key|"path"' || echo 1)" "the page gets no keys"
   end
 fi
 echo "### 2. path test"

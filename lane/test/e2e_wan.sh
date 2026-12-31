@@ -1,6 +1,7 @@
 #!/bin/bash
 # Speed of the carriers over a long, lossy link (what a loopback test cannot show).
 #   LOSS=1 DELAY=42ms RATE=300 ONLY=1,9 test/e2e_wan.sh
+# TRANSPORTS="kcp quic wss" measures xray, frp and backhaul with those ("-" = the usual one)
 set -u
 # LEAST=5: what every carrier must reach, in Mbit/s, for the test to pass
 for b in xray frpc frps backhaul; do [ -n "${WANT:-}" ] || [ -x /usr/local/lib/fastlane/bin/$b ] || { echo "SKIP: $b is not installed (fastlane addon fetch)"; exit 77; }; done
@@ -21,7 +22,14 @@ WANT=${WANT:-fastlane fastlane-dns fastlane-raw sayeh noise-dns web-tls ssh xray
 SEL=$(for w in $WANT; do echo "$names" | grep -nx "$w" | cut -d: -f1; done | paste -sd,)
 # one "y" for each warning about risky carriers
 Y=; case " $WANT " in *" vxlan "*) Y='y\n';; esac; case " $WANT " in *" fastlane-raw "*) Y="${Y}y\n";; esac; case " $WANT " in *" fastlane-spoof "*) Y="${Y}y\n";; esac
-{ printf '1\n10.0.2.2\n1\n%s\n' "$SEL"; printf "$Y"; yes '' | head -40; } | ip netns exec lsrv $BIN setup -c $T/exit.json > $T/wiz 2>&1
+W=
+if [ -n "${TRANSPORTS:-}" ]; then
+  num(){ local x i=1 l; case $1 in frp) l="- tcpmux kcp quic ws wss";; backhaul) l="- tcpmux ws wsmux wss wssmux";; xray) l="- reality-xhttp reality-grpc kcp ws httpupgrade xhttp grpc";; esac; for x in $l; do [ "$x" = "$2" ] && echo $i; i=$((i+1)); done; }
+  read -r x f b <<< "$TRANSPORTS"; WANT="xray frp backhaul" SEL=12,13,14
+  W="3\n$(num xray $x)\n"; case $x in ws|httpupgrade|xhttp|grpc) W+='\n';; esac; [ $x = kcp ] && W+='\n' || W+='\n\n'
+  W+="$(num frp $f)\n\n"; [ $f = wss ] && W+='\n'; W+="$(num backhaul $b)\n\n"; case $b in wss*) W+='\n';; esac
+fi
+{ printf '1\n10.0.2.2\n1\n%s\n' "$SEL"; printf "$Y$W"; yes '' | head -40; } | ip netns exec lsrv $BIN setup -c $T/exit.json > $T/wiz 2>&1
 INV=$(grep -o 'FL[12]:[A-Za-z0-9_-]*' $T/wiz | head -1); [ -n "$INV" ] || { sed 's/\x1b\[[0-9;]*m//g' $T/wiz | tail -30; exit 1; }
 # the entry's address and the site Reality borrows its handshake from
 python3 - $T/exit.json <<'P'

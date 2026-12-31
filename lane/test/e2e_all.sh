@@ -90,4 +90,5 @@ grep -E 'not started|exited' $T/exit.log | sed 's/\x1b\[[0-9;]*m//g' | head
 if [ -n "${ONLY:-}" ]; then exit; fi
 # without a filter every carrier must carry traffic; with loss, less is asked of them
 python3 test/check_report.py $T/report.json $([ "${LOSSY:-0}" = 1 ] && echo 0.5 || echo 1) "${GOOD:-$WANT}" "$CUT" || exit 1
+if [ "${LOSSY:-0}${FILTER:-0}" = 00 ]; then . test/through.sh; [ $thru = 0 ] || { tail -30 $T/entry.log; exit 1; }; fi
 [ "${KERNEL:-0}${IPSEC:-0}" = 00 ] || [ -z "$why" ] || exit 77

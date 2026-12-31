@@ -120,6 +120,7 @@ echo "### 2. a forged source without permission"
 ip -n lcli addr add 198.51.100.9/32 dev lo
 dev=$(ip -n lcli -4 -br route get 10.77.1.1 2>/dev/null | grep -o 'dev [^ ]*' | cut -d' ' -f2)
 forge(){ # forge SRC: is it seen by the exit's service?
+  for t in fastlane_entry fastlane_steady; do ip netns exec lcli nft insert rule ip $t post ip saddr "$1" accept; done # not hidden
   ip netns exec lsrv timeout 9 python3 -c "
 import socket;s=socket.socket(type=socket.SOCK_DGRAM);s.bind(('10.77.1.1',6000));s.settimeout(2.5)
 try: print(s.recvfrom(99)[1][0])
@@ -127,7 +128,6 @@ except Exception: print('nothing')" > $T/forge & local p=$!; sleep 1
   ip netns exec lcli python3 -c "
 import socket;s=socket.socket(type=socket.SOCK_DGRAM);s.setsockopt(0,15,1);s.bind(('$1',0));s.setsockopt(1,25,b'$dev');s.sendto(b'x',('10.77.1.1',6000))"
   wait $p; cat $T/forge; }
-ip netns exec lcli nft insert rule ip fastlane_entry post ip saddr '{ 198.51.100.9, 10.5.5.5, 10.0.2.2 }' accept
 is "$(forge 198.51.100.9)" nothing "public source, not allowed: dropped"
 
 echo "### 3. allowed on the exits: preserve"

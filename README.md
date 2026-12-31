@@ -300,6 +300,8 @@ own keys (Noise), so the external program is transport only. That holds for carr
 relied on the program alone, and **`backhaul` was not encrypted at all**. Turn it on for them with `fastlane carriers seal`
 ([migration](docs/en/migration.md)). `xray` relies on its own VLESS + Reality encryption. The binaries
 are downloaded once into `/usr/local/lib/fastlane/bin`, each verified against a pinned SHA-256, and never bundled.
+With these three the **exit can connect to the entry** instead (next version), for when only that way is open; setup and the panel
+ask who connects. The entry then needs a public IPv4 and one open TCP port. Details: [docs/en/phase6.md](docs/en/phase6.md).
 For `xray`, pick a disguise site (Reality SNI) that is reachable from Iran, supports TLS 1.3 + HTTP/2 and is
 unrelated to you — find one with `fastlane sni-scan`.
 

@@ -60,7 +60,9 @@ attacker who runs code of their choice inside it.
 | sayeh, sayeh-dns | WireGuard | public key |
 | web-tls | TLS that looks like Chrome | pinned server certificate and an HMAC cookie |
 | ssh | SSH | pinned host key |
-| frp, backhaul (made after v1.2.0, or sealed) | Noise NNpsk0 inside the helper program | the shared secret of the invite |
+| frp (made after v1.2.0, or sealed); backhaul made or sealed with the version after v1.4.0 | Noise NNpsk0 inside the helper program; for backhaul also around it | the shared secret of the invite |
+| backhaul sealed with v1.3.0 or v1.4.0 | the same Noise inside, but the program sends its secret in plain text | **whoever listened on the path can pose as either side**; seal it again |
+| frp, xray, backhaul, reversed | the same; for xray also Noise inside | see below |
 | an old frp, not sealed | frp's own | **the server is not authenticated** |
 | **an old backhaul, not sealed** | **none** (shown by listening in) | only a token |
 | ipsec-udp, -esp, -fou, -moi | ESP with AES-256-GCM in the kernel, replay window of 1024 and extended sequence numbers; new keys every hour from Noise NNpsk0, also after every restart. What was recorded earlier stays unreadable if the secret leaks later | shared secret of the invite: whoever has it can pose as either side |
@@ -74,6 +76,14 @@ FastLane asks again. More: [carriers.md](carriers.md).
 
 Forwarding GRE, ESP and ping sends traffic of others with your server's IP. Name only your own clients' networks, and check the
 terms (AUP) of your provider.
+
+## Reversed carriers: a port open on the entry
+
+- FastLane has the port, limits the connections per address and in all, and passes them on to a helper program on loopback.
+- The keys for it are in the invite of that exit only. With them one can take the place of that exit's end, or keep it from
+  connecting. One cannot use the entry as a proxy or reach its other ports; the tests try this with stolen keys.
+- To a stranger, the port of `xray` shows the borrowed site. That of `frp` can be recognised as frp. That of `backhaul` says nothing.
+- The exit cannot tell the entry to connect anywhere: both ends are fixed.
 
 ## Invites are untrusted input
 

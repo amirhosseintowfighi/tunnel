@@ -11,6 +11,9 @@ Update the exits first; an entry tells you when an exit is too old for this.
 - **Automatic tunnels** (off by default): when no tunnel works well, the next kind of your list is tested and added.
 - **The client's own IP** for a service on the exit, per port: as it is, or in a PROXY v2 header (TCP). Off by default; the
   exit has to allow it once with `sudo fastlane real-ip on`. Websites still see the exit's IP. `lightway` cannot do it.
+- **The exit can connect to the entry** (reversed), for when the exit cannot be reached from Iran but the other way is open. For
+  `frp`, `xray` and `backhaul`; setup and the panel ask *Who connects?* The entry needs a public IPv4 and an open TCP port.
+  Pools, switching, limits and speed tests stay the same. The entry has to be new too.
 - **Only from these networks**: a port can be limited to chosen networks.
 
 - **VPN with L2TP/IPsec, GRE, ESP, AH, ping** and a few other protocols without ports can be forwarded, only from networks that
@@ -20,6 +23,9 @@ Update the exits first; an entry tells you when an exit is too old for this.
 - **IPv6 in DNS failover:** servers with an IPv6 address get an AAAA record, checked over IPv6.
 
 ### Security
+- **`backhaul`:** the program sends its token in plain text. Whoever read it on the path could get into the tunnel. New `backhaul`
+  carriers send everything through a session encrypted by FastLane. **For those you have, update both servers, then run on both
+  `sudo fastlane carriers seal backhaul`** and restart. A new `backhaul` carrier does not work with an entry of v1.4.0; the others do.
 - An exit drops packets from the tunnels whose source is not an address of the tunnel, unless `real-ip` is on.
 
 ### Fixed
@@ -27,6 +33,7 @@ Update the exits first; an entry tells you when an exit is too old for this.
   see the open connections.
 - UDP clients that never pause (WireGuard, a game) stayed on a tunnel that was down, or on a port that was removed. They now
   follow the rules at once.
+- A carrier that was removed while it was still coming up went on running, and kept its port.
 - `khaymali` could stay down after its session ended: the exit kept the device busy and refused the new session until
   something was sent into the tunnel.
 

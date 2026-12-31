@@ -20,7 +20,7 @@ Phase 5 is closed: v1.4.0 is out, the signing key is the owner's (`release.pub`)
 | H2 | IPv6 next to IPv4 | absent; **built now** | `table ip`: `internal/forward/forward.go:386`; only the AAAA record exists: `internal/cloudflare/cloudflare.go:111` | — |
 | H3 | Raw protocols (GRE, ESP, ICMP) and L2TP/IPsec | absent; **built now** | tcp, udp and both only: `internal/forward/forward.go:180-186` | — |
 | H4 | Managing carriers of both sides from the entry's panel | partial; **built now** | before: only the invite change with a way back: `internal/panel/trial.go:36` | 5.1, over SSH |
-| H5 | Reverse direction (the exit connects) | absent | the entry always connects: `internal/carrier/pipe.go:159-275` | — |
+| H5 | Reverse direction (the exit connects) | absent; **built now** | the entry always connects: `internal/carrier/pipe.go:159-275` | — |
 | H6 | More transports for frp, backhaul and xray | partial | one each: `internal/carrier/pipe.go:168-276`, `internal/xray/xray.go:81` | — |
 | H7 | A carrier of WebSocket over TLS | absent | there is `web-tls` (`internal/web/web.go`); WebSocket serves only the terminal | — |
 | H8 | An agent on the server, without SSH | partial | `internal/fleet/tasks.go`, `internal/panel/remotes.go` | extends 5.1 |
@@ -38,7 +38,7 @@ Phase 5 is closed: v1.4.0 is out, the signing key is the owner's (`release.pub`)
 
 ## Order
 
-1. **6.1:** H1, H2, H4 and H3 (done), then H5
+1. **6.1:** H1, H2, H4, H3 and H5 (done)
 2. **6.2:** H6, H7, H19
 3. **6.3:** H10, H8, H9
 4. **6.4:** H11, H12, H13
@@ -150,3 +150,33 @@ Limits:
 - For IPsec in tunnel mode with `real-ip` on, the exit needs this version too.
 - An older version does not know this field: it leaves the protocols out and keeps the ports. If it saves the config, they have to
   be made again.
+
+## H5: what was built
+
+For when the exit cannot be reached from Iran but the other way is open. `frp`, `xray` and `backhaul` have a new choice: **who
+connects?** The default is as before (the entry to the exit). Reversed, the exit connects to a TCP port of the entry.
+
+- **Nothing else changes:** inside the tunnel the roles stay, so pools, switching, speed tests, plans, quotas, statistics and
+  the client's own IP work as before.
+- **A gate on the entry.** FastLane itself has the open port; the helper program listens on loopback only. Per address: 64
+  connections at once, then 4 per second, and at most 128 open; 512 in all.
+- **A stolen key gives no proxy:** frp opens only that one door, and FastLane refuses all else that is asked of it (stcp, socks5,
+  another port). The xray user can only be the reversed side of this carrier; it is refused as a proxy. backhaul is behind a
+  session encrypted with the key of the invite.
+- **FastLane's own encryption** (Noise) is inside all three, so reaching the helper program is not reaching the tunnel.
+- **The port:** the panel and setup refuse ports of customers, of the panel, of SSH, of another reversed carrier and of other
+  programs. Nobody can forward that port afterwards.
+- **Where to choose it:** in the exit's setup, and in the *Tunnels* tab of the entry's panel (with the trial and the way back of
+  H4). When the entry's firewall is closed, the error says so.
+- **backhaul got safer in both directions:** the program sends its token in plain text. All of its connections are now inside a
+  session encrypted by FastLane. An older carrier stays as it is until you run `sudo fastlane carriers seal backhaul` on both
+  servers; `doctor` and the panel remind you.
+
+Limits:
+
+- The entry needs a public IPv4 and a TCP port that is open in its firewall. IPv6 is not used for this connection.
+- The site that a reversed `xray` borrows has to open from the entry itself. Otherwise this carrier does not come up.
+- An exit connects to one entry only (its first client).
+- When no tunnel to an existing exit works, the panel cannot reach it. Run `sudo fastlane setup` on the exit and use a new invite.
+- Automatic tunnels add only ordinary carriers.
+- An ordinary `xray` (not reversed) has no second encryption by FastLane; as before it relies on that of xray.

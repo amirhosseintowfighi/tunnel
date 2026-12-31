@@ -84,3 +84,18 @@ sudo fastlane update -rollback
 
 This first writes the secrets back into `config.json`. API tokens used or made since the migration, and new recovery codes, do
 not work in v1.2.0. **Copying the old program into place by hand is not enough**: v1.2.0 cannot read separate secrets.
+
+## From v1.4.0 to the next version
+
+Update the exits first, then the entry. All tunnels go on. If you have a `backhaul` tunnel, run this on **both** servers after
+that, and restart FastLane there. The tunnel is down between the two, and the traffic uses the others:
+
+```bash
+sudo fastlane carriers seal backhaul
+```
+```bash
+sudo systemctl restart fastlane
+```
+
+A new invite with `backhaul` does not work for that carrier on an entry with v1.4.0; the others do. Reversed carriers need this
+version on both servers. Before you go back to v1.4.0, remove the reversed carriers: that version does not know them.

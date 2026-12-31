@@ -50,6 +50,7 @@ type slot struct {
 	drops  []time.Time // when it broke while in use, see shaky
 	trial  bool        // it runs, but takes no traffic before it is accepted
 	gone   bool        // it is being removed
+	stop   func()      // ends the run that was started last, also while it comes up
 
 	fullAt time.Time // last large speed test
 	early  float64   // how fast that one was over its first bytes, see speedRound
@@ -128,6 +129,14 @@ func (s *Sup) Settings() Settings {
 
 func (s *Sup) startSlot(ctx context.Context, sl *slot) {
 	s.mu.Lock()
+	if sl.gone {
+		s.mu.Unlock()
+		return
+	}
+	if sl.stop != nil {
+		sl.stop()
+	}
+	ctx, sl.stop = context.WithCancel(ctx)
 	sl.busy = true
 	s.mu.Unlock()
 	h, st := Bring(ctx, s.cfg(), sl.c, s.logf)

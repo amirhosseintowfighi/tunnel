@@ -94,6 +94,8 @@ func (s *Sup) Remove(names []string) {
 			sl.h = nil
 			wg.Add(1)
 			go func() { defer wg.Done(); h.Stop() }()
+		} else if sl.stop != nil { // still coming up
+			sl.stop()
 		}
 	}
 	s.mu.Unlock()

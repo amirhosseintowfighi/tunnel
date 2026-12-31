@@ -20,6 +20,11 @@ user ─► a port or subnet on the entry (Iran)
 Each carrier is a complete layer-3 tunnel with a subnet of its own. Changing the carrier only changes a route, so it takes
 about a second.
 
+Open connections outlive that. Each side has one more address that belongs to no carrier (`10.77.N.225` to `.254`). The entry
+hides its clients behind its own, and after a change it asks the exit, with a signed request through the new carrier, to answer
+there. The exit remembers the way in `/run/fastlane/ways.json`, also over a restart. This does not cover clients' IPv6, ports that
+show the client's own IP, protocols without ports, and `lightway`.
+
 ## Parts (`lane/internal`)
 
 | Package | What it does |
@@ -31,6 +36,7 @@ about a second.
 | `ipsec` | the IPsec carriers: handshake, change of keys, and the kernel's side with a way back |
 | `dgram`, `web`, `sayeh`, `sshcarrier`, `raw`, `facade` | the engines of the carriers |
 | `realip`, `proxyproto`, `control` | the client's own IP for a service on the exit, the PROXY v2 header, and the entry's signed request to the exit inside the tunnel (port 7777) |
+| `steady` | the addresses of the two sides that stay the same, so that connections outlive a change of the carrier |
 | `six`, `ct` | the IPv6 link on top of each carrier's tunnel; reading the open connections from the kernel |
 | `manage`, `pathtest` | changing the exit's carriers from the entry's panel, with a way back; the path test between the servers |
 | `forward` | rules of the ports, protocols without ports (`raw.go`), plans, pools and traffic counters, with nftables |

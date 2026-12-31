@@ -69,7 +69,7 @@ func TestDualStack(t *testing.T) {
 func TestV6Fallback(t *testing.T) {
 	e := New(t.TempDir() + "/u")
 	var last string
-	e.run = func(s string) error {
+	e.Load = func(s string) error {
 		if last = s; strings.Contains(s, "nfproto") {
 			return errors.New("no inet nat")
 		}

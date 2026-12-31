@@ -57,10 +57,10 @@ type Engine struct {
 	path  string
 	last  map[string]int64
 	Usage map[int]*Usage
-	seen  map[int]map[string]int64 // forward -> client ip -> last time a connection was open
-	run   func(script string) error
-	kind  string // family of the table that is loaded
-	errV6 error  // why the ports work for IPv4 only
+	seen  map[int]map[string]int64  // forward -> client ip -> last time a connection was open
+	Load  func(script string) error // gives the rules to nft; a test puts its own here
+	kind  string                    // family of the table that is loaded
+	errV6 error                     // why the ports work for IPv4 only
 }
 
 // V6Error says why the rules for IPv6 did not load (nil = they did, or no port needs them).
@@ -71,7 +71,7 @@ func (e *Engine) V6Error() error {
 }
 
 func New(path string) *Engine {
-	e := &Engine{path: path, last: map[string]int64{}, Usage: map[int]*Usage{}, seen: map[int]map[string]int64{}, run: nftScript, kind: "ip"}
+	e := &Engine{path: path, last: map[string]int64{}, Usage: map[int]*Usage{}, seen: map[int]map[string]int64{}, Load: nftScript, kind: "ip"}
 	if b, err := os.ReadFile(path); err == nil {
 		json.Unmarshal(b, &e.Usage)
 	}
@@ -679,7 +679,7 @@ func (e *Engine) Apply(fs []config.Forward, routes map[int]Route, closed map[int
 	if kind == "inet" {
 		six.Forward()
 	}
-	err := e.run(script(kind, fs, routes, closed))
+	err := e.Load(script(kind, fs, routes, closed))
 	if err == nil {
 		e.kind, e.errV6 = kind, nil
 		return nil
@@ -698,7 +698,7 @@ func (e *Engine) Apply(fs []config.Forward, routes map[int]Route, closed map[int
 	if len(only4) == 0 {
 		return err
 	}
-	if err4 := e.run(script("ip", only4, routes, closed)); err4 != nil {
+	if err4 := e.Load(script("ip", only4, routes, closed)); err4 != nil {
 		return err4
 	}
 	e.kind = "ip"

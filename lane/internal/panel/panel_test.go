@@ -21,6 +21,7 @@ func setup(t *testing.T) (*httptest.Server, *http.Client, *Manager) {
 	path := filepath.Join(t.TempDir(), "c.json")
 	f.Save(path)
 	m := NewManagerIn(path, t.TempDir(), t.TempDir(), f, t.Logf)
+	m.Fwd.Load = func(string) error { return nil } // not the rules of the machine that runs the tests
 	m.Start(context.Background())
 	s := &Server{M: m, Logs: NewRing(10), Cfg: config.Panel{User: "admin", PassHash: string(h)}}
 	ts := httptest.NewServer(s.Handler())

@@ -391,6 +391,7 @@ From v1.1.0 the panel is new: Persian and English, dark and light, and it works 
   * **the client's own IP** (next version): the service on the exit sees it, directly or in a PROXY v2 header. Run
     `sudo fastlane real-ip on` on the exit first, then choose it in the form of the port. Websites still see the exit's IP;
     `lightway` cannot do it;
+  * **IPv6** (next version): clients connect over IPv4, both, or IPv6 only. The service on the exit has to listen on `::`;
   * **only from these networks**: limit a port to chosen networks;
   * download/upload speed, this month's traffic, open connections and the list of client IPs (with their traffic);
   * **plans** to sell a port: customer name, traffic (GB) per period, a new period every N days, end date,

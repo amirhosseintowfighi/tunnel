@@ -120,7 +120,7 @@ echo "### 2. a forged source without permission"
 ip -n lcli addr add 198.51.100.9/32 dev lo
 dev=$(ip -n lcli -4 -br route get 10.77.1.1 2>/dev/null | grep -o 'dev [^ ]*' | cut -d' ' -f2)
 forge(){ # forge SRC: is it seen by the exit's service?
-  ip netns exec lsrv timeout 3 python3 -c "
+  ip netns exec lsrv timeout 9 python3 -c "
 import socket;s=socket.socket(type=socket.SOCK_DGRAM);s.bind(('10.77.1.1',6000));s.settimeout(2.5)
 try: print(s.recvfrom(99)[1][0])
 except Exception: print('nothing')" > $T/forge & local p=$!; sleep 1
@@ -174,7 +174,7 @@ B=$(fwd '{"ports":"9443","proto":"tcp","exit":"de","client_ip":"proxy_v2"}'); se
 is "$(ask tcp 203.0.113.7 9443)" "de 203.0.113.7 to 9443 own" "the header names the client; the service is on 127.0.0.1"
 is "$(ask tcp 203.0.113.8 9443 big)" "de 203.0.113.8 to 9443 own x3000000" "3 MB come back"
 r=$(fwd '{"ports":"9444","to":22,"proto":"tcp","exit":"de","client_ip":"proxy_v2"}'); ok "$([[ $r == *"port 22"* ]] && echo 1)" "SSH of the exit does not get a header ($r)"
-port=$(ip netns exec lsrv nft list table ip fastlane_real | grep -o 'redirect to :[0-9]*' | head -1 | cut -d: -f2)
+port=$(ip netns exec lsrv nft list table ip fastlane_real | grep -o 'dnat to [0-9.]*:[0-9]*' | head -1 | cut -d: -f2)
 r=$(ip netns exec lsrv ss -Hltn "src 10.77.1.1:$port" | grep -c LISTEN; ip netns exec lcli python3 -c "
 import socket
 try:

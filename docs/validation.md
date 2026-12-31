@@ -327,6 +327,31 @@ e0658e47bd8a261d30568b6bbdb13fb42fae2c36040d81a7bf6ff97ca1d98269  fastlane-v1.3.
 سرویس واقعی مثل Xray یا nginx پشت PROXY v2 (فقط سرویس آزمایشی)؛ سرور واقعی. بازتولید:
 `cd lane && go build -o bin/fastlane ./cmd/fastlane && sudo test/run.sh realip`
 
+## فاز ۶.۱، H2: IPv6 کاربران
+
+تاریخ: ۲۰۲۶-۱۲-۳۱ (UTC). کرنل این ماشین IPv6 ندارد، پس تست‌های IPv6 در یک ماشین مجازی (QEMU، بدون شتاب سخت‌افزاری) با کرنل 6.8 اوبونتو اجرا شدند.
+**هنوز روی گیت‌هاب و arm64 اجرا نشده.**
+
+| تست | چه چیزی | نتیجه |
+|---|---|---|
+| `PART=main test/e2e_ipv6.sh` | یک پورت با هر دو خانواده (TCP و UDP)، سقف IP با ‎/64، سقف اتصال و سرعت مشترک، شبکه‌های مجاز، پورت فقط IPv6، سرویسی که روی `::` نیست، IP واقعی، PROXY v2، استخر و کشته شدن خروجی، زیرشبکهٔ مسیریابی‌شده، پاک شدن همه‌چیز | موفق؛ ۳۲ از ۳۲ |
+| `PART=carriers`، بستهٔ کامل ۱۲۸۰ بایتی روی هر حامل | fastlane، ‏-dns، ‏-icmp، ‏-raw، ‏sayeh، ‏sayeh-dns، ‏noise-dns، ‏noise-icmp، ‏web-tls، ‏lightway، ‏khaymali، ‏vxlan، ‏gre، ‏golden-gre، ‏ipsec-udp، ‏-esp، ‏-fou، ‏-moi، ‏ssh، ‏frp، ‏backhaul | رسید (در چند اجرای جدا) |
+| `test/e2e_realip.sh` | رگرسیون H1 | موفق، روی همین ماشین و در VM |
+| بقیهٔ e2eها | رگرسیون | ۱۴ e2e موفق (همراه realip)؛ `ipv6`، ‏`ipv6-carriers`، ‏`kernel` و `ipsec` اینجا skip (ماژول کرنل نیست). نصب با systemd (`test/install.sh`): ۷۵ از ۷۵ |
+| `go test -race ./...`، ‏`go vet`، ‏`govulncheck` | همهٔ بسته‌ها | موفق؛ بدون آسیب‌پذیری |
+| fuzz: ‏`FuzzRender` (با خود nft)، ‏`FuzzParseMsgs` | آدرس‌ها و پاسخ‌های کرنل | بدون crash |
+| `internal/dnsfo` | رکورد AAAA با DNS ساختگی | موفق |
+| مرورگر (Playwright)، یک‌باره با دادهٔ ساختگی | فرم و فهرست پورت، فارسی و انگلیسی، پهنای ۱۲۰۰ و ۳۹۰ | موفق |
+
+باگ‌هایی که پیدا و رفع شد:
+- CI مربوط به H1 قرمز شد: روی کرنل اوبونتو `/proc/net/nf_conntrack` نیست و فهرست کاربران خالی می‌ماند (در v1.4.0 هم). حالا از netlink خوانده می‌شود.
+- همان CI: فیلتر مبدأ در H1 بسته‌های خود `ipsec-fou` را می‌انداخت.
+- `lightway` آدرس ورودی را عوض می‌کند؛ لینک IPv6 حالا به آدرسی جواب می‌دهد که خروجی واقعاً می‌بیند.
+
+**اجرا نشد:** IPv6 روی `xray` (سایت Reality در دسترس نبود)، ‏`6to4` (این تست IPv6 دستگاه‌ها را عمداً خاموش می‌کند)، ‏`4in6` و `fastlane-spoof`؛ Xray یا 3x-ui واقعی پشت IPv6؛ رکورد AAAA روی Cloudflare
+واقعی؛ سرور واقعی. بازتولید، روی ماشینی با IPv6 و ماژول `sit`:
+`cd lane && go build -o bin/fastlane ./cmd/fastlane && sudo test/run.sh ipv6 ipv6-carriers`
+
 ## آنچه آزمایش‌ها ثابت کردند
 
 - **شنود (`e2e_streams.sh`):** متن نشانه‌دار داخل هر ۵ حامل جریانی در ۰ بسته دیده شد. همان تست با باینری v1.2.0 شکست می‌خورد: backhaul متن را

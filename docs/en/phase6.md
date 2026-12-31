@@ -17,7 +17,7 @@ Phase 5 is closed: v1.4.0 is out, the signing key is the owner's (`release.pub`)
 | Id | Need | State in v1.4.0 | Evidence | Overlap with phase 5 |
 |---|---|---|---|---|
 | H1 | The client's own IP on the exit, PROXY v2 | absent; **done now** | every port was masqueraded: `internal/forward/forward.go:450` | — |
-| H2 | IPv6 next to IPv4 | absent | `table ip`: `internal/forward/forward.go:386`; only the AAAA record exists: `internal/cloudflare/cloudflare.go:111` | — |
+| H2 | IPv6 next to IPv4 | absent; **built now** | `table ip`: `internal/forward/forward.go:386`; only the AAAA record exists: `internal/cloudflare/cloudflare.go:111` | — |
 | H3 | Raw protocols (GRE, ESP, ICMP) and L2TP/IPsec | absent | tcp, udp and both only: `internal/forward/forward.go:180-186` | — |
 | H4 | Managing carriers of both sides from the entry's panel | partial | invite change with a way back: `internal/panel/trial.go:36`; no command channel | 5.1, over SSH |
 | H5 | Reverse direction (the exit connects) | absent | the entry always connects: `internal/carrier/pipe.go:159-275` | — |
@@ -38,7 +38,7 @@ Phase 5 is closed: v1.4.0 is out, the signing key is the owner's (`release.pub`)
 
 ## Order
 
-1. **6.1:** H1 (done), H2, H4, then H3 and H5
+1. **6.1:** H1 and H2 (done), H4, then H3 and H5
 2. **6.2:** H6, H7, H19
 3. **6.3:** H10, H8, H9
 4. **6.4:** H11, H12, H13
@@ -71,3 +71,24 @@ header. Also a list of allowed networks.
 - **Websites still see the exit's IP.** No packet with a client's address leaves the exit to the internet.
 - `lightway` translates addresses itself and cannot deliver the client's IP; the panel says so.
 - Existing configs do not change.
+
+## H2: what was built
+
+Three choices for each port: IPv4 only (default, as before), both, or IPv6 only. Both share the plan, quota, speed limit, pool
+and backup exit.
+
+- **The carriers did not change.** On top of the IPv4 tunnel of each carrier there is a 6in4 link (`sit`) with private
+  addresses (`fd66:6c61:7374::/96`). Its MTU is 1280, so a large IPv6 packet goes through the tunnel in two pieces. The MSS is
+  held at 1120, so TCP is not cut.
+- **Readiness is measured:** the entry sends its signed request over the link itself too, in large packets. The port opens
+  for IPv6 only after the answer. Until then it stays closed and the panel says why.
+- **The service on the exit has to listen on `::`.** When it is on `0.0.0.0` only, the panel says so, with the port.
+- **Max IPs:** a /64 counts as one client, because one subscriber usually has a whole /64. The limit is per family: with a
+  limit of 1, one IPv4 address and one /64 are let in together. Connections, speed and quota are shared.
+- **Own IP and PROXY v2** work for IPv6 too, with the same `real-ip` permission on the exit.
+- **Routed networks:** the routing of an exit takes IPv6 networks; they reach the internet with the exit's public IPv6.
+- **DNS failover:** IPv6 addresses among the servers get an AAAA record of their own and are checked over IPv6. When all of
+  them are down the record stays as it is.
+- **`forwarding` and `accept_ra`:** before IPv6 forwarding is switched on, `accept_ra=1` becomes 2. Otherwise a server that
+  gets its IPv6 from router advertisements would lose its route.
+- Both servers need this version and the `sit` module. No link and no rule is made while no port asks for IPv6.

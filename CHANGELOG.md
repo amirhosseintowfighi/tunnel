@@ -9,10 +9,16 @@ Update the exits first; an entry tells you when an exit is too old for this.
   exit has to allow it once with `sudo fastlane real-ip on`. Websites still see the exit's IP. `lightway` cannot do it.
 - **Only from these networks**: a port can be limited to chosen networks.
 
+- **IPv6 for clients**, per port: IPv4 (default), both, or IPv6 only, with the same plan, limits and pool. A /64 counts as one
+  client. The service on the exit has to listen on `::`. Both servers need this version and the `sit` module.
+- **IPv6 in DNS failover:** servers with an IPv6 address get an AAAA record, checked over IPv6.
+
 ### Security
 - An exit drops packets from the tunnels whose source is not an address of the tunnel, unless `real-ip` is on.
 
 ### Fixed
+- On kernels without `/proc/net/nf_conntrack` (Ubuntu 24.04 among them) the list of clients was empty and pools did not
+  see the open connections.
 - `khaymali` could stay down after its session ended: the exit kept the device busy and refused the new session until
   something was sent into the tunnel.
 

@@ -83,6 +83,9 @@ func openSix(ctx context.Context, e config.Exit, c sup.CState, q realip.SixReque
 	long := q
 	long.Pad = strings.Repeat("x", 3000)
 	over := func() (realip.SixAnswer, error) {
+		if ctx.Err() != nil {
+			return realip.SixAnswer{}, ctx.Err()
+		}
 		if err := six.Up(c.Dev, c.Local, c.Peer); err != nil {
 			return realip.SixAnswer{}, err
 		}
@@ -234,7 +237,9 @@ func (m *Manager) syncSix(ctx context.Context, states []sup.State, c config.Clie
 			}
 			if !q.Want {
 				x.busy[k] = true
+				m.sixBusy.Add(1)
 				go func() {
+					defer m.sixBusy.Done()
 					x.shut(ctx, e, cs)
 					x.mu.Lock()
 					defer x.mu.Unlock()
@@ -256,7 +261,9 @@ func (m *Manager) syncSix(ctx context.Context, states []sup.State, c config.Clie
 				continue
 			}
 			x.busy[k] = true
+			m.sixBusy.Add(1)
 			go func() {
+				defer m.sixBusy.Done()
 				a, err := x.open(ctx, e, cs, q, old.ok())
 				if ctx.Err() != nil {
 					return
@@ -320,7 +327,6 @@ func (m *Manager) sixRoutes(states []sup.State, c config.Client, done map[string
 func (m *Manager) sixLoop(ctx context.Context) {
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
-	defer six.Cleanup()
 	done := map[string]string{}
 	for {
 		select {

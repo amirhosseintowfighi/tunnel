@@ -220,7 +220,9 @@ if [ -n "${DEBUG:-}" ]; then ip -n lcli -6 rule; ip -n lcli -6 route show table 
 
 fi
 echo "### 9. the end"
-kill $E1; sleep 3
+kill $E1; S=$SECONDS
+for _ in $(seq 1 100); do ip netns pids lcli | grep -qx "$E1" || break; sleep .2; done
+ok "$(ip netns pids lcli | grep -qx "$E1" || echo 1)" "the entry has stopped, after $((SECONDS-S)) s"
 is "$(ip -n lcli -o link | grep -c fl6-)" 0 "no link is left on the entry"
 echo "passed $pass, failed $fail"
 [ $fail = 0 ] || { tail -15 $T/entry.log; tail -8 $T/exit.log; cat $T/svc.log | tail -5; exit 1; }

@@ -26,6 +26,7 @@ import (
 	"lane/internal/metrics"
 	"lane/internal/notify"
 	"lane/internal/ops"
+	"lane/internal/six"
 	"lane/internal/sup"
 	"lane/internal/sysinfo"
 )
@@ -75,6 +76,7 @@ type Manager struct {
 	pool      pools
 	poolView  map[int][]MemberView
 	six       sixLinks
+	sixBusy   sync.WaitGroup // what may still make an IPv6 link
 	real      realIPs
 	sixWhy    map[int]string // ports that clients with IPv6 cannot use now
 	sixNote   map[int]string // ports with IPv6 whose service does not listen on it
@@ -152,7 +154,8 @@ func (m *Manager) Start(ctx context.Context) {
 	go m.loop(ctx)
 	go m.poolLoop(ctx)
 	go m.realLoop(ctx)
-	go m.sixLoop(ctx)
+	m.sixBusy.Add(1)
+	go func() { defer m.sixBusy.Done(); m.sixLoop(ctx) }()
 	if d := m.f.Client.DNS; d != nil && d.Token != "" && d.Zone != "" && d.Record != "" && len(d.Targets)+len(d.Targets6) > 0 {
 		dns := dnsfo.New(*d, m.targetUp)
 		m.mu.Lock()
@@ -298,6 +301,14 @@ func (m *Manager) Wait() {
 		}
 		m.mu.Unlock()
 	}
+	// The links go last, when nothing makes a new one any more.
+	quiet := make(chan struct{})
+	go func() { m.sixBusy.Wait(); close(quiet) }()
+	select {
+	case <-quiet:
+	case <-time.After(8 * time.Second):
+	}
+	six.Cleanup()
 	m.Fwd.Poll()
 	m.Met.Save()
 	m.Bench.Save(time.Now())

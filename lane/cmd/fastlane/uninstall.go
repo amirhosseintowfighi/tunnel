@@ -17,6 +17,7 @@ import (
 	"lane/internal/ops"
 	"lane/internal/panel"
 	"lane/internal/raw"
+	"lane/internal/realip"
 	"lane/internal/ui"
 )
 
@@ -100,12 +101,13 @@ func uninstall(cfgPath string, yes, keepCfg bool) {
 	time.Sleep(time.Second)
 
 	ui.Step(3, 3, "Cleaning up")
-	for _, t := range []string{"fastlane_exit", "fastlane_entry", "fastlane_fwd", "fastlane_limits"} {
+	for _, t := range []string{"fastlane_exit", realip.Table, "fastlane_entry", "fastlane_fwd", "fastlane_limits"} {
 		if _, err := ops.Run("nft", "delete", "table", "ip", t); err == nil {
 			ui.OK("removed nft table %s", t)
 		}
 	}
 	raw.Cleanup()
+	realip.Cleanup()
 	if f != nil && f.Client != nil {
 		for _, e := range f.Client.Exits {
 			ops.ClearPolicy(100 + e.Index)

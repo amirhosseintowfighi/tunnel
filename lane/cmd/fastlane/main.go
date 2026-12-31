@@ -47,6 +47,7 @@ func usage() {
   fastlane carriers [-c config]         list the carriers and which of them need an approval
   fastlane carriers approve|revoke NAME... [-exit NAME]   accept the warning of a risky carrier, or turn it off
   fastlane carriers seal NAME           encrypt an frp or backhaul carrier made before v1.3.0 (run it on both servers)
+  fastlane real-ip [on|off] [-c config]   (exit) let the services here see the clients' own addresses (default: off)
   fastlane addon list|fetch|install FILE   programs of the xray, frp and backhaul carriers
   fastlane restore-config [-c config]   go back to the config that setup replaced
   fastlane spoof-scan send|recv ...     find source addresses the path lets through (for the spoof carrier)
@@ -95,6 +96,8 @@ func main() {
 		cmdTerminal(args)
 	case "addon":
 		cmdAddon(args)
+	case "real-ip":
+		cmdRealIP(args)
 	case "carriers":
 		cmdCarriers(args)
 	case "restore-config":

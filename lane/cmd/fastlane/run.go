@@ -20,6 +20,8 @@ import (
 	"lane/internal/ops"
 	"lane/internal/panel"
 	"lane/internal/raw"
+	"lane/internal/realip"
+	"lane/internal/speed"
 	"lane/internal/sup"
 	"lane/internal/ui"
 )
@@ -58,6 +60,7 @@ func cmdRun(args []string) {
 		debug.SetMemoryLimit(ops.MemoryLimit())
 	}
 	raw.Cleanup() // rules of a run that was killed
+	realip.Cleanup()
 	switch f.Role {
 	case "exit":
 		warnRisky(f, log.Printf)
@@ -98,6 +101,8 @@ func runExit(ctx context.Context, path string, wd time.Duration) {
 		}
 		return ""
 	})
+	real := realip.New(log.Printf)
+	defer real.Close()
 	var s *config.Server
 	for ctx.Err() == nil {
 		f, err := config.Load(path)
@@ -111,8 +116,16 @@ func runExit(ctx context.Context, path string, wd time.Duration) {
 		}
 		sctx, cancel := context.WithCancel(ctx)
 		prepareExit(sctx, s)
+		if err := real.Configure(s.RealIP, s.Index, 22, speed.Port); err != nil {
+			// without the rules nothing would check the sources
+			log.Printf("clients' own addresses stay off, the rules do not load: %v", err)
+			off := *s
+			off.RealIP = false
+			s = &off
+			real.Configure(false, s.Index)
+		}
 		done := make(chan error, 1)
-		go func() { done <- carrier.RunServer(sctx, *s, log.Printf) }()
+		go func() { done <- carrier.RunServer(sctx, *s, real, log.Printf) }()
 		select {
 		case <-hup:
 			log.Printf("SIGHUP: reloading configuration")
@@ -141,7 +154,11 @@ func exitNAT(s *config.Server) error {
 	return ops.Masquerade("fastlane_exit", "", fmt.Sprintf(`ip saddr 10.77.%d.0/24 oifname != "fs*" masquerade`, s.Index))
 }
 
-func entryNAT() error { return ops.Masquerade("fastlane_entry", "", `oifname "fl*" masquerade`) }
+// entryNAT hides every address behind the tunnel's, except that of a client whose
+// port passes it on: the table of the forwarded ports decides about those.
+func entryNAT() error {
+	return ops.Masquerade("fastlane_entry", "", fmt.Sprintf(`oifname "fl*" ct mark & 0x%08x != 0x%08x masquerade`, uint32(realip.MarkMask), realip.Mark))
+}
 
 func prepareExit(ctx context.Context, s *config.Server) {
 	if s.NAT {

@@ -166,7 +166,7 @@ func khaymaliClient(ctx context.Context, e config.Exit, c config.Carrier, dev, s
 	return nil
 }
 
-func khaymaliServer(ctx context.Context, sc config.ServerCarrier, bind, dev, srvIP string, clients []config.Identity, lg Logf) error {
+func khaymaliServer(ctx context.Context, sc config.ServerCarrier, bind, dev, srvIP, cliIP string, clients []config.Identity, lg Logf) error {
 	bin, err := FindBin("khaymali")
 	if err != nil {
 		return err
@@ -176,7 +176,21 @@ func khaymaliServer(ctx context.Context, sc config.ServerCarrier, bind, dev, srv
 		args = append(args, "--allow", c.NoisePub)
 	}
 	spawn(ctx, func() { supervise(ctx, lg, []string{"KHAYMALI_KEY=" + sc.NoisePriv}, nil, nil, args...) })
+	spawn(ctx, func() { nudge(ctx, cliIP) })
 	return nil
+}
+
+// nudge sends a small packet into the tunnel now and then. When a session of
+// khaymali ends, its exit keeps the device open until the next packet leaves
+// through it, and refuses the entry's new session until then.
+func nudge(ctx context.Context, peer string) {
+	for ctx.Err() == nil {
+		if c, err := net.Dial("udp4", net.JoinHostPort(peer, "9")); err == nil { // discard
+			c.Write([]byte{0})
+			c.Close()
+		}
+		sleepCtx(ctx, 3*time.Second)
+	}
 }
 
 // endpointHost resolves host to its first IPv4 string.

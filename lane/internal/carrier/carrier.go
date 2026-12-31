@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -17,10 +18,12 @@ import (
 	"github.com/flynn/noise"
 
 	"lane/internal/config"
+	"lane/internal/control"
 	"lane/internal/dgram"
 	"lane/internal/facade"
 	"lane/internal/link"
 	"lane/internal/ops"
+	"lane/internal/realip"
 	"lane/internal/sayeh"
 	"lane/internal/secure"
 	"lane/internal/shim"
@@ -380,8 +383,9 @@ func endpointFor(c config.Carrier, host string) (string, error) {
 
 // RunServer runs every carrier of the exit until ctx ends. A carrier that
 // cannot start or fails (its port is taken, a download failed, ...) is retried
-// on its own; the others keep running.
-func RunServer(ctx context.Context, s config.Server, logf Logf) error {
+// on its own; the others keep running. real, if not nil, answers the entry's
+// requests to see the clients' own addresses.
+func RunServer(ctx context.Context, s config.Server, real *realip.Exit, logf Logf) error {
 	if len(s.Carriers) == 0 {
 		return errors.New("the config has no carriers")
 	}
@@ -389,7 +393,7 @@ func RunServer(ctx context.Context, s config.Server, logf Logf) error {
 	if bind == "" {
 		bind = "0.0.0.0"
 	}
-	x := &exitServer{s: s, bind: bind, shares: map[int]*dnsShare{}}
+	x := &exitServer{s: s, bind: bind, real: real, shares: map[int]*dnsShare{}}
 	if len(s.Clients) > 0 {
 		x.entryIP, x.entryIP6 = s.Clients[0].PublicIP, s.Clients[0].PublicIP6
 	}
@@ -415,6 +419,7 @@ type exitServer struct {
 	s                 config.Server
 	bind              string
 	entryIP, entryIP6 string
+	real              *realip.Exit
 
 	mu     sync.Mutex
 	shares map[int]*dnsShare
@@ -446,6 +451,26 @@ func (x *exitServer) keep(ctx context.Context, sc config.ServerCarrier, lg Logf)
 		}
 		sleepCtx(ctx, wait)
 		wait = min(wait*2, retryMax)
+	}
+}
+
+// requests answers what the entry asks for inside the tunnel of a carrier.
+func (x *exitServer) requests(c config.Carrier, dev, srvIP, cliIP string) func(byte, net.Conn) bool {
+	return func(op byte, conn net.Conn) bool {
+		if op != control.Byte || x.real == nil {
+			return false
+		}
+		control.Serve(conn, srvIP, x.allowPin, func(pin, op string, in json.RawMessage) (any, error) {
+			if op != "real-ip" {
+				return nil, errors.New("this exit does not know that request")
+			}
+			d, err := realip.DevOf(dev, srvIP, cliIP, c.NoClientAddress())
+			if err != nil {
+				return nil, err
+			}
+			return x.real.Handle(d, pin, in)
+		})
+		return true
 	}
 }
 
@@ -622,7 +647,9 @@ func (x *exitServer) run(ctx context.Context, sc config.ServerCarrier, lg Logf) 
 	devName := "fs" + sc.Short
 	p := proto(sc.Carrier)
 	speedServer := func() {
-		spawn(ctx, func() { speed.ServeWhenReady(ctx, net.JoinHostPort(srvIP, fmt.Sprint(speed.Port))) })
+		spawn(ctx, func() {
+			speed.ServeWhenReady(ctx, net.JoinHostPort(srvIP, fmt.Sprint(speed.Port)), x.requests(sc.Carrier, devName, srvIP, cliIP))
+		})
 	}
 	needEntry := func() error {
 		if x.entryIP == "" {
@@ -643,7 +670,7 @@ func (x *exitServer) run(ctx context.Context, sc config.ServerCarrier, lg Logf) 
 	case "lightway":
 		err = lightwayServer(ctx, sc, bind, devName, srvIP, cliIP, lg)
 	case "khaymali":
-		err = khaymaliServer(ctx, sc, bind, devName, srvIP, x.s.Clients, lg)
+		err = khaymaliServer(ctx, sc, bind, devName, srvIP, cliIP, x.s.Clients, lg)
 	case "golden-gre", "6to4", "vxlan", "gre":
 		if err = needEntry(); err != nil {
 			break
@@ -689,7 +716,11 @@ func (x *exitServer) run(ctx context.Context, sc config.ServerCarrier, lg Logf) 
 		var peers []sayeh.Peer
 		for _, c := range x.s.Clients {
 			if c.SayehPub != "" {
-				peers = append(peers, sayeh.Peer{PublicKey: c.SayehPub, AllowedIP: cliIP + "/32"})
+				allowed := cliIP + "/32"
+				if x.s.RealIP {
+					allowed = "0.0.0.0/0" // the rules of realip check the sources
+				}
+				peers = append(peers, sayeh.Peer{PublicKey: c.SayehPub, AllowedIP: allowed})
 			}
 		}
 		opened := false

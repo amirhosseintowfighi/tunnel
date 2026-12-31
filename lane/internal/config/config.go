@@ -130,6 +130,12 @@ type Forward struct {
 	Check          string   `json:"check,omitempty"`       // "tcp": connect through the tunnel to the service
 	CheckEvery     int      `json:"check_every,omitempty"` // seconds (default 5)
 	ManualFailback bool     `json:"manual_failback,omitempty"`
+
+	// ClientIP says what the service on the exit sees as the client's address:
+	// "" the entry's tunnel address, "preserve" the client's own, "proxy_v2" the
+	// client's own in a PROXY protocol v2 header (TCP only).
+	ClientIP  string   `json:"client_ip,omitempty"`
+	AllowFrom []string `json:"allow_from,omitempty"` // only clients of these networks (empty = everyone)
 }
 
 // Member is one exit serving a pool.
@@ -325,6 +331,7 @@ type Server struct {
 	NAT      bool            `json:"nat"`
 	OutIface string          `json:"out_iface,omitempty"`
 	Approved Approvals       `json:"approved,omitempty"` // the risky carriers accepted on this server
+	RealIP   bool            `json:"real_ip,omitempty"`  // let the entry show its clients' own addresses to the services here
 }
 
 type File struct {

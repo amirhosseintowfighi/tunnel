@@ -129,3 +129,12 @@ func (f *File) Migrate() {
 		}
 	}
 }
+
+// NoClientAddress says why a carrier cannot pass on packets with a client's own
+// address ("" = it can).
+func (c Carrier) NoClientAddress() string {
+	if c.Proto == "lightway" {
+		return "lightway replaces every source address with its own"
+	}
+	return ""
+}

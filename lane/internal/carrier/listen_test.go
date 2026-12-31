@@ -74,7 +74,9 @@ func TestBindForPrograms(t *testing.T) {
 			{"0.0.0.0:0", "0.0.0.0", ""},
 		} {
 			t.Run(c.proto+c.wire+"/"+at.busy+"/"+at.bind, func(t *testing.T) {
-				t.Parallel() // a port in use is waited for
+				if at.busy != "" { // else another one could take the port just released
+					t.Parallel() // a port in use is waited for
+				}
 				first := at.busy
 				if first == "" {
 					first = "0.0.0.0:0"

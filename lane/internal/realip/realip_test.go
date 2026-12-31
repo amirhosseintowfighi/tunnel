@@ -147,3 +147,17 @@ func TestStaleRules(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+// What the kernel decrypted for a service of the exit may have any address, but
+// not what comes out of a tunnel of ours that is made of IPsec.
+func TestDecrypted(t *testing.T) {
+	d := Dev{Name: "fsfl", Addr: "10.77.1.1", Peer: "10.77.1.2"}
+	own := Dev{Name: "fsipu", Addr: "10.77.1.5", Peer: "10.77.1.6", N: 1, IPsec: true}
+	s := render(false, 1, []*devState{{Dev: d}, {Dev: own}}, nil, "")
+	if !strings.Contains(s, `iifname "fsfl" meta secpath exists return`) || strings.Count(s, "secpath") != 1 {
+		t.Error(s)
+	}
+	if s = render(true, 1, []*devState{{Dev: own.six()}}, nil, ""); strings.Contains(s, "secpath") {
+		t.Error(s)
+	}
+}

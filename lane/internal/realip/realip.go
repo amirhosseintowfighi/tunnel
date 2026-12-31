@@ -75,13 +75,14 @@ type Dev struct {
 	Name, Addr, Peer string // interface, the exit's address on it, the entry's
 	N                int    // number of the /30 in the exit's /24
 	NoSource         string // why this carrier cannot pass other addresses ("" = it can)
+	IPsec            bool   // what comes out of it was decrypted by the kernel
 	v6               bool   // the link for IPv6 over a tunnel, see six
 }
 
 // six is the link for IPv6 over the tunnel d. The tunnel's own packets around it
 // have the entry's address, so a carrier that replaces addresses does no harm.
 func (d Dev) six() Dev {
-	return Dev{Name: six.Name(d.Name), Addr: six.Addr(d.Addr), Peer: six.Addr(d.Peer), N: d.N, v6: true}
+	return Dev{Name: six.Name(d.Name), Addr: six.Addr(d.Addr), Peer: six.Addr(d.Peer), N: d.N, IPsec: d.IPsec, v6: true}
 }
 
 type wish struct {
@@ -434,6 +435,11 @@ func render(v6 bool, index int, devs []*devState, proxy map[string][]string, own
 	for _, d := range devs {
 		to := fmt.Sprintf("iifname %q %s daddr %s", d.Name, ip, d.Addr)
 		fmt.Fprintf(&in, "  %s %s saddr != %s fib saddr type != local ct mark set %s return\n", to, ip, private, d.mark())
+		// What the kernel decrypted from a packet that came this way belongs to
+		// an IPsec service of this server, which decides about its addresses.
+		if !d.IPsec {
+			fmt.Fprintf(&in, "  iifname %q meta secpath exists return\n", d.Name)
+		}
 		if p := proxy[d.Name]; len(p) > 0 && d.port > 0 {
 			fmt.Fprintf(&nat, "  %s tcp dport { %s } dnat to %s\n", to, strings.Join(merge(p), ", "), net.JoinHostPort(d.Addr, strconv.Itoa(d.port)))
 		}

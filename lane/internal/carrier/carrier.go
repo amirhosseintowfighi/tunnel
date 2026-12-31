@@ -389,6 +389,7 @@ func endpointFor(c config.Carrier, host string) (string, error) {
 func (x *exitServer) requests(ctx context.Context, c config.Carrier, dev, srvIP, cliIP string) func(byte, net.Conn) bool {
 	handle := func(from net.Addr, pin, op string, in json.RawMessage) (any, error) {
 		d, err := realip.DevOf(dev, srvIP, cliIP, c.NoClientAddress())
+		d.IPsec = c.Proto == "ipsec"
 		if err != nil {
 			return nil, err
 		}

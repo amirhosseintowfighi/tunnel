@@ -21,8 +21,15 @@ type Flow struct {
 	Src      netip.Addr // who opened it
 	Peer     netip.Addr // who answers, after translation
 	Mark     uint32
-	Closing  bool  // TCP that is ending or has ended
-	Up, Down int64 // bytes from and to Src
+	Closing  bool       // TCP that is ending or has ended
+	Up, Down int64      // bytes from and to Src
+	Proto    uint8      // 6 = TCP
+	Dst      netip.Addr // where Src sent to
+	As       netip.Addr // the address of Src that Peer sees
+	Port     uint16     // and to which port
+
+	orig []byte // as the kernel names it
+	fam  uint8
 }
 
 // Marked lists the connections whose mark is value in the bits of mask.
@@ -42,6 +49,7 @@ func Marked(value, mask uint32) []Flow {
 const (
 	msgNew = unix.NFNL_SUBSYS_CTNETLINK << 8   // IPCTNL_MSG_CT_NEW
 	msgGet = unix.NFNL_SUBSYS_CTNETLINK<<8 | 1 // IPCTNL_MSG_CT_GET
+	msgDel = unix.NFNL_SUBSYS_CTNETLINK<<8 | 2 // IPCTNL_MSG_CT_DELETE
 
 	attrOrig, attrReply, attrProto, attrMark  = 1, 2, 4, 8
 	attrCountOrig, attrCountReply, attrMarkMk = 9, 10, 21
@@ -92,6 +100,51 @@ func dump(value, mask uint32) ([]Flow, error) {
 	return out, nil
 }
 
+// Forget removes connections from the kernel's list, so that their next packet is
+// looked at like a first one. Those that were read from /proc stay.
+func Forget(fs []Flow) (n int, err error) {
+	s, err := unix.Socket(unix.AF_NETLINK, unix.SOCK_RAW|unix.SOCK_CLOEXEC, unix.NETLINK_NETFILTER)
+	if err != nil {
+		return 0, err
+	}
+	defer unix.Close(s)
+	unix.SetsockoptTimeval(s, unix.SOL_SOCKET, unix.SO_RCVTIMEO, &unix.Timeval{Sec: 5})
+	buf := make([]byte, 64<<10)
+	for i, f := range fs {
+		if len(f.orig) == 0 {
+			continue
+		}
+		if err := unix.Sendto(s, delMsg(f, uint32(i+1)), 0, &unix.SockaddrNetlink{Family: unix.AF_NETLINK}); err != nil {
+			return n, err
+		}
+		k, _, err := unix.Recvfrom(s, buf, 0)
+		if err != nil {
+			return n, err
+		}
+		if k >= 20 && binary.NativeEndian.Uint16(buf[4:]) == unix.NLMSG_ERROR && binary.NativeEndian.Uint32(buf[16:]) == 0 {
+			n++ // otherwise it ended by itself meanwhile
+		}
+	}
+	return n, nil
+}
+
+func delMsg(f Flow, seq uint32) []byte {
+	ne := binary.NativeEndian
+	q := make([]byte, 24, 24+len(f.orig)+4)
+	q = append(q, f.orig...)
+	for len(q)%4 != 0 {
+		q = append(q, 0)
+	}
+	ne.PutUint32(q, uint32(len(q)))
+	ne.PutUint16(q[4:], msgDel)
+	ne.PutUint16(q[6:], unix.NLM_F_REQUEST|unix.NLM_F_ACK)
+	ne.PutUint32(q[8:], seq)
+	q[16] = f.fam
+	ne.PutUint16(q[20:], uint16(4+len(f.orig)))
+	ne.PutUint16(q[22:], unix.NLA_F_NESTED|attrOrig)
+	return q
+}
+
 // parseMsgs reads the messages of one packet from the kernel; done says that it
 // was the last one of the list.
 func parseMsgs(b []byte, value, mask uint32) (out []Flow, done bool, err error) {
@@ -115,6 +168,7 @@ func parseMsgs(b []byte, value, mask uint32) (out []Flow, done bool, err error) 
 		case msgNew:
 			if len(body) >= 4 {
 				if f, ok := parseFlow(body[4:]); ok && f.Mark&mask == value {
+					f.fam = body[0]
 					out = append(out, f)
 				}
 			}
@@ -138,11 +192,11 @@ func attrs(b []byte, f func(typ uint16, v []byte)) {
 
 func parseFlow(b []byte) (Flow, bool) {
 	var f Flow
-	src := func(v []byte) (a netip.Addr) {
+	addr := func(v []byte, v4, v6 uint16) (a netip.Addr) {
 		attrs(v, func(t uint16, v []byte) {
 			if t == 1 { // CTA_TUPLE_IP
 				attrs(v, func(t uint16, v []byte) {
-					if t == 1 || t == 3 { // CTA_IP_V4_SRC, CTA_IP_V6_SRC
+					if t == v4 || t == v6 {
 						if x, ok := netip.AddrFromSlice(v); ok {
 							a = x.Unmap()
 						}
@@ -152,6 +206,7 @@ func parseFlow(b []byte) (Flow, bool) {
 		})
 		return a
 	}
+	src := func(v []byte) netip.Addr { return addr(v, 1, 3) } // CTA_IP_V4_SRC, CTA_IP_V6_SRC
 	bytes := func(v []byte) (n int64) {
 		attrs(v, func(t uint16, v []byte) {
 			if t == 2 && len(v) == 8 { // CTA_COUNTERS_BYTES
@@ -163,9 +218,21 @@ func parseFlow(b []byte) (Flow, bool) {
 	attrs(b, func(t uint16, v []byte) {
 		switch t {
 		case attrOrig:
-			f.Src = src(v)
+			f.Src, f.Dst, f.orig = src(v), addr(v, 2, 4), append([]byte(nil), v...)
+			attrs(v, func(t uint16, v []byte) {
+				if t == 2 { // CTA_TUPLE_PROTO
+					attrs(v, func(t uint16, v []byte) {
+						if t == 1 && len(v) == 1 { // CTA_PROTO_NUM
+							f.Proto = v[0]
+						}
+						if t == 3 && len(v) == 2 { // CTA_PROTO_DST_PORT
+							f.Port = binary.BigEndian.Uint16(v)
+						}
+					})
+				}
+			})
 		case attrReply:
-			f.Peer = src(v)
+			f.Peer, f.As = src(v), addr(v, 2, 4)
 		case attrMark:
 			if len(v) == 4 {
 				f.Mark = binary.BigEndian.Uint32(v)
@@ -197,7 +264,7 @@ func parseProc(r io.Reader, value, mask uint32) []Flow {
 	for sc.Scan() {
 		line := sc.Text()
 		var f Flow
-		srcs, counts, marked := 0, 0, false
+		srcs, dsts, counts, marked := 0, 0, 0, false
 		for _, w := range strings.Fields(line) {
 			k, v, ok := strings.Cut(w, "=")
 			if !ok {
@@ -211,6 +278,18 @@ func parseProc(r io.Reader, value, mask uint32) []Flow {
 				} else {
 					f.Peer = a.Unmap()
 				}
+			case "dst":
+				a, _ := netip.ParseAddr(v)
+				if dsts++; dsts == 1 {
+					f.Dst = a.Unmap()
+				} else {
+					f.As = a.Unmap()
+				}
+			case "dport":
+				if dsts == 1 {
+					n, _ := strconv.ParseUint(v, 10, 16)
+					f.Port = uint16(n)
+				}
 			case "bytes":
 				n, _ := strconv.ParseInt(v, 10, 64)
 				if counts++; counts == 1 {
@@ -222,6 +301,10 @@ func parseProc(r io.Reader, value, mask uint32) []Flow {
 				n, err := strconv.ParseUint(v, 10, 32)
 				f.Mark, marked = uint32(n), err == nil
 			}
+		}
+		if w := strings.Fields(line); len(w) > 3 {
+			n, _ := strconv.ParseUint(w[3], 10, 8)
+			f.Proto = uint8(n)
 		}
 		f.Closing = strings.Contains(line, "TIME_WAIT") || strings.Contains(line, "CLOSE")
 		if marked && f.Src.IsValid() && f.Mark&mask == value {

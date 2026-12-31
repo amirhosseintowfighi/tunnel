@@ -31,7 +31,7 @@ func sample() []byte {
 	const nested = 0x8000
 	flow := func(src, peer []byte, ip uint16, state byte) []byte {
 		return msg(msgNew, cat([]byte{0, 0, 0, 0},
-			attr(attrOrig|nested, attr(1|nested, attr(ip, src...)...)...),
+			attr(attrOrig|nested, append(attr(1|nested, append(attr(ip, src...), attr(ip+1, src...)...)...), attr(2|nested, append(attr(1, 17), attr(3, 1, 244)...)...)...)...),
 			attr(attrReply|nested, attr(1|nested, attr(ip, peer...)...)...),
 			attr(attrProto|nested, attr(1|nested, attr(1, state)...)...),
 			attr(attrCountOrig|nested, attr(2, 0, 0, 0, 0, 0, 0, 1, 0)...),
@@ -51,6 +51,9 @@ func TestParseMsgs(t *testing.T) {
 		t.Errorf("%+v", f)
 	}
 	if f := fs[1]; f.Src.String() != "2001:db8::1" || f.Peer.String() != "2001:db8::2" || !f.Closing {
+		t.Errorf("%+v", f)
+	}
+	if f := fs[0]; f.Dst != f.Src || f.As != f.Peer && f.As.IsValid() || f.Proto != 17 || f.Port != 500 || len(f.orig) == 0 {
 		t.Errorf("%+v", f)
 	}
 	if fs, _, _ := parseMsgs(sample(), 0x48000000, 0xfe000000); len(fs) != 0 {

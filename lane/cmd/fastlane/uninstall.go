@@ -18,6 +18,7 @@ import (
 	"lane/internal/panel"
 	"lane/internal/raw"
 	"lane/internal/realip"
+	"lane/internal/steady"
 	"lane/internal/ui"
 )
 
@@ -110,6 +111,7 @@ func uninstall(cfgPath string, yes, keepCfg bool) {
 	}
 	raw.Cleanup()
 	realip.Cleanup()
+	steady.Cleanup()
 	if f != nil && f.Client != nil {
 		for _, e := range f.Client.Exits {
 			ops.ClearPolicy(100 + e.Index)

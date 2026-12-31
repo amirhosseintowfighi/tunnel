@@ -296,6 +296,11 @@ func (m *Manager) routes() map[int]forward.Route {
 	views, whys := map[int][]MemberView{}, map[int]string{}
 	whys6, notes6 := map[int]string{}, map[int]string{}
 	defer func() {
+		for _, f := range m.Client().Forwards {
+			r := out[f.ID]
+			m.toSteady(f, &r, states)
+			out[f.ID] = r
+		}
 		var exits []string
 		for _, f := range m.Client().Forwards {
 			if r, ok := out[f.ID]; ok && len(f.IPProtos) > 0 {

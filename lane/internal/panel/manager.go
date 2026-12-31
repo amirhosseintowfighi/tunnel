@@ -78,6 +78,7 @@ type Manager struct {
 	six       sixLinks
 	sixBusy   sync.WaitGroup // what may still make an IPv6 link
 	real      realIPs
+	steady    steadies
 	cj        carrierJobs
 	names     exitNames
 	sixWhy    map[int]string // ports that clients with IPv6 cannot use now
@@ -106,6 +107,7 @@ func NewManagerIn(path, statusDir, dataDir string, f *config.File, logf func(str
 	m.six = newSixLinks()
 	m.cj = newCarrierJobs()
 	m.real = realIPs{st: map[string]realState{}, busy: map[string]bool{}, call: callExit}
+	m.steady = newSteadies()
 	m.configureNotify()
 	return m
 }
@@ -157,6 +159,7 @@ func (m *Manager) Start(ctx context.Context) {
 	go m.loop(ctx)
 	go m.poolLoop(ctx)
 	go m.realLoop(ctx)
+	go m.steadyLoop(ctx)
 	m.sixBusy.Add(1)
 	go func() { defer m.sixBusy.Done(); m.sixLoop(ctx) }()
 	go m.autoLoop(ctx)
@@ -266,7 +269,10 @@ func (m *Manager) startExit(e config.Exit) {
 	}
 	s := sup.New(cloneClient(*m.f.Client), e, m.statusDir, m.logf)
 	s.SetSettings(limitMoves(e))
-	s.OnSwitch = func() { m.applyForwards() }
+	s.OnSwitch = func() {
+		m.syncSteady(m.context(), m.States(), time.Now())
+		m.applyForwards()
+	}
 	ctx, cancel := context.WithCancel(m.ctx)
 	r := &runner{s: s, cancel: cancel, done: make(chan struct{})}
 	m.runs[e.Name] = r

@@ -294,7 +294,7 @@ func b64hex(s string) (string, error) {
 type Peer struct {
 	PublicKey string // base64
 	Endpoint  string // ip:port (client side); empty on server
-	AllowedIP string // e.g. 10.77.1.22/32 or 0.0.0.0/0
+	AllowedIP string // e.g. 10.77.1.22/32,10.77.1.230/32 or 0.0.0.0/0
 	Keepalive int
 }
 
@@ -319,7 +319,10 @@ func Start(dev string, mtu int, b *Bind, privB64 string, peers []Peer, logf func
 			d.Close()
 			return nil, err
 		}
-		fmt.Fprintf(&sb, "public_key=%s\nallowed_ip=%s\n", pub, p.AllowedIP)
+		fmt.Fprintf(&sb, "public_key=%s\n", pub)
+		for _, a := range strings.Split(p.AllowedIP, ",") {
+			fmt.Fprintf(&sb, "allowed_ip=%s\n", a)
+		}
 		if p.Endpoint != "" {
 			fmt.Fprintf(&sb, "endpoint=%s\n", p.Endpoint)
 		}

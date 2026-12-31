@@ -32,6 +32,7 @@ import (
 	"lane/internal/six"
 	"lane/internal/speed"
 	"lane/internal/sshcarrier"
+	"lane/internal/steady"
 	"lane/internal/tun"
 	"lane/internal/web"
 )
@@ -752,9 +753,13 @@ func (x *exitServer) run(ctx context.Context, sc config.ServerCarrier, lg Logf) 
 			return err
 		}
 		var peers []sayeh.Peer
+		_, own := steady.Addrs(x.s)
 		for _, c := range x.s.Clients {
 			if c.SayehPub != "" {
 				allowed := cliIP + "/32"
+				if a := own[c.CertPin]; a != "" {
+					allowed += "," + a + "/32"
+				}
 				if x.s.RealIP {
 					allowed = "0.0.0.0/0" // the rules of realip check the sources
 				}

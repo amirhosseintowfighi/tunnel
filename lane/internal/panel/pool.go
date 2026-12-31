@@ -426,7 +426,7 @@ func (m *Manager) countConns(pools []config.Forward) {
 		for _, mb := range f.Members {
 			n := 0
 			if p := peers[mb.Exit]; p != "" {
-				n = pc[f.ID][p] + pc[f.ID][six.Addr(p)]
+				n = pc[f.ID][p] + pc[f.ID][six.Addr(p)] + pc[f.ID][m.steadyPeer(mb.Exit)]
 			}
 			st.conns[mb.Exit] = n
 			switch {

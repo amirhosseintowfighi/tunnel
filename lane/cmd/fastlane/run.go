@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -25,6 +26,7 @@ import (
 	"lane/internal/raw"
 	"lane/internal/realip"
 	"lane/internal/speed"
+	"lane/internal/steady"
 	"lane/internal/sup"
 	"lane/internal/ui"
 )
@@ -64,6 +66,7 @@ func cmdRun(args []string) {
 	}
 	raw.Cleanup() // rules of a run that was killed
 	realip.Cleanup()
+	steady.Cleanup()
 	switch f.Role {
 	case "exit":
 		warnRisky(f, log.Printf)
@@ -106,8 +109,22 @@ func runExit(ctx context.Context, path string, wd time.Duration) {
 	})
 	real := realip.New(log.Printf)
 	defer real.Close()
-	agent := manage.NewAgent(path, log.Printf)
 	var s *config.Server
+	keep := steady.NewExit(filepath.Join(statusDir, "ways.json"), log.Printf)
+	defer keep.Close()
+	go keep.Run(ctx)
+	agent := manage.NewAgent(path, log.Printf)
+	ask := func(via config.Carrier, pin, op string, in json.RawMessage) (any, bool, error) {
+		if op != steady.Op {
+			return agent.Handle(via, pin, op, in)
+		}
+		_, entry, err := carrier.Addrs(via.Subnet)
+		if err != nil || via.NoClientAddress() != "" {
+			return steady.Answer{}, true, err
+		}
+		a, err := keep.Handle("fs"+via.Short, entry, pin)
+		return a, true, err
+	}
 	for ctx.Err() == nil {
 		f, err := config.Load(path)
 		switch {
@@ -129,8 +146,9 @@ func runExit(ctx context.Context, path string, wd time.Duration) {
 			real.Configure(false, s.Index)
 		}
 		done := make(chan error, 1)
-		live := carrier.NewLive(*s, real, agent.Handle, log.Printf)
 		index := s.Index
+		keep.Configure(*s)
+		live := carrier.NewLive(*s, real, ask, log.Printf)
 		agent.Attach(s, live, func(l []config.ServerCarrier) { answerPings(sctx, index, l) })
 		go func() { done <- live.Run(sctx) }()
 		select {
@@ -287,6 +305,7 @@ func runEntry(ctx context.Context, path string, f *config.File, secureAfter, wd 
 	}
 	<-ctx.Done()
 	m.Wait()
+	steady.Cleanup()
 }
 
 // oneLine fits a note, which may hold the output of a helper, into a table.

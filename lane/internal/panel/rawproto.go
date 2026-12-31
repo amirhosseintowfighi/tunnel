@@ -112,7 +112,7 @@ func (m *Manager) exitAddrs() (out []string) {
 // reroute gives the connections that hang on a dead tunnel a new way. Called
 // after the rules changed.
 func (m *Manager) reroute(fs []config.Forward, rt map[int]forward.Route, closed map[int]string) {
-	n, err := forward.Reroute(fs, rt, upPeers(fs, m.States(), rt, closed))
+	n, err := forward.Reroute(fs, rt, upPeers(fs, m.States(), rt, closed, m.steadyIn))
 	if err != nil {
 		m.logf("[panel] UDP and VPN connections: %v", err)
 	} else if n > 0 {
@@ -120,7 +120,7 @@ func (m *Manager) reroute(fs []config.Forward, rt map[int]forward.Route, closed 
 	}
 }
 
-func upPeers(fs []config.Forward, states []sup.State, rt map[int]forward.Route, closed map[int]string) map[int][]string {
+func upPeers(fs []config.Forward, states []sup.State, rt map[int]forward.Route, closed map[int]string, own func(sup.State) string) map[int][]string {
 	up := map[int][]string{}
 	for _, f := range fs {
 		if f.Proto == "tcp" || closed[f.ID] != "" || !rt[f.ID].Open(false) && !rt[f.ID].Open(true) {
@@ -129,6 +129,11 @@ func upPeers(fs []config.Forward, states []sup.State, rt map[int]forward.Route, 
 		for _, st := range states {
 			if !slices.Contains(exitsOf(f), st.Exit) {
 				continue
+			}
+			// it is reached through any carrier that works, and through none it is not
+			works := slices.ContainsFunc(st.Carriers, func(c sup.CState) bool { return c.Up })
+			if a := own(st); a != "" && works {
+				up[f.ID] = append(up[f.ID], a)
 			}
 			for _, c := range st.Carriers {
 				if c.Up && c.Peer != "" {

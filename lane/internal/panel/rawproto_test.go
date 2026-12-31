@@ -122,8 +122,13 @@ func TestUpPeers(t *testing.T) {
 	states := []sup.State{{Exit: "de", Carriers: []sup.CState{{Up: true, Peer: "10.77.1.1"}, {Peer: "10.77.1.5"}}}, {Exit: "nl", Carriers: []sup.CState{{Up: true, Peer: "10.77.2.1"}}}}
 	r := forward.Route{Peer: "10.77.1.1"}
 	got := upPeers([]config.Forward{{ID: 1, Exit: "de", Proto: "ip"}, {ID: 2, Exit: "de", Proto: "udp"}, {ID: 3, Exit: "de", Proto: "ip"}}, states,
-		map[int]forward.Route{1: r, 2: r}, map[int]string{2: "off"})
-	if len(got) != 1 || !slices.Contains(got[1], "10.77.1.1") || slices.Contains(got[1], "10.77.1.5") || slices.Contains(got[1], "10.77.2.1") {
+		map[int]forward.Route{1: r, 2: r}, map[int]string{2: "off"}, func(sup.State) string { return "10.77.9.254" })
+	if len(got) != 1 || !slices.Contains(got[1], "10.77.9.254") || !slices.Contains(got[1], "10.77.1.1") || slices.Contains(got[1], "10.77.1.5") || slices.Contains(got[1], "10.77.2.1") {
+		t.Error(got)
+	}
+	states[0].Carriers[0].Up = false // nothing of that exit works: not its own address either
+	got = upPeers([]config.Forward{{ID: 1, Exit: "de", Proto: "udp"}}, states, map[int]forward.Route{1: r}, nil, func(sup.State) string { return "10.77.9.254" })
+	if len(got[1]) != 0 {
 		t.Error(got)
 	}
 }

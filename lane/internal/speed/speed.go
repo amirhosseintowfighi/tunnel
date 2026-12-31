@@ -17,7 +17,10 @@ const Port = 7777
 // Serve answers 'D' (download) and 'U' (upload) tests: header = mode, seconds.
 // 'C' is a capped download: header = 'C', seconds, uint32 byte cap; the server
 // stops after the cap, so a test never sends more than asked for.
-func Serve(ctx context.Context, addr string) error {
+//
+// extra answers requests this package does not know: it is given the first byte
+// and says whether it was one of its own.
+func Serve(ctx context.Context, addr string, extra ...func(op byte, c net.Conn) bool) error {
 	l, err := net.Listen("tcp", addr)
 	if err != nil {
 		return err
@@ -46,6 +49,11 @@ func Serve(ctx context.Context, addr string) error {
 				binary.BigEndian.PutUint64(b[:], uint64(time.Now().UnixNano()))
 				c.Write(b[:])
 				return
+			}
+			for _, x := range extra {
+				if x(h[0], c) {
+					return
+				}
 			}
 			d := time.Duration(h[1]) * time.Second
 			c.SetDeadline(time.Now().Add(d + 5*time.Second))
@@ -296,9 +304,9 @@ func Probe(local, peer string, n int) (lossPct, avgMs float64) {
 
 // ServeWhenReady keeps trying to listen until the address exists (devices
 // created later by external programs) and then serves until ctx ends.
-func ServeWhenReady(ctx context.Context, addr string) {
+func ServeWhenReady(ctx context.Context, addr string, extra ...func(op byte, c net.Conn) bool) {
 	for ctx.Err() == nil {
-		if err := Serve(ctx, addr); err == nil || ctx.Err() != nil {
+		if err := Serve(ctx, addr, extra...); err == nil || ctx.Err() != nil {
 			return
 		}
 		select {

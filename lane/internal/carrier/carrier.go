@@ -384,79 +384,6 @@ func endpointFor(c config.Carrier, host string) (string, error) {
 
 // ---- exit server ----------------------------------------------------------------
 
-// RunServer runs every carrier of the exit until ctx ends. A carrier that
-// cannot start or fails (its port is taken, a download failed, ...) is retried
-// on its own; the others keep running. real, if not nil, answers the entry's
-// requests to see the clients' own addresses.
-func RunServer(ctx context.Context, s config.Server, real *realip.Exit, logf Logf) error {
-	if len(s.Carriers) == 0 {
-		return errors.New("the config has no carriers")
-	}
-	bind := s.Bind
-	if bind == "" {
-		bind = "0.0.0.0"
-	}
-	x := &exitServer{s: s, bind: bind, real: real, shares: map[int]*dnsShare{}}
-	if len(s.Clients) > 0 {
-		x.entryIP, x.entryIP6 = s.Clients[0].PublicIP, s.Clients[0].PublicIP6
-	}
-	var wg sync.WaitGroup
-	for _, sc := range s.Carriers {
-		if !s.Approved.Allow(sc.Carrier) {
-			logf("[exit/%s] not started: %v", sc.Name, ErrNotApproved)
-			continue
-		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			x.keep(ctx, sc, func(f string, a ...any) { logf("[exit/"+sc.Name+"] "+f, a...) })
-		}()
-	}
-	<-ctx.Done()
-	x.closeShares()
-	waitFor(&wg, 12*time.Second)
-	return ctx.Err()
-}
-
-type exitServer struct {
-	s                 config.Server
-	bind              string
-	entryIP, entryIP6 string
-	real              *realip.Exit
-
-	mu     sync.Mutex
-	shares map[int]*dnsShare
-}
-
-// retryMin and retryMax bound the wait before a failed exit carrier is tried again.
-var retryMin, retryMax = 5 * time.Second, time.Minute
-
-// keep runs one carrier, starting it again whenever it fails, until ctx ends.
-func (x *exitServer) keep(ctx context.Context, sc config.ServerCarrier, lg Logf) {
-	wait := retryMin
-	last := ""
-	for ctx.Err() == nil {
-		var bg sync.WaitGroup
-		actx, cancel := context.WithCancel(withBG(ctx, &bg))
-		start := time.Now()
-		err := x.run(actx, sc, lg)
-		cancel()
-		waitFor(&bg, 10*time.Second)
-		if ctx.Err() != nil {
-			return
-		}
-		if time.Since(start) > 2*time.Minute {
-			wait, last = retryMin, ""
-		}
-		if msg := fmt.Sprint(err); msg != last { // say it once, not every minute
-			last = msg
-			lg("not running: %v; trying again until it works", err)
-		}
-		sleepCtx(ctx, wait)
-		wait = min(wait*2, retryMax)
-	}
-}
-
 // requests answers what the entry asks for inside the tunnel of a carrier. Once
 // the entry wants IPv6, it asks at the address of that too, until ctx ends.
 func (x *exitServer) requests(ctx context.Context, c config.Carrier, dev, srvIP, cliIP string) func(byte, net.Conn) bool {
@@ -479,7 +406,12 @@ func (x *exitServer) requests(ctx context.Context, c config.Carrier, dev, srvIP,
 			}
 			return x.real.Handle6(d, pin, in, x.s.NAT)
 		}
-		return nil, errors.New("this exit does not know that request")
+		if x.ask != nil {
+			if out, known, err := x.ask(c, pin, op, in); known {
+				return out, err
+			}
+		}
+		return nil, errors.New(string(control.ErrUnknown))
 	}
 	answer := func(at string) func(byte, net.Conn) bool {
 		return func(op byte, conn net.Conn) bool {
@@ -563,6 +495,7 @@ func (x *exitServer) allowPub(pub []byte) bool {
 type dnsShare struct {
 	pc    net.PacketConn
 	parts []*shim.Part // 0 noise, 1 dtls, 2 sayeh
+	used  int          // carriers on it; the last one closes it
 }
 
 // listenUDP opens a UDP port of the exit. On most Ubuntu and Debian servers
@@ -606,7 +539,30 @@ func (x *exitServer) shared(port, part int) (net.PacketConn, error) {
 		x.shares[port] = sp
 	}
 	sp.parts[part] = sp.parts[part].Reopen()
-	return sp.parts[part], nil
+	sp.used++
+	return &sharePart{Part: sp.parts[part], release: func() {
+		x.mu.Lock()
+		defer x.mu.Unlock()
+		if sp.used--; sp.used == 0 {
+			sp.pc.Close()
+			if x.shares[port] == sp {
+				delete(x.shares, port)
+			}
+		}
+	}}, nil
+}
+
+// sharePart is a carrier's part of a shared socket.
+type sharePart struct {
+	*shim.Part
+	once    sync.Once
+	release func()
+}
+
+func (p *sharePart) Close() error {
+	p.Part.Close()
+	p.once.Do(p.release)
+	return nil
 }
 
 func (x *exitServer) closeShares() {
@@ -624,7 +580,8 @@ func (x *exitServer) wire(ctx context.Context, sc config.ServerCarrier, part int
 	var err error
 	switch sc.Wire {
 	case "raw-tcp", "spoof":
-		pc, err = rawServerConn(sc.Carrier, x.entryIP)
+		entry, _ := x.entry()
+		pc, err = rawServerConn(sc.Carrier, entry)
 	case "udp":
 		pc, err = x.listenUDP(sc.Port)
 	case "dns":
@@ -715,8 +672,9 @@ func (x *exitServer) run(ctx context.Context, sc config.ServerCarrier, lg Logf) 
 			speed.ServeWhenReady(ctx, net.JoinHostPort(srvIP, fmt.Sprint(speed.Port)), x.requests(ctx, sc.Carrier, devName, srvIP, cliIP))
 		})
 	}
+	entryIP, entryIP6 := x.entry()
 	needEntry := func() error {
-		if x.entryIP == "" {
+		if entryIP == "" {
 			return fmt.Errorf("%s needs the entry's public IP (set it in the wizard)", p)
 		}
 		return nil
@@ -740,7 +698,7 @@ func (x *exitServer) run(ctx context.Context, sc config.ServerCarrier, lg Logf) 
 			break
 		}
 		var local, remote string
-		if local, remote, err = v4Ends(x.s.Host, x.entryIP); err != nil {
+		if local, remote, err = v4Ends(x.s.Host, entryIP); err != nil {
 			break
 		}
 		switch p {
@@ -757,7 +715,7 @@ func (x *exitServer) run(ctx context.Context, sc config.ServerCarrier, lg Logf) 
 			err = kernelLink(ctx, p, devName, "", remote, sc.Port, sc.GREKey, srvIP+"/30", lg)
 		}
 	case "4in6":
-		err = fourInSix(ctx, devName, sc.RemoteV6, x.entryIP6, srvIP+"/30", lg)
+		err = fourInSix(ctx, devName, sc.RemoteV6, entryIP6, srvIP+"/30", lg)
 	case "ipsec":
 		err = ipsecServer(ctx, sc.Carrier, x.s.Host, x.bind, devName, srvIP+"/30", lg)
 	default:

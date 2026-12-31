@@ -232,7 +232,9 @@ func checkCarriers(l *findings, f *config.File) {
 	}
 	if f.Server != nil {
 		for _, c := range f.Server.Carriers {
-			look("", c.Carrier, f.Server.Approved)
+			if !c.Off {
+				look("", c.Carrier, f.Server.Approved)
+			}
 		}
 	}
 	if f.Client != nil {
@@ -246,7 +248,7 @@ func checkCarriers(l *findings, f *config.File) {
 
 // tcpPort reports whether a carrier of an exit listens on a TCP port.
 func tcpPort(c config.Carrier) bool {
-	return strings.HasPrefix(portKey(c, c.Port), "tcp ") && c.Wire != "raw-tcp" && c.Port != 0
+	return strings.HasPrefix(carrier.PortKey(c, c.Port), "tcp ") && c.Wire != "raw-tcp" && c.Port != 0
 }
 
 func checkExit(l *findings, s *config.Server, active bool) {
@@ -262,7 +264,7 @@ func checkExit(l *findings, s *config.Server, active bool) {
 		host = ip
 	}
 	for _, c := range s.Carriers {
-		if !tcpPort(c.Carrier) || !s.Approved.Allow(c.Carrier) {
+		if c.Off || !tcpPort(c.Carrier) || !s.Approved.Allow(c.Carrier) {
 			continue
 		}
 		addr, port := net.JoinHostPort(host, fmt.Sprint(c.Port)), fmt.Sprint(c.Port)

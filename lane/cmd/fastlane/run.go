@@ -10,13 +10,16 @@ import (
 	"os"
 	"os/signal"
 	"runtime/debug"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
 
 	"lane/internal/carrier"
 	"lane/internal/config"
+	"lane/internal/manage"
 	"lane/internal/ops"
 	"lane/internal/panel"
 	"lane/internal/raw"
@@ -103,6 +106,7 @@ func runExit(ctx context.Context, path string, wd time.Duration) {
 	})
 	real := realip.New(log.Printf)
 	defer real.Close()
+	agent := manage.NewAgent(path, log.Printf)
 	var s *config.Server
 	for ctx.Err() == nil {
 		f, err := config.Load(path)
@@ -125,16 +129,21 @@ func runExit(ctx context.Context, path string, wd time.Duration) {
 			real.Configure(false, s.Index)
 		}
 		done := make(chan error, 1)
-		go func() { done <- carrier.RunServer(sctx, *s, real, log.Printf) }()
+		live := carrier.NewLive(*s, real, agent.Handle, log.Printf)
+		index := s.Index
+		agent.Attach(s, live, func(l []config.ServerCarrier) { answerPings(sctx, index, l) })
+		go func() { done <- live.Run(sctx) }()
 		select {
 		case <-hup:
 			log.Printf("SIGHUP: reloading configuration")
 			stopping.Store(time.Now().Unix())
+			agent.Detach()
 			cancel()
 			<-done
 			stopping.Store(0)
 			time.Sleep(500 * time.Millisecond)
 		case err := <-done:
+			agent.Detach()
 			cancel()
 			if ctx.Err() == nil {
 				log.Printf("server stopped: %v; restarting in 5s", err)
@@ -171,23 +180,39 @@ func prepareExit(ctx context.Context, s *config.Server) {
 			log.Printf("nat: %v", err)
 		}
 	}
-	icmpCarriers := false
-	for _, c := range s.Carriers {
-		icmpCarriers = icmpCarriers || c.Wire == "icmp"
-	}
+	pings.off = false // the responder of the run before is gone
+	answerPings(ctx, s.Index, s.Carriers)
+}
+
+var pings struct {
+	sync.Mutex
+	off  bool // a responder runs
+	stop context.CancelFunc
+}
+
+// answerPings keeps the kernel from answering pings while there are ICMP
+// carriers, which do it themselves. Pings through the tunnels (to the exit's
+// tunnel addresses) are still answered, by EchoResponder.
+func answerPings(ctx context.Context, index int, l []config.ServerCarrier) {
+	pings.Lock()
+	defer pings.Unlock()
+	icmp := slices.ContainsFunc(l, func(c config.ServerCarrier) bool { return c.Wire == "icmp" && !c.Off })
 	switch {
-	case icmpCarriers:
-		// The ICMP carriers answer pings themselves, so the kernel must not.
-		// Pings through the tunnels (to the exit's tunnel addresses) are
-		// still answered, by EchoResponder.
+	case ctx.Err() != nil:
+	case icmp && !pings.off:
 		if pingOffBefore == "" {
 			pingOffBefore = originalPing()
 		}
 		ops.Sysctl(icmpIgnore, "1")
-		tunnels := netip.MustParsePrefix(fmt.Sprintf("10.77.%d.0/24", s.Index))
-		go ops.EchoResponder(ctx, tunnels, log.Printf)
-	case pingOffBefore != "":
-		// ICMP carriers were removed on reload: answer pings again
+		ctx, pings.stop = context.WithCancel(ctx)
+		pings.off = true
+		go ops.EchoResponder(ctx, netip.MustParsePrefix(fmt.Sprintf("10.77.%d.0/24", index)), log.Printf)
+	case !icmp && pingOffBefore != "":
+		// the ICMP carriers were removed: answer pings again
+		if pings.off {
+			pings.stop()
+			pings.off = false
+		}
 		restorePing()
 		pingOffBefore = ""
 	}

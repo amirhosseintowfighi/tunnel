@@ -51,6 +51,7 @@ type Carrier struct {
 	Sealed     bool   `json:"sealed,omitempty"`
 	SpoofEntry string `json:"spoof_entry,omitempty"`
 	SpoofExit  string `json:"spoof_exit,omitempty"`
+	Off        bool   `json:"off,omitempty"` // turned off on both servers, keys kept
 }
 
 // XrayParams is the public half of a Reality identity, carried in the invite.
@@ -103,10 +104,22 @@ type Exit struct {
 	Label   string `json:"label,omitempty"`   // display name (any language); Name stays the id
 	Country string `json:"country,omitempty"` // where it is, two letters like DE; the administrator says so
 	// Approved holds the risky carriers this server's administrator accepted.
-	Approved Approvals `json:"approved,omitempty"`
-	Disabled bool      `json:"disabled,omitempty"`  // turned off from the panel: carriers stopped, settings kept
-	RateMbit float64   `json:"rate_mbit,omitempty"` // speed cap per direction on this exit's tunnels (0 = none)
-	QuotaGB  float64   `json:"quota_gb,omitempty"`  // monthly traffic cap; the exit turns off until the 1st (0 = none)
+	Approved Approvals    `json:"approved,omitempty"`
+	Disabled bool         `json:"disabled,omitempty"`  // turned off from the panel: carriers stopped, settings kept
+	RateMbit float64      `json:"rate_mbit,omitempty"` // speed cap per direction on this exit's tunnels (0 = none)
+	QuotaGB  float64      `json:"quota_gb,omitempty"`  // monthly traffic cap; the exit turns off until the 1st (0 = none)
+	Auto     *AutoTunnels `json:"auto,omitempty"`      // add another tunnel by itself when none works well
+}
+
+// AutoTunnels is the automatic choice of tunnels for one exit.
+type AutoTunnels struct {
+	On        bool     `json:"on"`
+	List      []string `json:"list"` // kinds to try, best first: "NAME" or "NAME:PORT"
+	SNI       string   `json:"sni,omitempty"`
+	MaxHour   int      `json:"max_hour"`        // changes an hour, of either sort
+	RestMin   int      `json:"rest_min"`        // minutes between two changes
+	BadMin    int      `json:"bad_min"`         // minutes without a good tunnel before anything is added
+	LastAdded string   `json:"added,omitempty"` // by it; the next one takes its place if this breaks
 }
 
 // Forward sends one or more ports of the entry server through an exit's
@@ -341,6 +354,18 @@ type Server struct {
 	OutIface string          `json:"out_iface,omitempty"`
 	Approved Approvals       `json:"approved,omitempty"` // the risky carriers accepted on this server
 	RealIP   bool            `json:"real_ip,omitempty"`  // let the entry show its clients' own addresses to the services here
+	Manage   bool            `json:"manage,omitempty"`   // let the entry add, change and remove carriers
+	History  []CarrierSet    `json:"history,omitempty"`  // the carriers before each change that the entry made, newest last
+}
+
+// CarrierSet is what an exit offered at some time.
+type CarrierSet struct {
+	ID       string          `json:"id"`
+	At       int64           `json:"at"`   // when it was replaced
+	By       string          `json:"by"`   // the entry that did it
+	What     string          `json:"what"` // the change, in short
+	Carriers []ServerCarrier `json:"carriers"`
+	Approved Approvals       `json:"approved,omitempty"`
 }
 
 type File struct {

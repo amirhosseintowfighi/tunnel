@@ -54,6 +54,7 @@ func findClient(s *config.Server, who string) (int, error) {
 // a new one, and their names are returned, because the clients that stay need a
 // new invite for them. open are carriers without any secret.
 func revoke(s *config.Server, i int) (renewed, open []string, err error) {
+	s.History = nil // it holds the old secrets: going back would let the client in again
 	for k := range s.Carriers {
 		c := &s.Carriers[k]
 		switch c.Proto {

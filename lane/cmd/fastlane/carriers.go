@@ -93,6 +93,8 @@ func cmdCarriers(args []string) {
 			for _, c := range g.cs {
 				state := ui.Green + "allowed" + ui.Reset
 				switch {
+				case c.Off:
+					state = "turned off from the entry's panel"
 				case c.Risk() == "":
 				case !g.ap.Allow(*c):
 					state = ui.Red + "off: needs approval" + ui.Reset

@@ -30,7 +30,11 @@ func TestRevoke(t *testing.T) {
 			t.Fatalf("%s found", w)
 		}
 	}
+	s.History = []config.CarrierSet{{ID: "x", Carriers: s.Carriers}}
 	renewed, open, err := revoke(s, 0)
+	if s.History != nil {
+		t.Error("the old secrets are still in the history")
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

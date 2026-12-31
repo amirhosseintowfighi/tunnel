@@ -37,6 +37,14 @@ const (
 // ErrOld: the exit runs a FastLane that does not know these requests.
 var ErrOld = errors.New("the exit runs an older FastLane")
 
+// Refused is an error that the exit answered with, in its words.
+type Refused string
+
+func (r Refused) Error() string { return "the exit says: " + string(r) }
+
+// ErrUnknown: the exit knows requests, but not this one.
+const ErrUnknown = Refused("this exit does not know that request")
+
 type request struct {
 	Cert []byte          `json:"cert"` // DER, its hash is the pin the exit knows the entry by
 	Sig  []byte          `json:"sig"`
@@ -138,7 +146,7 @@ func Call(ctx context.Context, addr string, cert tls.Certificate, op string, in,
 		return err
 	}
 	if r.Err != "" {
-		return errors.New("the exit says: " + r.Err)
+		return Refused(r.Err)
 	}
 	return json.Unmarshal(r.Out, out)
 }

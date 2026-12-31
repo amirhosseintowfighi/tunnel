@@ -8,7 +8,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
-	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -27,8 +26,6 @@ import (
 	"lane/internal/sshcarrier"
 	"lane/internal/sup"
 	"lane/internal/ui"
-	"lane/internal/web"
-	"lane/internal/xray"
 )
 
 func wizard(args []string) {
@@ -82,10 +79,6 @@ func newIdentity(name string) (config.Identity, error) {
 	return config.Identity{Name: name, CertPEM: string(c), KeyPEM: string(k), CertPin: pin,
 		NoisePriv: hex.EncodeToString(nk.Private), NoisePub: hex.EncodeToString(nk.Public), SayehPriv: sp, SayehPub: spub,
 		SSHKey: sshKey, SSHPub: sshPub}, nil
-}
-
-func subnetFor(index, slot int) string {
-	return netip.PrefixFrom(netip.AddrFrom4([4]byte{10, 77, byte(index), byte(4 * slot)}), 30).String()
 }
 
 func detectIP() string {
@@ -164,23 +157,23 @@ func wizardExit(path string, existing *config.File) {
 	taken := map[string]string{} // "tcp 443" -> the carrier that has it
 	for slot, i := range sel {
 		t := config.Catalog[i]
-		c := config.ServerCarrier{Carrier: config.Carrier{Name: t.Name, Short: t.Short, Proto: t.Proto, Wire: t.Wire, Port: t.Port, Subnet: subnetFor(idx, slot)}}
+		c := config.ServerCarrier{Carrier: config.Carrier{Name: t.Name, Short: t.Short, Proto: t.Proto, Wire: t.Wire, Port: t.Port, Subnet: carrier.SubnetFor(idx, slot)}}
 		if t.Port != 0 && t.Wire != "dns" {
 			def := t.Port
 			if t.RandomPort {
 				def = 20000 + mrand.IntN(40000)
 			}
 			for _, alt := range []int{8443, 2053, 2083, 2087, 2096} {
-				if taken[portKey(c.Carrier, def)] == "" {
+				if taken[carrier.PortKey(c.Carrier, def)] == "" {
 					break
 				}
 				def = alt
 			}
 			for {
-				c.Port = ui.AskInt(t.Name+" port", def, 1, 65535-extraPorts(c.Carrier))
+				c.Port = ui.AskInt(t.Name+" port", def, 1, 65535-carrier.ExtraPorts(c.Carrier))
 				who := ""
-				for _, p := range portsOf(c.Carrier) {
-					if who = taken[portKey(c.Carrier, p)]; who != "" {
+				for _, p := range carrier.Ports(c.Carrier) {
+					if who = taken[carrier.PortKey(c.Carrier, p)]; who != "" {
 						break
 					}
 				}
@@ -190,8 +183,8 @@ func wizardExit(path string, existing *config.File) {
 				ui.Fail("port %d is already used by %s: choose another one", c.Port, who)
 			}
 		}
-		for _, p := range portsOf(c.Carrier) {
-			taken[portKey(c.Carrier, p)] = t.Name
+		for _, p := range carrier.Ports(c.Carrier) {
+			taken[carrier.PortKey(c.Carrier, p)] = t.Name
 		}
 		if t.NeedsEntryIP {
 			needEntryIP = true
@@ -199,7 +192,7 @@ func wizardExit(path string, existing *config.File) {
 		if t.NeedsV6 {
 			needV6 = true
 		}
-		if err := fillCarrierSecrets(&c, host, idx); err != nil {
+		if err := carrier.Make(&c, askSpec(t, host), host, idx); err != nil {
 			die("%s: %v", t.Name, err)
 		}
 		if t.Wire == "icmp" {
@@ -262,22 +255,6 @@ func wizardExit(path string, existing *config.File) {
 	printInvite(s, id)
 }
 
-// portKey names the port a carrier occupies: raw-TCP and the TCP carriers must
-// not share one, nor may two UDP ones.
-func portKey(c config.Carrier, port int) string {
-	switch {
-	case c.Wire == "tcp", c.Wire == "raw-tcp":
-		return fmt.Sprint("tcp ", port)
-	case c.Wire == "udp" || c.Wire == "dns" || c.Wire == "spoof":
-		return fmt.Sprint("udp ", port)
-	}
-	switch c.Proto {
-	case "web", "ssh", "xray", "frp", "backhaul", "khaymali":
-		return fmt.Sprint("tcp ", port)
-	}
-	return fmt.Sprint("udp ", port)
-}
-
 // backupConfig keeps the config that is about to be replaced as path.bak: it
 // holds the keys of every client.
 func backupConfig(path string) {
@@ -294,84 +271,23 @@ func backupConfig(path string) {
 	ui.Warn("the previous config was kept as %s.bak (to go back: fastlane restore-config)", path)
 }
 
-// fillCarrierSecrets generates the keys/certificates a carrier needs on the exit.
-func fillCarrierSecrets(c *config.ServerCarrier, host string, idx int) error {
-	switch c.Proto {
-	case "fastlane", "rakhsh":
-		crt, key, pin, err := dgram.CertPEM("cdn-" + host)
-		if err != nil {
-			return err
-		}
-		c.CertPEM, c.KeyPEM, c.ServerPin = string(crt), string(key), pin
-	case "noise", "khaymali":
-		k, err := secure.GenerateKey()
-		if err != nil {
-			return err
-		}
-		c.NoisePriv, c.ServerPub = hex.EncodeToString(k.Private), hex.EncodeToString(k.Public)
-	case "sayeh":
-		priv, pub := sayeh.GenKey()
-		p := sayeh.RandomParams()
-		c.SayehPriv, c.ServerPub = priv, pub
-		c.Sayeh = &config.SayehParams{Jc: p.Jc, Jmin: p.Jmin, Jmax: p.Jmax, S1: p.S1, S2: p.S2, H1: p.H1, H2: p.H2, H3: p.H3, H4: p.H4}
+// askSpec asks what only a person can say about a carrier.
+func askSpec(t config.Template, host string) (s carrier.Spec) {
+	switch t.Proto {
 	case "web":
-		sni := ui.Ask("SNI / site name shown to scanners", "www.example.com")
-		crt, key, pin, err := dgram.CertPEM(sni)
-		if err != nil {
-			return err
-		}
-		c.CertPEM, c.KeyPEM, c.ServerPin, c.SNI, c.Secret = string(crt), string(key), pin, sni, randHex(16)
-	case "lightway":
-		c.SNI = "lw-" + randHex(4) + ".fastlane"
-		ca, crt, key, err := carrier.LightwayPKI(c.SNI)
-		if err != nil {
-			return err
-		}
-		c.CACert, c.LWCert, c.LWKey, c.LWUser, c.LWPass = ca, crt, key, "fastlane", randHex(16)
-	case "ipsec":
-		c.Secret = randHex(32)
-	case "golden-gre":
-		c.Secret, c.GREKey = randHex(32), 41+idx
-	case "vxlan":
-		c.VNI = 4200 + idx
-	case "gre":
-		c.GREKey = 4100 + idx
-	case "6to4":
-		c.GREKey = 60 + idx
+		s.SNI = ui.Ask("SNI / site name shown to scanners", "www.example.com")
 	case "4in6":
-		c.GREKey = 60 + idx
-		c.RemoteV6 = ui.Ask("Public IPv6 of this (exit) server", "")
-	case "ssh":
-		hk, pin, err := sshcarrier.GenHostKey()
-		if err != nil {
-			return err
-		}
-		c.SSHHostKey, c.ServerPin = hk, pin
-		if c.SSHPool == 0 {
-			c.SSHPool = web.PoolSize
-		}
+		s.ExitV6 = ui.Ask("Public IPv6 of this (exit) server", "")
 	case "xray":
 		ui.Info("tip: find a good disguise site with  fastlane sni-scan  (needs TLS 1.3 + h2, reachable from Iran, unrelated to you)")
-		sni := ui.Ask("Reality disguise site (a real HTTPS site that is reachable and unrelated to you)", "www.microsoft.com")
-		k, err := xray.GenKeys(sni)
-		if err != nil {
-			return err
-		}
-		c.Xray = &config.XrayParams{UUID: k.UUID, PublicKey: k.PublicKey, ShortID: k.ShortID, SNI: k.SNI}
-		c.XrayPriv = k.PrivateKey
-	case "frp", "backhaul":
-		tok := make([]byte, 18)
-		if _, err := rand.Read(tok); err != nil {
-			return err
-		}
-		c.Token, c.Sealed = hex.EncodeToString(tok), true
+		s.SNI = ui.Ask("Reality disguise site (a real HTTPS site that is reachable and unrelated to you)", "www.microsoft.com")
 	}
-	if c.Wire == "spoof" {
+	if t.Wire == "spoof" {
 		ui.Info("Spoof forges the source address of every packet. Each server needs a source address the path's firewall lets through; find working ones with: fastlane spoof-scan")
-		c.SpoofEntry = ui.Ask("Forged source address the Iran (entry) server stamps on its packets", "")
-		c.SpoofExit = ui.Ask("Forged source address this (exit) server stamps on its packets", host)
+		s.SpoofEntry = ui.Ask("Forged source address the Iran (entry) server stamps on its packets", "")
+		s.SpoofExit = ui.Ask("Forged source address this (exit) server stamps on its packets", host)
 	}
-	return nil
+	return s
 }
 
 func printPorts(s *config.Server) {
@@ -423,7 +339,9 @@ func printPorts(s *config.Server) {
 func inviteFor(s *config.Server, id config.Identity) string {
 	e := config.Exit{Name: s.Host, Host: s.Host, Index: s.Index, ID: id}
 	for _, c := range s.Carriers {
-		e.Carriers = append(e.Carriers, c.Carrier)
+		if !c.Off {
+			e.Carriers = append(e.Carriers, c.Carrier)
+		}
 	}
 	return config.EncodeInvite(e)
 }
@@ -432,6 +350,7 @@ func printInvite(s *config.Server, id config.Identity) {
 	fmt.Printf("\n%s%sInvite for client %q%s %s(contains private keys - send it over a secure channel)%s\n\n%s\n\n", ui.Bold, ui.Green, id.Name, ui.Reset, ui.Dim, ui.Reset, inviteFor(s, id))
 	ui.Info("On the Iran side run: fastlane setup  -> Entry   (or: sudo fastlane probe --invite 'FL2:...')")
 	ui.Info("Note: one client at a time per exit; a tester should use its own exit instance.")
+	ui.Info("To change the tunnels of this exit from the entry's panel later, without SSH: sudo fastlane manage on")
 }
 
 // ---- entry ------------------------------------------------------------------
@@ -726,19 +645,4 @@ func cmdPanelPasswd(args []string) {
 	}
 	ui.OK("panel: https://%s  user %s  password %s", panelHost(f.Client.Panel.Listen), f.Client.Panel.User, shown)
 	ui.Info("restart to apply: systemctl restart fastlane")
-}
-
-// extraPorts is how many ports after its own c uses.
-func extraPorts(c config.Carrier) int {
-	if c.Proto == "ipsec" && c.Wire == "fou" {
-		return 1
-	}
-	return 0
-}
-
-func portsOf(c config.Carrier) (p []int) {
-	for i := 0; c.Port != 0 && i <= extraPorts(c); i++ {
-		p = append(p, c.Port+i)
-	}
-	return p
 }

@@ -135,15 +135,16 @@ type CarrierView struct {
 }
 
 type CarrierRow struct {
-	Name     string `json:"name"`
-	Proto    string `json:"proto"`
-	Wire     string `json:"wire,omitempty"`
-	Port     int    `json:"port,omitempty"`
-	SNI      string `json:"sni,omitempty"`
-	Off      bool   `json:"off,omitempty"`
-	Risk     string `json:"risk,omitempty"`
-	Approved bool   `json:"approved"`
-	Note     string `json:"note,omitempty"`
+	Name      string `json:"name"`
+	Proto     string `json:"proto"`
+	Wire      string `json:"wire,omitempty"`
+	Port      int    `json:"port,omitempty"`
+	Direction string `json:"direction,omitempty"`
+	SNI       string `json:"sni,omitempty"`
+	Off       bool   `json:"off,omitempty"`
+	Risk      string `json:"risk,omitempty"`
+	Approved  bool   `json:"approved"`
+	Note      string `json:"note,omitempty"`
 }
 
 // Kind is something that can be added.
@@ -156,7 +157,8 @@ type Kind struct {
 	NeedsIP   bool   `json:"needs_ip,omitempty"`
 	NeedsV6   bool   `json:"needs_v6,omitempty"`
 	NeedsFake bool   `json:"needs_fake,omitempty"`
-	Why       string `json:"why,omitempty"` // it cannot run on the exit
+	Reverse   bool   `json:"reverse,omitempty"` // the exit can also be the one that connects
+	Why       string `json:"why,omitempty"`     // it cannot run on the exit
 }
 
 func kindRisk(t config.Template) string {
@@ -203,14 +205,14 @@ func (m *Manager) Carriers(ctx context.Context, exit string) (CarrierView, error
 		if i < 0 {
 			continue // an older exit does not have it
 		}
-		k.Why = l.Offers[i].Why
+		k.Why, k.Reverse = l.Offers[i].Why, l.Offers[i].Reverse
 		v.Kinds = append(v.Kinds, k)
 	}
 	return v, nil
 }
 
 func row(c config.Carrier, approved bool, note string) CarrierRow {
-	return CarrierRow{Name: c.Name, Proto: c.Proto, Wire: c.Wire, Port: c.Port, SNI: c.SNI, Off: c.Off, Risk: c.Risk(), Approved: approved, Note: note}
+	return CarrierRow{Name: c.Name, Proto: c.Proto, Wire: c.Wire, Port: c.Port, Direction: c.Direction, SNI: c.SNI, Off: c.Off, Risk: c.Risk(), Approved: approved, Note: note}
 }
 
 // used is what of the exit's list belongs into the config here.
@@ -321,8 +323,18 @@ func (m *Manager) change(ctx context.Context, exit string, c manage.Change, j *C
 		c.Version = l.Version
 	}
 	e, _ := m.exitCfg(exit)
-	if n := c.New; n != nil && n.EntryIP == "" {
-		n.EntryIP = e.ID.PublicIP
+	if n := c.New; n != nil {
+		if n.EntryIP == "" {
+			n.EntryIP = e.ID.PublicIP
+		}
+		if n.Direction != "" {
+			if !slices.ContainsFunc(l.Offers, func(o manage.Offer) bool { return o.Name == n.Template && o.Reverse }) {
+				return errors.New("the exit cannot open the connections of " + n.Template + " itself; is its FastLane older?")
+			}
+			if n.Port, err = m.entryPort(n.Port); err != nil {
+				return err
+			}
+		}
 	}
 	var p manage.Prepared
 	if err := m.askExit(ctx, exit, "prepare", c, &p, c.Name); err != nil {
@@ -346,8 +358,11 @@ func (m *Manager) change(ctx context.Context, exit string, c manage.Change, j *C
 		m.askExit(u, exit, "undo", ref{p.ID}, &o, append(start, p.Hold...)...)
 		return err
 	}
-	if c.New != nil && c.New.EntryIP != "" && e.ID.PublicIP == "" {
+	if c.New != nil && c.New.EntryIP != "" && (e.ID.PublicIP == "" || c.New.Direction != "") {
 		e.ID.PublicIP = c.New.EntryIP
+	}
+	if err := m.checkReversed(exit, p.Start); err != nil {
+		return undo(err)
 	}
 	for _, x := range p.Start {
 		if x.Risk() != "" && !e.Approved.Allow(x) {
@@ -574,6 +589,9 @@ func (m *Manager) sync(ctx context.Context, exit string) error {
 		if !slices.ContainsFunc(e.Carriers, func(x config.Carrier) bool { return sameCarrier(x, c) }) {
 			add = append(add, c)
 		}
+	}
+	if err := m.checkReversed(exit, want); err != nil {
+		return err
 	}
 	if err := m.storeCarriers(exit, want, e.Approved, e.ID.PublicIP); err != nil {
 		return err

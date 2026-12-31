@@ -151,14 +151,19 @@ func wizardExit(path string, existing *config.File) {
 		die("no carrier is left")
 	}
 
+	reverse := askReverse(sel)
+
 	s := &config.Server{Host: host, Index: idx, Bind: "0.0.0.0", NAT: true}
 	needEntryIP := false
-	needV6 := false
+	needV6, reversed := false, false
 	taken := map[string]string{} // "tcp 443" -> the carrier that has it
 	for slot, i := range sel {
 		t := config.Catalog[i]
 		c := config.ServerCarrier{Carrier: config.Carrier{Name: t.Name, Short: t.Short, Proto: t.Proto, Wire: t.Wire, Port: t.Port, Subnet: carrier.SubnetFor(idx, slot)}}
-		if t.Port != 0 && t.Wire != "dns" {
+		if reverse && config.CanReverse(t.Proto) {
+			c.Direction, needEntryIP, reversed = config.Reverse, true, true
+			c.Port = askEntryPort(t.Name, s.Carriers)
+		} else if t.Port != 0 && t.Wire != "dns" {
 			def := t.Port
 			if t.RandomPort {
 				def = 20000 + mrand.IntN(40000)
@@ -192,7 +197,8 @@ func wizardExit(path string, existing *config.File) {
 		if t.NeedsV6 {
 			needV6 = true
 		}
-		if err := carrier.Make(&c, askSpec(t, host), host, idx); err != nil {
+		spec := askSpec(t, host, c.Reversed())
+		if err := carrier.Make(&c, spec, host, idx); err != nil {
 			die("%s: %v", t.Name, err)
 		}
 		if t.Wire == "icmp" {
@@ -218,8 +224,18 @@ func wizardExit(path string, existing *config.File) {
 		die("%v", err)
 	}
 	if needEntryIP {
-		ui.Info("GRE / VXLAN / Golden-GRE / 6to4 / 4in6 are stateless: this exit must know the entry's public address.")
-		id.PublicIP = ui.Ask("Public IPv4 of the entry (Iran) server", "")
+		if reversed {
+			ui.Info("This exit connects to the entry, so it must know the entry's public address.")
+		} else {
+			ui.Info("GRE / VXLAN / Golden-GRE / 6to4 / 4in6 are stateless: this exit must know the entry's public address.")
+		}
+		for {
+			id.PublicIP = ui.Ask("Public IPv4 of the entry (Iran) server", "")
+			if ip := net.ParseIP(id.PublicIP); !reversed || ip != nil && ip.To4() != nil {
+				break
+			}
+			ui.Fail("that is not an IPv4 address")
+		}
 	}
 	if needV6 {
 		ui.Info("4in6 travels over IPv6: this exit must know the entry's public IPv6.")
@@ -272,7 +288,10 @@ func backupConfig(path string) {
 }
 
 // askSpec asks what only a person can say about a carrier.
-func askSpec(t config.Template, host string) (s carrier.Spec) {
+func askSpec(t config.Template, host string, reversed bool) (s carrier.Spec) {
+	if reversed {
+		s.Direction = config.Reverse
+	}
 	switch t.Proto {
 	case "web":
 		s.SNI = ui.Ask("SNI / site name shown to scanners", "www.example.com")
@@ -280,6 +299,9 @@ func askSpec(t config.Template, host string) (s carrier.Spec) {
 		s.ExitV6 = ui.Ask("Public IPv6 of this (exit) server", "")
 	case "xray":
 		ui.Info("tip: find a good disguise site with  fastlane sni-scan  (needs TLS 1.3 + h2, reachable from Iran, unrelated to you)")
+		if reversed {
+			ui.Info("here the entry (Iran) server borrows the site: it has to open from there")
+		}
 		s.SNI = ui.Ask("Reality disguise site (a real HTTPS site that is reachable and unrelated to you)", "www.microsoft.com")
 	}
 	if t.Wire == "spoof" {
@@ -294,6 +316,8 @@ func printPorts(s *config.Server) {
 	ui.Info("open these in your firewall / provider panel:")
 	for _, c := range s.Carriers {
 		switch {
+		case c.Reversed():
+			ui.Info("  %-12s nothing here; TCP %d on the ENTRY server, which this one connects to", c.Name, c.Port)
 		case c.Wire == "icmp":
 			ui.Info("  %-12s ICMP echo (no port)", c.Name)
 		case c.Proto == "web":
@@ -400,6 +424,9 @@ func wizardEntry(path string, existing *config.File) {
 		ui.Fail("there is already an exit called %q", e.Name)
 	}
 	ui.OK("exit %s (%s), %d carriers: %s", e.Name, e.Host, len(e.Carriers), carrierNames(e))
+	if err := entryPortsFree(c, e); err != nil {
+		die("%v", err)
+	}
 	accepted := askRisky(e.Carriers)
 	for _, c := range e.Carriers {
 		if err := carrier.Preflight(c.Proto, c.Wire); err != nil && ops.IsRoot() {

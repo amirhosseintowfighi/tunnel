@@ -78,13 +78,15 @@ func (s *Server) alerts(admin bool, exits []ExitView, fwds []ForwardView, now ti
 		}
 	}
 	for _, e := range c.Exits {
-		var wait, open []string
+		var wait, open, token []string
 		for _, x := range e.Carriers {
 			if e.Approved.Unconfirmed(x) {
 				wait = append(wait, x.Name)
 			}
 			if (x.Proto == "frp" || x.Proto == "backhaul") && !x.Sealed {
 				open = append(open, x.Name)
+			} else if x.Proto == "backhaul" && !x.Wrapped {
+				token = append(token, x.Name)
 			}
 		}
 		name := or(e.Label, e.Name)
@@ -95,6 +97,10 @@ func (s *Server) alerts(admin bool, exits []ExitView, fwds []ForwardView, now ti
 		if len(open) > 0 {
 			l := strings.Join(open, ", ")
 			add("risk", "warn", "exits", "Exit "+name+": not encrypted by FastLane: "+l+" (fastlane carriers seal NAME, on both servers)", "خروجی "+name+": این‌ها رمزنگاری FastLane را ندارند: "+l+" (روی هر دو سرور: fastlane carriers seal NAME)")
+		}
+		if len(token) > 0 {
+			l := strings.Join(token, ", ")
+			add("risk", "warn", "exits", "Exit "+name+": "+l+" sends its token in plain text: replace it, or run on both servers: fastlane carriers seal "+token[0], "خروجی "+name+": "+l+" توکنش را بدون رمز می‌فرستد؛ تعویضش کنید یا روی هر دو سرور اجرا کنید: fastlane carriers seal "+token[0])
 		}
 	}
 	for _, f := range fwds {

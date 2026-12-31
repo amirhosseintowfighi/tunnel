@@ -133,7 +133,7 @@ func cmdCarriers(args []string) {
 				if c.Proto != "frp" && c.Proto != "backhaul" {
 					die("%s: only frp and backhaul carriers are sealed", c.Name)
 				}
-				c.Sealed, changed = true, true
+				c.Sealed, c.Wrapped, changed = true, c.Proto == "backhaul", true
 			default:
 				die("unknown command %q: approve, revoke or seal", cmd)
 			}

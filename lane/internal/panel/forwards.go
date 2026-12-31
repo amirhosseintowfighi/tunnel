@@ -18,13 +18,9 @@ import (
 
 // reservedPorts are ports a forward may never take.
 func (m *Manager) reservedPorts() []int {
-	r := []int{22, speedPort}
-	if p := m.f.Client.Panel; p != nil {
-		if i := strings.LastIndex(p.Listen, ":"); i >= 0 {
-			var n int
-			fmt.Sscan(p.Listen[i+1:], &n)
-			r = append(r, n)
-		}
+	r := m.baseReserved()
+	for p := range m.f.Client.ReversePorts("") {
+		r = append(r, p)
 	}
 	return r
 }

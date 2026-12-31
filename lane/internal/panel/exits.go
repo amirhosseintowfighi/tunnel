@@ -29,6 +29,10 @@ func (m *Manager) AddExit(e config.Exit) error {
 			return fmt.Errorf("exit number %d already used by %q: create the other exit with a different number", e.Index, x.Name)
 		}
 	}
+	if err := checkReversed(*m.f.Client, m.baseReserved(), e.Name, e.Carriers); err != nil {
+		m.mu.Unlock()
+		return err
+	}
 	m.f.Client.Exits = append(m.f.Client.Exits, e)
 	err := m.save()
 	m.mu.Unlock()

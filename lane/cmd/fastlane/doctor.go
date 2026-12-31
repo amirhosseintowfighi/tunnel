@@ -218,6 +218,9 @@ func checkCarriers(l *findings, f *config.File) {
 		if (c.Proto == "frp" || c.Proto == "backhaul") && !c.Sealed {
 			l.warn("carriers", "fastlane carriers seal "+c.Name+"  (on both servers)", "%s%s was made before v1.3.0 and is not encrypted by FastLane", where, c.Name)
 		}
+		if c.Proto == "backhaul" && c.Sealed && !c.Wrapped {
+			l.warn("carriers", "fastlane carriers seal "+c.Name+"  (on both servers)", "%s%s was made by an earlier version: Backhaul sends its token in plain text, so somebody on the path could get into the tunnel", where, c.Name)
+		}
 		if !a.Allow(c) || done[c.Proto+c.Wire] {
 			return
 		}
@@ -248,7 +251,7 @@ func checkCarriers(l *findings, f *config.File) {
 
 // tcpPort reports whether a carrier of an exit listens on a TCP port.
 func tcpPort(c config.Carrier) bool {
-	return strings.HasPrefix(carrier.PortKey(c, c.Port), "tcp ") && c.Wire != "raw-tcp" && c.Port != 0
+	return !c.Reversed() && strings.HasPrefix(carrier.PortKey(c, c.Port), "tcp ") && c.Wire != "raw-tcp" && c.Port != 0
 }
 
 func checkExit(l *findings, s *config.Server, active bool) {
@@ -362,6 +365,13 @@ func checkEntry(l *findings, c *config.Client, states []sup.State, active bool, 
 			l.warn("exits", "fastlane status", "%s: %s is in use but %s, %d of %d carriers work", e.Name, st.Active, use, up, len(st.Carriers))
 		default:
 			l.bad("exits", "check that the exit runs and that its ports are open: fastlane doctor on the exit", "%s: no carrier works", e.Name)
+		}
+	}
+	for _, e := range c.Exits {
+		for _, x := range e.Carriers {
+			if active && x.Reversed() && !x.Off && !e.Disabled {
+				checkDoor(l, e.Name, x)
+			}
 		}
 	}
 	if p := c.Panel; p != nil && p.Listen != "" && active {

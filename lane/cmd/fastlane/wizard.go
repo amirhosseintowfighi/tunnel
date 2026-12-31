@@ -548,7 +548,7 @@ func wizardEntry(path string, existing *config.File) {
 		d.Token = ui.Ask("Cloudflare API token", "")
 		d.Zone = ui.Ask("Zone (the domain in your Cloudflare account, e.g. example.com)", "")
 		d.Record = ui.Ask("Record to steer (the full name users connect to, e.g. tunnel.example.com)", "")
-		d.Targets = splitList(ui.Ask("Candidate server IPs, highest priority first, comma separated", e.Host))
+		d.Targets = splitList(ui.Ask("Candidate server IPs, highest priority first, comma separated (IPv6 ones get an AAAA record)", e.Host))
 		d.CheckPort = ui.AskInt("TCP port to health-check on each server", 443, 1, 65535)
 		if cf := cloudflareCheck(d); cf != "" {
 			ui.Warn("%s", cf)

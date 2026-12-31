@@ -38,24 +38,57 @@ func ShellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''
 func Sysctl(k, v string) error { _, err := Run("sysctl", "-qw", k+"="+v); return err }
 
 // PolicyRoute makes traffic matching sel (from/to CIDR) use table T, whose
-// default route points at dev.
-func PolicyRoute(table int, dev string, froms, tos []string) error {
+// default route points at dev, and at dev6 for IPv6 ("" = there is none yet:
+// that traffic waits, it does not leave by another way).
+func PolicyRoute(table int, dev, dev6 string, froms, tos []string) error {
 	t := strconv.Itoa(table)
-	if _, err := Run("ip", "route", "replace", "default", "dev", dev, "table", t); err != nil {
-		return err
-	}
-	// If the carrier's device goes away, its route goes with it. Without this
-	// the traffic would leave directly, from this server's own address.
-	_, _ = Run("ip", "route", "replace", "unreachable", "default", "metric", "4000000", "table", t)
-	for i, sel := range append(prefix("from", froms), prefix("to", tos)...) {
-		// On a carrier switch the rules are already there: only the route
-		// above changes, so no packet slips past the tunnel meanwhile.
-		args := append([]string{"rule", "add", "pref", strconv.Itoa(rulePref(table, i))}, strings.Fields(sel)...)
-		if out, err := Run("ip", append(args, "lookup", t)...); err != nil && !strings.Contains(out, "File exists") {
-			return err
+	for _, fam := range []string{"-4", "-6"} {
+		sels := selectors(fam == "-6", froms, tos)
+		if fam == "-6" {
+			if dev = dev6; len(sels) == 0 {
+				continue
+			}
+		}
+		if dev != "" {
+			if _, err := Run("ip", fam, "route", "replace", "default", "dev", dev, "table", t); err != nil {
+				return err
+			}
+		}
+		// If the carrier's device goes away, its route goes with it. Without this
+		// the traffic would leave directly, from this server's own address.
+		_, _ = Run("ip", fam, "route", "replace", "unreachable", "default", "metric", "4000000", "table", t)
+		for i, sel := range sels {
+			// On a carrier switch the rules are already there: only the route
+			// above changes, so no packet slips past the tunnel meanwhile.
+			args := append([]string{fam, "rule", "add", "pref", strconv.Itoa(rulePref(table, i))}, strings.Fields(sel)...)
+			if out, err := Run("ip", append(args, "lookup", t)...); err != nil && !strings.Contains(out, "File exists") {
+				return err
+			}
 		}
 	}
 	return nil
+}
+
+// selectors are the arguments of the rules for one family.
+func selectors(v6 bool, froms, tos []string) (out []string) {
+	for _, s := range append(prefix("from", froms), prefix("to", tos)...) {
+		if strings.Contains(s, ":") == v6 {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// HasV6 says whether one of the networks is of IPv6.
+func HasV6(nets ...[]string) bool {
+	for _, l := range nets {
+		for _, n := range l {
+			if strings.Contains(n, ":") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Table is the routing table of the exit with that number.
@@ -75,12 +108,14 @@ func prefix(p string, v []string) []string {
 
 func ClearPolicy(table int) {
 	t := strconv.Itoa(table)
-	for i := 0; i < 1000; i++ {
-		if _, err := Run("ip", "rule", "del", "lookup", t); err != nil {
-			break
+	for _, fam := range []string{"-4", "-6"} {
+		for i := 0; i < 1000; i++ {
+			if _, err := Run("ip", fam, "rule", "del", "lookup", t); err != nil {
+				break
+			}
 		}
+		_, _ = Run("ip", fam, "route", "flush", "table", t)
 	}
-	_, _ = Run("ip", "route", "flush", "table", t)
 }
 
 // Masquerade installs a nat rule: packets leaving via an interface matching

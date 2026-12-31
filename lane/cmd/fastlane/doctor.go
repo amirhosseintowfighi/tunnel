@@ -17,6 +17,7 @@ import (
 	"lane/internal/forward"
 	"lane/internal/health"
 	"lane/internal/ops"
+	"lane/internal/six"
 	"lane/internal/sup"
 	"lane/internal/ui"
 )
@@ -410,7 +411,13 @@ func checkNet(l *findings, f *config.File, states []sup.State) {
 		l.bad("routes", "sysctl -w net.ipv4.ip_forward=1", "the kernel does not forward packets")
 		l.repairable("forwarding")
 	}
-	hasTable := func(t string) bool { _, err := ops.Run("nft", "list", "table", "ip", t); return err == nil }
+	hasTable := func(t string) bool {
+		_, err := ops.Run("nft", "list", "table", "ip", t)
+		if err != nil && t == forward.Table { // with a port that listens on IPv6
+			_, err = ops.Run("nft", "list", "table", "inet", t)
+		}
+		return err == nil
+	}
 	if _, err := exec.LookPath("nft"); err == nil && table != "" {
 		if !hasTable(table) {
 			l.bad("routes", "systemctl restart fastlane", "the address translation rule is gone (another firewall removed it?)")
@@ -427,9 +434,18 @@ func checkNet(l *findings, f *config.File, states []sup.State) {
 				if st.Exit != e.Name || e.Disabled || st.ActiveDev == "" || len(e.Sources)+len(e.Dests) == 0 {
 					continue
 				}
-				routes, _ := ops.Run("ip", "route", "show", "table", fmt.Sprint(ops.Table(e.Index)))
-				rules, _ := ops.Run("ip", "rule", "show")
-				if !routed(routes, rules, e, st.ActiveDev) {
+				table := fmt.Sprint(ops.Table(e.Index))
+				routes, _ := ops.Run("ip", "-4", "route", "show", "table", table)
+				rules, _ := ops.Run("ip", "-4", "rule", "show")
+				rules6 := ""
+				if ops.HasV6(e.Sources, e.Dests) {
+					routes6, _ := ops.Run("ip", "-6", "route", "show", "table", table)
+					rules6, _ = ops.Run("ip", "-6", "rule", "show")
+					if link := six.Name(st.ActiveDev); !strings.Contains(routes6, "default dev "+link+" ") {
+						l.warn("routes", "update FastLane on the exit; it needs IPv6 internet of its own", "%s: IPv6 does not go through its tunnel now, those networks have no way out", e.Name)
+					}
+				}
+				if !routed(routes, rules+"\n"+rules6, e, st.ActiveDev) {
 					l.bad("routes", "systemctl restart fastlane", "%s: the routes into its tunnel are gone", e.Name)
 					l.repairable("route " + e.Name)
 				}

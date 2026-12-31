@@ -32,7 +32,8 @@ func (f *fake) has(s string) bool { return strings.Contains(strings.Join(f.log, 
 func newTest(t *testing.T, on bool) (*Exit, *fake) {
 	f := &fake{}
 	x := New(t.Logf)
-	x.run, x.own = f.run, func() string { return "192.0.2.10" }
+	x.six = sixOps{func(string, string, string) error { return nil }, func(string) {}, func() error { return nil }, func() bool { return true }, func([]string, string) []string { return nil }}
+	x.run, x.own = f.run, func(bool) string { return "192.0.2.10" }
 	if err := x.Configure(on, 1, 22, 7777); err != nil {
 		t.Fatal(err)
 	}
@@ -60,12 +61,12 @@ func TestExit(t *testing.T) {
 	if a, err := ask(t, x, d, "a", Request{Want: true}); err != nil || a.On || a.Ready || f.has("ip rule") {
 		t.Fatalf("off: %+v %v", a, err)
 	}
-	if !strings.Contains(f.nft, "return\n  drop") {
+	if !strings.Contains(f.nft, "10.178.1.0/24 } return\n  ip saddr 198.18.0.0/15 meta l4proto esp return\n  drop") {
 		t.Errorf("off: other sources are not dropped:\n%s", f.nft)
 	}
 	x.Configure(true, 1, 22, 7777)
 	a, err := ask(t, x, d, "a", Request{Want: true})
-	if err != nil || !a.Ready || strings.Contains(f.nft, "redirect") || !strings.Contains(f.nft, "saddr type != local ct mark set 0x47000001 return") {
+	if err != nil || !a.Ready || strings.Contains(f.nft, "tcp dport") || !strings.Contains(f.nft, "saddr type != local ct mark set 0x47000001 return") {
 		t.Fatalf("preserve: %+v %v\n%s", a, err, f.nft)
 	}
 	if !f.has("rule add pref 9000 fwmark 0x47000001 lookup 7700") || !f.has("default via 10.77.1.14 dev fssy onlink table 7700") {
@@ -75,7 +76,7 @@ func TestExit(t *testing.T) {
 		t.Fatalf("proxy: %+v %v", a, err)
 	}
 	// two entries: the ports of both, and overlaps are joined for nft
-	if a, err = ask(t, x, d, "b", Request{Want: true, Proxy: []string{"2055-2060"}}); err != nil || len(a.Proxy) != 3 || !strings.Contains(f.nft, "tcp dport { 443, 2053-2060 } redirect") {
+	if a, err = ask(t, x, d, "b", Request{Want: true, Proxy: []string{"2055-2060"}}); err != nil || len(a.Proxy) != 3 || !strings.Contains(f.nft, "tcp dport { 443, 2053-2060 } dnat to") {
 		t.Fatalf("two entries: %+v %v\n%s", a, err, f.nft)
 	}
 	for _, p := range []string{"0", "70000", "5-4", "443 } accept", ""} {
@@ -107,7 +108,7 @@ func TestExit(t *testing.T) {
 // When a step fails the entry must not be told that it works.
 func TestExitErrors(t *testing.T) {
 	d := dev(t, "fssy", "127.0.0.1", "10.77.1.14")
-	for _, c := range []string{"ip route replace default", "ip rule add", "nft -f -"} {
+	for _, c := range []string{"ip -4 route replace default", "ip -4 rule add", "nft -f -"} {
 		x, f := newTest(t, true)
 		f.fail = c
 		if a, err := ask(t, x, d, "a", Request{Want: true, Proxy: []string{"443"}}); err == nil || a.Ready {
@@ -131,7 +132,7 @@ func TestRenderNft(t *testing.T) {
 		t.Skip("needs root and nft")
 	}
 	ds := []*devState{{Dev: dev(t, "fssy", "10.77.1.13", "10.77.1.14"), port: 4000}, {Dev: dev(t, "fskh", "10.77.1.17", "10.77.1.18")}}
-	s := render(1, ds, map[string][]string{"fssy": {"443", "80-90", "85-95", "96"}}, "192.0.2.1")
+	s := render(false, 1, ds, map[string][]string{"fssy": {"443", "80-90", "85-95", "96"}}, "192.0.2.1")
 	c := exec.Command("nft", "-c", "-f", "-")
 	c.Stdin = strings.NewReader(s)
 	if out, err := c.CombinedOutput(); err != nil {

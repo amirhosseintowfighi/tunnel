@@ -9,8 +9,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/netip"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -27,6 +29,7 @@ import (
 	"lane/internal/sayeh"
 	"lane/internal/secure"
 	"lane/internal/shim"
+	"lane/internal/six"
 	"lane/internal/speed"
 	"lane/internal/sshcarrier"
 	"lane/internal/tun"
@@ -454,23 +457,84 @@ func (x *exitServer) keep(ctx context.Context, sc config.ServerCarrier, lg Logf)
 	}
 }
 
-// requests answers what the entry asks for inside the tunnel of a carrier.
-func (x *exitServer) requests(c config.Carrier, dev, srvIP, cliIP string) func(byte, net.Conn) bool {
-	return func(op byte, conn net.Conn) bool {
-		if op != control.Byte || x.real == nil {
-			return false
+// requests answers what the entry asks for inside the tunnel of a carrier. Once
+// the entry wants IPv6, it asks at the address of that too, until ctx ends.
+func (x *exitServer) requests(ctx context.Context, c config.Carrier, dev, srvIP, cliIP string) func(byte, net.Conn) bool {
+	handle := func(from net.Addr, pin, op string, in json.RawMessage) (any, error) {
+		d, err := realip.DevOf(dev, srvIP, cliIP, c.NoClientAddress())
+		if err != nil {
+			return nil, err
 		}
-		control.Serve(conn, srvIP, x.allowPin, func(pin, op string, in json.RawMessage) (any, error) {
-			if op != "real-ip" {
-				return nil, errors.New("this exit does not know that request")
-			}
-			d, err := realip.DevOf(dev, srvIP, cliIP, c.NoClientAddress())
-			if err != nil {
-				return nil, err
-			}
+		switch op {
+		case "real-ip":
 			return x.real.Handle(d, pin, in)
-		})
-		return true
+		case "ipv6":
+			// A carrier that replaces the entry's address with one of its own
+			// choice (lightway): that is where the answers must go.
+			if a, ok := from.(*net.TCPAddr); ok && d.NoSource != "" {
+				d.Peer = ""
+				if v4 := a.IP.To4(); v4 != nil {
+					d.Peer = v4.String()
+				}
+			}
+			return x.real.Handle6(d, pin, in, x.s.NAT)
+		}
+		return nil, errors.New("this exit does not know that request")
+	}
+	answer := func(at string) func(byte, net.Conn) bool {
+		return func(op byte, conn net.Conn) bool {
+			if op != control.Byte || x.real == nil {
+				return false
+			}
+			control.Serve(conn, at, x.allowPin, func(pin, op string, in json.RawMessage) (any, error) { return handle(conn.RemoteAddr(), pin, op, in) })
+			return true
+		}
+	}
+	six6, first := six.Addr(srvIP), answer(srvIP)
+	var once sync.Once
+	return func(op byte, conn net.Conn) bool {
+		done := first(op, conn)
+		if done && slices.Contains(six.Links(), six.Name(dev)) {
+			once.Do(func() {
+				spawn(ctx, func() { serveSix(ctx, net.JoinHostPort(six6, fmt.Sprint(speed.Port)), answer(six6)) })
+			})
+		}
+		return done
+	}
+}
+
+// serveSix answers requests only: what else the port does is there on IPv4.
+func serveSix(ctx context.Context, addr string, answer func(byte, net.Conn) bool) {
+	slots := make(chan struct{}, 16)
+	for ctx.Err() == nil {
+		l, err := net.Listen("tcp6", addr)
+		if err != nil { // the link is not there now
+			sleepCtx(ctx, time.Second)
+			continue
+		}
+		stop := context.AfterFunc(ctx, func() { l.Close() })
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				break
+			}
+			select {
+			case slots <- struct{}{}:
+			default:
+				c.Close()
+				continue
+			}
+			go func() {
+				defer func() { c.Close(); <-slots }()
+				c.SetDeadline(time.Now().Add(10 * time.Second))
+				var b [2]byte // the request and its version
+				if _, err := io.ReadFull(c, b[:]); err == nil {
+					answer(b[0], c)
+				}
+			}()
+		}
+		stop()
+		l.Close()
 	}
 }
 
@@ -648,7 +712,7 @@ func (x *exitServer) run(ctx context.Context, sc config.ServerCarrier, lg Logf) 
 	p := proto(sc.Carrier)
 	speedServer := func() {
 		spawn(ctx, func() {
-			speed.ServeWhenReady(ctx, net.JoinHostPort(srvIP, fmt.Sprint(speed.Port)), x.requests(sc.Carrier, devName, srvIP, cliIP))
+			speed.ServeWhenReady(ctx, net.JoinHostPort(srvIP, fmt.Sprint(speed.Port)), x.requests(ctx, sc.Carrier, devName, srvIP, cliIP))
 		})
 	}
 	needEntry := func() error {

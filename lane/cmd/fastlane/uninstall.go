@@ -102,8 +102,10 @@ func uninstall(cfgPath string, yes, keepCfg bool) {
 
 	ui.Step(3, 3, "Cleaning up")
 	for _, t := range []string{"fastlane_exit", realip.Table, "fastlane_entry", "fastlane_fwd", "fastlane_limits"} {
-		if _, err := ops.Run("nft", "delete", "table", "ip", t); err == nil {
-			ui.OK("removed nft table %s", t)
+		for _, kind := range []string{"ip", "ip6", "inet"} {
+			if _, err := ops.Run("nft", "delete", "table", kind, t); err == nil {
+				ui.OK("removed nft table %s", t)
+			}
 		}
 	}
 	raw.Cleanup()
@@ -232,7 +234,7 @@ func ourLinks(f *config.File) *regexp.Regexp {
 	for s := range short {
 		l = append(l, regexp.QuoteMeta(s))
 	}
-	return regexp.MustCompile(`^(fl[0-9]+|fs)(` + strings.Join(l, "|") + `)[su]?$|^gre[5-8][0-9][0-9]$|^flcheck[a-z0-9]*$`)
+	return regexp.MustCompile(`^(fl[0-9]+|fs)(` + strings.Join(l, "|") + `)[su]?$|^f[ls]6-[a-z0-9]+$|^gre[5-8][0-9][0-9]$|^flcheck[a-z0-9]*$`)
 }
 
 func removeLinks(ours *regexp.Regexp) int {

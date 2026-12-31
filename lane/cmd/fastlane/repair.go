@@ -19,6 +19,7 @@ import (
 	"lane/internal/forward"
 	"lane/internal/health"
 	"lane/internal/ops"
+	"lane/internal/six"
 	"lane/internal/sup"
 	"lane/internal/ui"
 )
@@ -290,7 +291,11 @@ var repairs = map[string]func(cfg, arg string, logf func(string, ...any)) error{
 		for _, e := range f.Client.Exits {
 			for _, st := range states {
 				if e.Name == name && st.Exit == name && st.ActiveDev != "" {
-					return ops.PolicyRoute(ops.Table(e.Index), st.ActiveDev, e.Sources, e.Dests)
+					link := six.Name(st.ActiveDev)
+					if !slices.Contains(six.Links(), link) {
+						link = ""
+					}
+					return ops.PolicyRoute(ops.Table(e.Index), st.ActiveDev, link, e.Sources, e.Dests)
 				}
 			}
 		}

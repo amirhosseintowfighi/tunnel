@@ -4,9 +4,11 @@ package sup
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"lane/internal/ops"
+	"lane/internal/six"
 )
 
 func score(c CState) float64 {
@@ -150,9 +152,18 @@ func scoreOrZero(sl *slot) float64 {
 	return sl.st.DownMbps
 }
 
+// linkOf is the link for IPv6 over a tunnel, if it is there ("" = not yet; the
+// panel's loop makes it and sets the route then).
+func linkOf(dev string) string {
+	if n := six.Name(dev); slices.Contains(six.Links(), n) {
+		return n
+	}
+	return ""
+}
+
 func (s *Sup) activate(sl *slot) error {
 	if len(s.exit.Sources)+len(s.exit.Dests) > 0 {
-		if err := ops.PolicyRoute(s.table, sl.h.Dev, s.exit.Sources, s.exit.Dests); err != nil {
+		if err := ops.PolicyRoute(s.table, sl.h.Dev, linkOf(sl.h.Dev), s.exit.Sources, s.exit.Dests); err != nil {
 			return err
 		}
 	}

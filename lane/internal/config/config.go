@@ -136,7 +136,15 @@ type Forward struct {
 	// client's own in a PROXY protocol v2 header (TCP only).
 	ClientIP  string   `json:"client_ip,omitempty"`
 	AllowFrom []string `json:"allow_from,omitempty"` // only clients of these networks (empty = everyone)
+
+	// Listen says which of this server's addresses the port answers on: "" IPv4,
+	// "dual" IPv4 and IPv6, "ipv6" IPv6 only.
+	Listen string `json:"listen,omitempty"`
 }
+
+// V4 and V6 say which clients the port takes.
+func (f Forward) V4() bool { return f.Listen != "ipv6" }
+func (f Forward) V6() bool { return f.Listen == "dual" || f.Listen == "ipv6" }
 
 // Member is one exit serving a pool.
 type Member struct {
@@ -265,6 +273,7 @@ type CloudflareDNS struct {
 	Record      string   `json:"record"`                 // the FQDN to steer, e.g. tunnel.example.com
 	Type        string   `json:"type,omitempty"`         // A (default) or AAAA
 	Targets     []string `json:"targets"`                // candidate server IPs, highest priority first
+	Targets6    []string `json:"targets6,omitempty"`     // the same for an AAAA record of that name, next to the A record
 	CheckPort   int      `json:"check_port,omitempty"`   // TCP port used for the health check, default 443
 	IntervalSec int      `json:"interval_sec,omitempty"` // seconds between checks, default 30
 	TTL         int      `json:"ttl,omitempty"`          // record TTL in seconds, default 60

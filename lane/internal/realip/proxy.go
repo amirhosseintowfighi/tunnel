@@ -24,7 +24,7 @@ var slots = make(chan struct{}, maxConns)
 // listen opens the port that the rules send connections to, on the tunnel's
 // address only.
 func listen(ctx context.Context, addr string) (int, error) {
-	l, err := net.Listen("tcp4", net.JoinHostPort(addr, "0"))
+	l, err := net.Listen("tcp", net.JoinHostPort(addr, "0"))
 	if err != nil {
 		return 0, err
 	}
@@ -75,9 +75,11 @@ func relay(ctx context.Context, c *net.TCPConn, dst netip.AddrPort) {
 		return
 	}
 	d := net.Dialer{Timeout: 10 * time.Second}
-	s, err := d.DialContext(ctx, "tcp4", dst.String())
-	if errors.Is(err, syscall.ECONNREFUSED) {
-		s, err = d.DialContext(ctx, "tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(int(dst.Port()))))
+	s, err := d.DialContext(ctx, "tcp", dst.String())
+	for _, own := range []string{"127.0.0.1", "::1"} {
+		if errors.Is(err, syscall.ECONNREFUSED) {
+			s, err = d.DialContext(ctx, "tcp", net.JoinHostPort(own, strconv.Itoa(int(dst.Port()))))
+		}
 	}
 	if err != nil {
 		reset(c)
@@ -115,12 +117,18 @@ func origDst(c *net.TCPConn) (netip.AddrPort, error) {
 	if err != nil {
 		return netip.AddrPort{}, err
 	}
-	var sa syscall.RawSockaddrInet4
+	// both kinds begin with the family and the port
+	var sa syscall.RawSockaddrInet6
+	level := syscall.IPPROTO_IP
+	v6 := c.LocalAddr().(*net.TCPAddr).IP.To4() == nil
+	if v6 {
+		level = syscall.IPPROTO_IPV6
+	}
 	var no syscall.Errno
-	const soOriginalDst = 80
+	const soOriginalDst = 80 // IP6T_SO_ORIGINAL_DST is the same number
 	err = rc.Control(func(fd uintptr) {
 		n := uint32(unsafe.Sizeof(sa))
-		_, _, no = syscall.Syscall6(syscall.SYS_GETSOCKOPT, fd, syscall.IPPROTO_IP, soOriginalDst, uintptr(unsafe.Pointer(&sa)), uintptr(unsafe.Pointer(&n)), 0)
+		_, _, no = syscall.Syscall6(syscall.SYS_GETSOCKOPT, fd, uintptr(level), soOriginalDst, uintptr(unsafe.Pointer(&sa)), uintptr(unsafe.Pointer(&n)), 0)
 	})
 	if err == nil && no != 0 {
 		err = no
@@ -129,5 +137,9 @@ func origDst(c *net.TCPConn) (netip.AddrPort, error) {
 		return netip.AddrPort{}, err
 	}
 	p := (*[2]byte)(unsafe.Pointer(&sa.Port))
-	return netip.AddrPortFrom(netip.AddrFrom4(sa.Addr), uint16(p[0])<<8|uint16(p[1])), nil
+	a := netip.AddrFrom16(sa.Addr)
+	if !v6 {
+		a = netip.AddrFrom4((*syscall.RawSockaddrInet4)(unsafe.Pointer(&sa)).Addr)
+	}
+	return netip.AddrPortFrom(a, uint16(p[0])<<8|uint16(p[1])), nil
 }

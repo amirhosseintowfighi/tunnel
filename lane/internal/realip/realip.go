@@ -29,6 +29,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"lane/internal/six"
 )
 
 // Mark is the top byte of the connection mark of a connection that keeps its
@@ -55,6 +57,7 @@ const Private = "{ 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.
 type Request struct {
 	Want  bool     `json:"want"`
 	Proxy []string `json:"proxy,omitempty"` // ports of the exit ("443", "2053-2056") that get the PROXY header
+	Six   bool     `json:"six,omitempty"`   // also for clients with IPv6
 }
 
 // Answer says what the exit does now.
@@ -63,6 +66,7 @@ type Answer struct {
 	Ready bool     `json:"ready"` // this tunnel passes client addresses
 	Proxy []string `json:"proxy,omitempty"`
 	Why   string   `json:"why,omitempty"`
+	Six   bool     `json:"six,omitempty"`  // the same for clients with IPv6
 	Boot  string   `json:"boot,omitempty"` // changes when the exit restarts and has forgotten the requests
 }
 
@@ -71,6 +75,13 @@ type Dev struct {
 	Name, Addr, Peer string // interface, the exit's address on it, the entry's
 	N                int    // number of the /30 in the exit's /24
 	NoSource         string // why this carrier cannot pass other addresses ("" = it can)
+	v6               bool   // the link for IPv6 over a tunnel, see six
+}
+
+// six is the link for IPv6 over the tunnel d. The tunnel's own packets around it
+// have the entry's address, so a carrier that replaces addresses does no harm.
+func (d Dev) six() Dev {
+	return Dev{Name: six.Name(d.Name), Addr: six.Addr(d.Addr), Peer: six.Addr(d.Peer), N: d.N, v6: true}
 }
 
 type wish struct {
@@ -91,13 +102,15 @@ type Exit struct {
 	logf func(string, ...any)
 	run  func(stdin, name string, arg ...string) error
 	boot string
-	own  func() string // this server's own address, for services on every address
+	own  func(v6 bool) string // this server's own address, for services on every address
+	six  sixOps
 
 	mu       sync.Mutex
 	on       bool
 	index    int
 	reserved []int
 	devs     map[string]*devState
+	links    map[string]*link // for IPv6, by the tunnel's interface
 }
 
 func command(stdin, name string, arg ...string) error {
@@ -110,8 +123,12 @@ func command(stdin, name string, arg ...string) error {
 }
 
 // ownAddr is the address the kernel uses towards the internet. Nothing is sent.
-func ownAddr() string {
-	c, err := net.Dial("udp4", "192.0.2.1:9")
+func ownAddr(v6 bool) string {
+	network, to := "udp4", "192.0.2.1:9"
+	if v6 {
+		network, to = "udp6", "[2001:4860::1]:9"
+	}
+	c, err := net.Dial(network, to)
 	if err != nil {
 		return ""
 	}
@@ -120,17 +137,28 @@ func ownAddr() string {
 }
 
 func New(logf func(string, ...any)) *Exit {
-	return &Exit{logf: logf, boot: rand.Text(), run: command, own: ownAddr, devs: map[string]*devState{}}
+	return &Exit{logf: logf, boot: rand.Text(), run: command, own: ownAddr, six: kernelSix, devs: map[string]*devState{}, links: map[string]*link{}}
 }
 
 // Cleanup removes the routes and rules of an exit that was killed.
 func Cleanup() {
-	exec.Command("nft", "delete", "table", "ip", Table).Run()
-	out, _ := exec.Command("ip", "rule", "show").Output()
-	for _, n := range staleRules(string(out)) {
-		exec.Command("ip", "rule", "del", "pref", strconv.Itoa(prefBase+n)).Run()
-		exec.Command("ip", "route", "flush", "table", strconv.Itoa(tableBase+n)).Run()
+	for _, fam := range []string{"-4", "-6"} {
+		exec.Command("nft", "delete", "table", nftFamily(fam == "-6"), Table).Run()
+		out, _ := exec.Command("ip", fam, "rule", "show").Output()
+		for _, n := range staleRules(string(out)) {
+			exec.Command("ip", fam, "rule", "del", "pref", strconv.Itoa(prefBase+n)).Run()
+			exec.Command("ip", fam, "route", "flush", "table", strconv.Itoa(tableBase+n)).Run()
+		}
 	}
+	exec.Command("nft", "delete", "table", "ip6", natTable).Run()
+	six.Cleanup()
+}
+
+func nftFamily(v6 bool) string {
+	if v6 {
+		return "ip6"
+	}
+	return "ip"
 }
 
 // staleRules finds the numbers of our rules in the output of "ip rule show".
@@ -155,6 +183,7 @@ func (x *Exit) Configure(on bool, index int, reserved ...int) error {
 	defer x.mu.Unlock()
 	if index != x.index {
 		x.reset()
+		x.dropLinks()
 	}
 	x.on, x.index, x.reserved = on, index, reserved
 	if !on {
@@ -175,6 +204,7 @@ func (x *Exit) Close() {
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	x.reset()
+	x.dropLinks()
 	x.run("", "nft", "delete", "table", "ip", Table)
 }
 
@@ -196,20 +226,44 @@ func (x *Exit) handle(d Dev, pin string, in json.RawMessage) (Answer, error) {
 		return Answer{Why: "off"}, nil
 	}
 	a := Answer{On: true, Why: d.NoSource}
-	if d.NoSource != "" {
-		return a, nil
-	}
 	ports, err := cleanPorts(q.Proxy, x.reserved)
 	if err != nil {
 		return a, err
 	}
+	if d.NoSource == "" {
+		if a.Proxy, err = x.pass(d, pin, q.Want, ports); err != nil {
+			return a, err
+		}
+		a.Ready = q.Want
+	}
+	if six := d.six(); q.Six && q.Want && x.links[d.Name] != nil {
+		p, err := x.pass(six, pin, true, ports)
+		if err != nil {
+			x.logf("real client addresses over IPv6: %v", err) // IPv4 works without it
+		} else {
+			a.Six = true
+			if a.Proxy == nil {
+				a.Proxy = p
+			}
+		}
+	} else if x.devs[six.Name] != nil {
+		if _, err := x.pass(six, pin, false, nil); err != nil {
+			return a, err
+		}
+	}
+	return a, nil
+}
+
+// pass begins or ends to take the clients' own addresses from d, for one entry.
+// It returns the ports that get a PROXY header.
+func (x *Exit) pass(d Dev, pin string, want bool, ports []string) ([]string, error) {
 	now := time.Now()
 	st := x.devs[d.Name]
 	if st == nil {
 		st = &devState{Dev: d, want: map[string]wish{}}
 	}
 	st.Dev = d
-	if q.Want {
+	if want {
 		st.want[pin] = wish{now, ports}
 	} else {
 		delete(st.want, pin)
@@ -218,30 +272,30 @@ func (x *Exit) handle(d Dev, pin string, in json.RawMessage) (Answer, error) {
 		if x.devs[d.Name] != nil {
 			delete(x.devs, d.Name)
 			x.unroute(st)
-			return a, x.load(now)
+			return nil, x.load(now)
 		}
-		return a, nil
+		return nil, nil
 	}
 	x.devs[d.Name] = st
 	// Every time: an interface that was made anew has lost its route.
 	if err := x.route(st); err != nil {
-		return a, err
+		return nil, err
 	}
 	if len(ports) > 0 && st.port == 0 {
 		ctx, stop := context.WithCancel(context.Background())
+		var err error
 		if st.port, err = listen(ctx, st.Addr); err != nil {
 			stop()
-			return a, err
+			return nil, err
 		}
 		st.stop = stop
 	}
 	if !slices.Equal(st.proxy, st.union(now)) || st.proxy == nil {
 		if err := x.load(now); err != nil {
-			return a, err
+			return nil, err
 		}
 	}
-	a.Ready, a.Proxy, a.Why = true, st.proxy, ""
-	return a, nil
+	return st.proxy, nil
 }
 
 // union is every port that an entry asked for lately.
@@ -289,18 +343,27 @@ func cleanPorts(in []string, reserved []int) ([]string, error) {
 func (d Dev) mark() string  { return fmt.Sprintf("0x%08x", Mark|(d.N+1)) }
 func (d Dev) table() string { return strconv.Itoa(tableBase + d.N) }
 
+func (d Dev) fam() string {
+	if d.v6 {
+		return "-6"
+	}
+	return "-4"
+}
+
 func (x *Exit) route(d *devState) error {
-	t := d.table()
+	t, fam := d.table(), d.fam()
 	// The address of a client is not reachable through the tunnel by the main
 	// table, which a strict check would refuse. Loose is only for this tunnel;
-	// the rules check the source instead.
-	x.run("", "sysctl", "-qw", "net.ipv4.conf."+d.Name+".rp_filter=2")
-	if err := x.run("", "ip", "route", "replace", "default", "via", d.Peer, "dev", d.Name, "onlink", "table", t); err != nil {
+	// the rules check the source instead. (IPv6 has no such check.)
+	if !d.v6 {
+		x.run("", "sysctl", "-qw", "net.ipv4.conf."+d.Name+".rp_filter=2")
+	}
+	if err := x.run("", "ip", fam, "route", "replace", "default", "via", d.Peer, "dev", d.Name, "onlink", "table", t); err != nil {
 		return err
 	}
 	// without the tunnel the answers must not leave by the default route
-	x.run("", "ip", "route", "replace", "unreachable", "default", "metric", "4000000", "table", t)
-	err := x.run("", "ip", "rule", "add", "pref", strconv.Itoa(prefBase+d.N), "fwmark", d.mark(), "lookup", t)
+	x.run("", "ip", fam, "route", "replace", "unreachable", "default", "metric", "4000000", "table", t)
+	err := x.run("", "ip", fam, "rule", "add", "pref", strconv.Itoa(prefBase+d.N), "fwmark", d.mark(), "lookup", t)
 	if err != nil && !strings.Contains(err.Error(), "File exists") {
 		return err
 	}
@@ -311,29 +374,41 @@ func (x *Exit) unroute(d *devState) {
 	if d.stop != nil {
 		d.stop()
 	}
-	x.run("", "ip", "rule", "del", "pref", strconv.Itoa(prefBase+d.N))
-	x.run("", "ip", "route", "flush", "table", d.table())
+	x.run("", "ip", d.fam(), "rule", "del", "pref", strconv.Itoa(prefBase+d.N))
+	x.run("", "ip", d.fam(), "route", "flush", "table", d.table())
 }
 
 // load puts the rules in place. A kernel or nft without "socket wildcard" gets
 // them without the one rule that needs it.
 func (x *Exit) load(now time.Time) error {
+	if err := x.loadFamily(now, false); err != nil {
+		return err
+	}
+	if len(x.links) == 0 { // nor does the kernel need to know IPv6
+		return nil
+	}
+	return x.loadFamily(now, true)
+}
+
+func (x *Exit) loadFamily(now time.Time, v6 bool) error {
 	var devs []*devState
 	for _, d := range x.devs {
-		devs = append(devs, d)
+		if d.v6 == v6 {
+			devs = append(devs, d)
+		}
 	}
 	slices.SortFunc(devs, func(a, b *devState) int { return a.N - b.N })
 	for _, d := range devs {
 		d.proxy = nil
 	}
-	own := x.own()
+	own := x.own(v6)
 	ports := map[string][]string{}
 	for _, d := range devs {
 		ports[d.Name] = d.union(now)
 	}
-	err := x.run(render(x.index, devs, ports, own), "nft", "-f", "-")
+	err := x.run(render(v6, x.index, devs, ports, own), "nft", "-f", "-")
 	if err != nil && own != "" && len(devs) > 0 {
-		if err = x.run(render(x.index, devs, ports, ""), "nft", "-f", "-"); err == nil {
+		if err = x.run(render(v6, x.index, devs, ports, ""), "nft", "-f", "-"); err == nil {
 			x.logf("real client addresses: UDP services on this exit must listen on the tunnel's address (this kernel cannot tell)")
 		}
 	}
@@ -346,13 +421,21 @@ func (x *Exit) load(now time.Time) error {
 	return nil
 }
 
-func render(index int, devs []*devState, proxy map[string][]string, own string) string {
+func render(v6 bool, index int, devs []*devState, proxy map[string][]string, own string) string {
 	var in, nat, udp strings.Builder
+	ip, private := nftFamily(v6), Private
+	entries := fmt.Sprintf("{ 10.77.%[1]d.0/24, 10.178.%[1]d.0/24 }", index)
+	// ipsec-fou has a tunnel of its own below ESP, which arrives there with an
+	// address made for that. Whoever sends it needs the keys.
+	below := "  ip saddr 198.18.0.0/15 meta l4proto esp return\n"
+	if v6 {
+		private, entries, below = six.Private, six.Subnet(index), ""
+	}
 	for _, d := range devs {
-		to := fmt.Sprintf("iifname %q ip daddr %s", d.Name, d.Addr)
-		fmt.Fprintf(&in, "  %s ip saddr != %s fib saddr type != local ct mark set %s return\n", to, Private, d.mark())
+		to := fmt.Sprintf("iifname %q %s daddr %s", d.Name, ip, d.Addr)
+		fmt.Fprintf(&in, "  %s %s saddr != %s fib saddr type != local ct mark set %s return\n", to, ip, private, d.mark())
 		if p := proxy[d.Name]; len(p) > 0 && d.port > 0 {
-			fmt.Fprintf(&nat, "  %s tcp dport { %s } redirect to :%d\n", to, strings.Join(merge(p), ", "), d.port)
+			fmt.Fprintf(&nat, "  %s tcp dport { %s } dnat to %s\n", to, strings.Join(merge(p), ", "), net.JoinHostPort(d.Addr, strconv.Itoa(d.port)))
 		}
 		// A UDP service that listens on every address answers from the
 		// server's own one; the client would not know it. This way the kernel
@@ -362,12 +445,12 @@ func render(index int, devs []*devState, proxy map[string][]string, own string) 
 		}
 	}
 	reply := fmt.Sprintf("ct mark & 0x%08x == 0x%08x ct direction reply meta mark set ct mark", uint32(MarkMask), Mark)
-	return fmt.Sprintf(`table ip %[1]s {}
-delete table ip %[1]s
-table ip %[1]s {
+	return fmt.Sprintf(`table %[9]s %[1]s {}
+delete table %[9]s %[1]s
+table %[9]s %[1]s {
  chain in {
-  ip saddr { 10.77.%[2]d.0/24, 10.178.%[2]d.0/24 } return
-%[3]s  drop
+  %[9]s saddr %[2]s return
+%[10]s%[3]s  drop
  }
  chain pre {
   type filter hook prerouting priority mangle; policy accept;
@@ -392,7 +475,7 @@ table ip %[1]s {
   type nat hook prerouting priority dstnat + 10; policy accept;
 %[6]s }
 }
-`, Table, index, in.String(), reply, nat.String(), udp.String(), uint32(MarkMask), Mark)
+`, Table, entries, in.String(), reply, nat.String(), udp.String(), uint32(MarkMask), Mark, ip, below)
 }
 
 // merge joins ranges that overlap, which nft refuses in a set.

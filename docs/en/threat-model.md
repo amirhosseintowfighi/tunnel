@@ -29,6 +29,8 @@ As of phase 3, 2026-12-27. This describes the code as it is, not a goal. Identif
 | an SSH server that was broken into | send the panel hostile output | output is limited, has no control characters and is only shown as text; no file comes from the server | the status it reports may be a lie |
 | root on the panel's server | the panel's SSH key | encrypted in the config; the API never gives out the private key and runs only a few fixed tasks and signed releases; tokens and viewers have no access | **root on the panel's server is root on every server added over SSH** |
 | a panel administrator or a stolen session, through *Repair* | run commands of their own as root | only the names of a few fixed repairs are taken, without parameters; administrators only, confirmed, in the activity log and `repair.log`; not for API tokens and viewers | can restart the service and cut it for some seconds |
+| An entry that was taken over, while `real-ip` is on at the exit | Claims any client IP to services of the exit | Off by default and only switched on at the exit; private, loopback and the exit's own addresses are refused; nothing with a foreign source goes on to the internet; requests are signed over a one-time number | **The exit trusts the address the entry gives.** Access by IP in a service is only as good as the entry |
+| Someone who reaches a PROXY v2 service directly | Sends a made-up header | The panel says to let the service listen on `127.0.0.1` only | FastLane cannot check or force this |
 | someone between two FastLane panels | MITM at the first connection | the fingerprint is shown before a token is sent, then pinned | an administrator who does not compare it |
 
 ## Secrets: what the encryption does and does not do

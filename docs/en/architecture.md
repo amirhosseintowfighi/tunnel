@@ -30,6 +30,7 @@ about a second.
 | `carrier` | brings up each carrier on both sides; `link` is the shared session and the Noise key change |
 | `ipsec` | the IPsec carriers: handshake, change of keys, and the kernel's side with a way back |
 | `dgram`, `web`, `sayeh`, `sshcarrier`, `raw`, `facade` | the engines of the carriers |
+| `realip`, `proxyproto`, `control` | the client's own IP for a service on the exit, the PROXY v2 header, and the entry's signed request to the exit inside the tunnel (port 7777) |
 | `forward` | rules of the ports, plans, pools and traffic counters, with nftables |
 | `panel` | API, web panel, accounts, bot, backups, probe |
 | `addon`, `update`, `unpack` | pinned downloads, updates, safe unpacking |

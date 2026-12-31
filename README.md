@@ -388,6 +388,10 @@ From v1.1.0 the panel is new: Persian and English, dark and light, and it works 
 * **Ports (port forwarding):** each port of this server can be sent to one exit server:
   * one port, a range (`2053-2056`) or a list (`8080,8443`); TCP, UDP or both; another port on the exit if needed;
   * **backup exits**: when the chosen exit has no working tunnel, the port moves to the next one, and comes back;
+  * **the client's own IP** (next version): the service on the exit sees it, directly or in a PROXY v2 header. Run
+    `sudo fastlane real-ip on` on the exit first, then choose it in the form of the port. Websites still see the exit's IP;
+    `lightway` cannot do it;
+  * **only from these networks**: limit a port to chosen networks;
   * download/upload speed, this month's traffic, open connections and the list of client IPs (with their traffic);
   * **plans** to sell a port: customer name, traffic (GB) per period, a new period every N days, end date,
     speed cap, maximum connections, maximum client IPs at once, pause; **Renew** adds days and can start a new period;

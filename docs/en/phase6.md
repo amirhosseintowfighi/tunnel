@@ -1,0 +1,73 @@
+# Phase 6: plan and state
+
+[فارسی](../phase6.md)
+
+Audit of commit `f266242` (v1.4.0), 2026-12-31. Line numbers are of that commit, paths are inside `lane/`. Test results:
+[validation.md](../validation.md) (Persian).
+
+This phase follows a list of needs. No code, text, design or name of another product is used, and nothing is put behind a
+license.
+
+## Before phase 6
+
+Phase 5 is closed: v1.4.0 is out, the signing key is the owner's (`release.pub`), and CI was green on amd64 and arm64.
+
+## The list
+
+| Id | Need | State in v1.4.0 | Evidence | Overlap with phase 5 |
+|---|---|---|---|---|
+| H1 | The client's own IP on the exit, PROXY v2 | absent; **done now** | every port was masqueraded: `internal/forward/forward.go:450` | — |
+| H2 | IPv6 next to IPv4 | absent | `table ip`: `internal/forward/forward.go:386`; only the AAAA record exists: `internal/cloudflare/cloudflare.go:111` | — |
+| H3 | Raw protocols (GRE, ESP, ICMP) and L2TP/IPsec | absent | tcp, udp and both only: `internal/forward/forward.go:180-186` | — |
+| H4 | Managing carriers of both sides from the entry's panel | partial | invite change with a way back: `internal/panel/trial.go:36`; no command channel | 5.1, over SSH |
+| H5 | Reverse direction (the exit connects) | absent | the entry always connects: `internal/carrier/pipe.go:159-275` | — |
+| H6 | More transports for frp, backhaul and xray | partial | one each: `internal/carrier/pipe.go:168-276`, `internal/xray/xray.go:81` | — |
+| H7 | A carrier of WebSocket over TLS | absent | there is `web-tls` (`internal/web/web.go`); WebSocket serves only the terminal | — |
+| H8 | An agent on the server, without SSH | partial | `internal/fleet/tasks.go`, `internal/panel/remotes.go` | extends 5.1 |
+| H9 | Several entries with one leader | absent | — | — |
+| H10 | DNS failover with several providers | partial | Cloudflare and one record only: `internal/dnsfo/dnsfo.go:40` | — |
+| H11 | Abuse guard for the whole server | partial | limits per plan, none for the server | — |
+| H12 | Continuous checks, cause, status page | partial | `internal/panel/alerts.go`, `internal/health` | extends 5.4 |
+| H13 | Tuning and quick repair | partial | `internal/ops/tune.go:15`, `cmd/fastlane/repair.go` | extends 5.4 |
+| H14 | An exit that belongs to a customer | absent | — | owner decides |
+| H15 | Advice which tunnel to use in which situation | partial | suggestion from history: `internal/bench/compare.go:162` | extends 5.4 |
+| H16 | MikroTik | absent | — | owner decides |
+| H17 | Split and direct download configs | absent | — | owner decides |
+| H18 | An eBPF engine | absent | the only BPF is a small ICMP filter: `internal/ops/echo.go:8` | 5.2 is another thing (xfrm) |
+| H19 | frp, backhaul and xray on top of GRE | absent | GRE stands alone: `internal/carrier/kernellink.go` | — |
+
+## Order
+
+1. **6.1:** H1 (done), H2, H4, then H3 and H5
+2. **6.2:** H6, H7, H19
+3. **6.3:** H10, H8, H9
+4. **6.4:** H11, H12, H13
+5. **6.5:** H15, and what the owner approves
+
+## Decisions of the owner
+
+| Item | Suggestion | Why |
+|---|---|---|
+| H14 customer's exit | yes, after H8 | it uses the same agent. The customer is root on that exit, so quotas have to be kept on the entry |
+| H16 MikroTik | only make a `.rsc` file, never log in to the router | taking a router's password and installing packages on it is a large risk |
+| H17 direct download | no | not the work of a tunnel manager, and a data centre may block the server for it |
+| H18 eBPF | not now; later only as a separate experiment | no encryption, and it needs Linux 6.6 or newer |
+
+None of them is built before the owner decides.
+
+## H1: what was built
+
+Three choices for each port: the tunnel's address (default, as before), the client's own IP, or the own IP in a PROXY v2
+header. Also a list of allowed networks.
+
+- **The exit decides:** until `sudo fastlane real-ip on` is run on the exit, the entry cannot send client addresses. The exit
+  drops packets with a foreign source even while this is off.
+- **Requests:** the entry says what it needs through the tunnel, signed with its own key over a one-time number of the exit.
+  Only one known action is accepted. H4 will use this channel.
+- **Answers** go back through the tunnel the connection came from, by a mark.
+- **When the exit is not ready:** "own IP" falls back to the tunnel's address and the panel says why. "PROXY v2" stays closed,
+  because the service would misread a connection without the header.
+- **A client with a private IP** is always seen with the tunnel's address, so that it does not mix with the exit's own network.
+- **Websites still see the exit's IP.** No packet with a client's address leaves the exit to the internet.
+- `lightway` translates addresses itself and cannot deliver the client's IP; the panel says so.
+- Existing configs do not change.

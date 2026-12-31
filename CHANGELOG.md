@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+Update the exits first; an entry tells you when an exit is too old for this.
+
+### Added
+- **The client's own IP** for a service on the exit, per port: as it is, or in a PROXY v2 header (TCP). Off by default; the
+  exit has to allow it once with `sudo fastlane real-ip on`. Websites still see the exit's IP. `lightway` cannot do it.
+- **Only from these networks**: a port can be limited to chosen networks.
+
+### Security
+- An exit drops packets from the tunnels whose source is not an address of the tunnel, unless `real-ip` is on.
+
+### Fixed
+- `khaymali` could stay down after its session ended: the exit kept the device busy and refused the new session until
+  something was sent into the tunnel.
+
 ## v1.4.0
 
 After the update run `sudo fastlane service` once for the new systemd unit; it cuts the tunnels for some seconds.

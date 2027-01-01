@@ -45,11 +45,11 @@ table inet f {
 NFT
 fi
 names=$(grep -o '{Name: "[^"]*"' internal/config/catalog.go | cut -d'"' -f2)
-WANT="fastlane fastlane-dns fastlane-icmp sayeh sayeh-dns noise-dns noise-icmp web-tls lightway khaymali vxlan"
+WANT="fastlane fastlane-dns fastlane-icmp sayeh sayeh-dns noise-dns noise-icmp web-tls lightway khaymali vxlan web-wss"
 CUT=
 # What gets through the strict filter: DNS-shaped UDP on port 53, and ICMP. Khaymali
 # and vxlan answer a small ping before they are cut.
-[ "${FILTER:-0}" = 1 ] && { GOOD="fastlane-dns fastlane-icmp sayeh-dns noise-dns noise-icmp"; CUT="fastlane sayeh web-tls lightway khaymali vxlan"; }
+[ "${FILTER:-0}" = 1 ] && { GOOD="fastlane-dns fastlane-icmp sayeh-dns noise-dns noise-icmp"; CUT="fastlane sayeh web-tls lightway khaymali vxlan web-wss"; }
 if [ "${KERNEL:-0}" = 1 ]; then
   WANT=; why=
   can(){ ip -n lmid link add t0 type "$@" 2>/dev/null && ip -n lmid link del t0; }
@@ -74,8 +74,8 @@ if [ "${IPSEC:-0}" = 1 ]; then
   [ -n "$WANT" ] || exit 77
 fi
 SEL=${ONLY:-}; [ -n "$SEL" ] || SEL=$(for w in $WANT; do echo "$names" | grep -nx "$w" | cut -d: -f1; done | paste -sd,)
-# answers: type, host, index, carriers, ports(fastlane,sayeh,web), sni, ports(lightway,khaymali,vxlan), NAT, iface, client, entry ip, service
-ANS='\n\n\n\n\n\n\ny\ns0\nentry\n10.0.1.2\nn\n'
+# answers: type, host, index, carriers, ports(fastlane,sayeh,web), sni, ports(lightway,khaymali,vxlan), web-wss (port, sni, path, Host), NAT, iface, client, entry ip, service
+ANS='\n\n\n\n\n\n\n\n\n\n\ny\ns0\nentry\n10.0.1.2\nn\n'
 [ "${KERNEL:-0}" = 1 ] && { ANS='y\ns0\nentry\n10.0.1.2\n'; [[ $WANT == *4in6* ]] && ANS="fd02::2\n${ANS}fd01::2\n"; ANS="${ANS}n\n"; }  # no ports to ask for
 [ "${IPSEC:-0}" = 1 ] && ANS="$(printf '\\\\n%.0s' $WANT)"'y\ns0\nentry\nn\n'  # a port each
 risky=$(grep -qE ' (vxlan|gre|4in6|6to4) ' <<< " $WANT " && [ -z "${ONLY:-}" ] && echo 'y\n')

@@ -60,6 +60,11 @@ func revoke(s *config.Server, i int) (renewed, open []string, err error) {
 		switch c.Proto {
 		case "web", "wss":
 			c.Secret = randHex(16)
+		case config.LinkProto:
+			if !c.IsWSS() {
+				continue // engines prove themselves, see config.Way
+			}
+			c.Secret = randHex(16)
 		case "golden-gre", "ipsec":
 			c.Secret = randHex(32)
 		case "lightway":

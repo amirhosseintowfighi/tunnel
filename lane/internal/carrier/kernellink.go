@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"strings"
 
+	"lane/internal/config"
 	"lane/internal/ipsec"
 	"lane/internal/ops"
 )
@@ -21,6 +22,14 @@ import (
 func Preflight(proto, wire string) error {
 	if _, err := os.Stat("/dev/net/tun"); err != nil {
 		return errors.New("there is no /dev/net/tun: enable TUN/TAP in the control panel of the VPS, or run: modprobe tun")
+	}
+	if proto == config.LinkProto {
+		if _, err := exec.LookPath("nft"); err != nil {
+			return errors.New("nftables is missing, and a link needs its rules")
+		}
+		if proto = wire; wire == "wss" {
+			return nil
+		}
 	}
 	switch proto {
 	case "vxlan", "gre":
@@ -128,7 +137,7 @@ func goldenGRE(ctx context.Context, idx int, dev, local, remote, tunCIDR, facade
 	return nil
 }
 
-func kernelLink(ctx context.Context, proto, dev, local, remote string, port, id int, cidr string, lg Logf) error {
+func kernelLink(ctx context.Context, proto, dev, local, remote string, port, id int, cidr string, mtu int, lg Logf) error {
 	var err error
 	if remote, err = ipv4(remote); err != nil {
 		return err
@@ -146,7 +155,7 @@ func kernelLink(ctx context.Context, proto, dev, local, remote string, port, id 
 	if err != nil {
 		return ops.ExplainLink(proto, err)
 	}
-	if err = ops.SetupTun(dev, cidr, 1400); err != nil {
+	if err = ops.SetupTun(dev, cidr, mtu); err != nil {
 		return err
 	}
 	spawn(ctx, func() { <-ctx.Done(); ops.Run("ip", "link", "del", dev) })

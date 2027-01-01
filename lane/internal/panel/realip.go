@@ -170,7 +170,7 @@ func (m *Manager) syncReal(ctx context.Context, states []sup.State, wants map[st
 	for _, st := range states {
 		q := wants[st.Exit]
 		for _, c := range st.Carriers {
-			if !c.Up || c.Peer == "" {
+			if !c.Up || c.Peer == "" || c.Link() {
 				continue
 			}
 			k := realKey(st.Exit, c.Peer)

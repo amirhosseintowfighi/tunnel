@@ -18,8 +18,8 @@ declare -A T=(
   [reverse]="PART=main e2e_reverse" [reverse-keys]="PART=keys e2e_reverse" [reverse-pool]="REVERSE=1 e2e_pool" [manage-reverse]="PART=reverse e2e_manage"
   [transports]="PART=forward e2e_transports" [transports-cdn]="PART=cdn e2e_transports" [transports-reverse]="PART=reverse e2e_transports"
   [uninstall]=e2e_uninstall [multi]=e2e_multi [all]=e2e_all [lossy]="LOSSY=1 e2e_all" [filter]="FILTER=1 e2e_all"
-  [kernel]="KERNEL=1 e2e_all" [ipsec]="IPSEC=1 e2e_all" [switch]=e2e_switch [wss]=e2e_wss [wan]=e2e_wan)
-[ $# -gt 0 ] || set -- fastlane switch wss panel realip rawproto manage manage-auto ipv6 ops streams transports transports-cdn transports-reverse reverse reverse-keys reverse-pool manage-reverse pool raw ssh uninstall multi all lossy filter ipv6-carriers rawproto-kernel kernel ipsec wan
+  [kernel]="KERNEL=1 e2e_all" [ipsec]="IPSEC=1 e2e_all" [switch]=e2e_switch [wss]=e2e_wss [links]=e2e_links [links-auto]="PART=auto e2e_links" [links-kernel]="PART=kernel e2e_links" [wan]=e2e_wan)
+[ $# -gt 0 ] || set -- fastlane switch wss links links-auto panel realip rawproto manage manage-auto ipv6 ops streams transports transports-cdn transports-reverse reverse reverse-keys reverse-pool manage-reverse pool raw ssh uninstall multi all lossy filter ipv6-carriers rawproto-kernel links-kernel kernel ipsec wan
 mkdir -p "$OUT" && [ -w "$OUT" ] || { echo "cannot write to $OUT"; exit 2; }; OUT=$(realpath "$OUT"); rm -f "$OUT"/*.res
 one(){ local n=$1 s=$SECONDS e=() w rc r why=
   for w in ${T[$n]}; do case $w in *=*) e+=("$w");; *) w=$w.sh; break;; esac; done

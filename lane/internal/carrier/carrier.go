@@ -14,6 +14,7 @@ import (
 	"net/netip"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -38,6 +39,8 @@ import (
 )
 
 const MTU = 1200
+
+const kernelMTU = 1400 // of gre and vxlan
 
 type Logf = func(string, ...any)
 
@@ -105,6 +108,7 @@ type Handle struct {
 	Local  string // entry-side tunnel IP
 	cancel context.CancelFunc
 	Done   chan struct{}
+	way    atomic.Pointer[relay] // an engine that can go through a link
 }
 
 func (h *Handle) Stop() {
@@ -216,7 +220,7 @@ func StartClient(parent context.Context, e config.Exit, c config.Carrier, logf L
 		if err != nil {
 			return fail(err)
 		}
-		if err := kernelLink(ctx, proto(c), h.Dev, "", remote, c.Port, id, cliIP+"/30", lg); err != nil {
+		if err := kernelLink(ctx, proto(c), h.Dev, "", remote, c.Port, id, cliIP+"/30", kernelMTU, lg); err != nil {
 			return fail(err)
 		}
 		finish()
@@ -233,6 +237,22 @@ func StartClient(parent context.Context, e config.Exit, c config.Carrier, logf L
 		return h, nil
 	case "4in6":
 		if err := fourInSix(ctx, h.Dev, e.ID.PublicIP6, c.RemoteV6, cliIP+"/30", lg); err != nil {
+			return fail(err)
+		}
+		finish()
+		return h, nil
+	case config.LinkProto:
+		if err := guard(ctx, h.Dev, func() error { return loadGuard(h.Dev, c.Wire, srvIP, nil) }); err != nil {
+			return fail(err)
+		}
+		if c.Wire == "wss" {
+			break
+		}
+		mine, other := e.ID.PublicIP, e.Host
+		if c.Wire == "4in6" {
+			mine, other = e.ID.PublicIP6, c.RemoteV6
+		}
+		if err := greLink(ctx, c, h.Dev, mine, other, cliIP+"/30", true, lg); err != nil {
 			return fail(err)
 		}
 		finish()
@@ -270,7 +290,11 @@ func StartClient(parent context.Context, e config.Exit, c config.Carrier, logf L
 	if err != nil {
 		return fail(err)
 	}
-	if err = ops.SetupTun(h.Dev, cliIP+"/30", MTU); err != nil {
+	mtu := MTU
+	if c.IsLink() {
+		mtu = linkMTU(c.Wire)
+	}
+	if err = ops.SetupTun(h.Dev, cliIP+"/30", mtu); err != nil {
 		dev.Close()
 		return fail(err)
 	}
@@ -284,6 +308,13 @@ func StartClient(parent context.Context, e config.Exit, c config.Carrier, logf L
 				lg("%v", err)
 			}
 			return
+		}
+		var to target // of an engine
+		if config.CanReverse(c.Proto) {
+			if to, err = startWay(ctx, e, c, h, lg); err != nil {
+				lg("%v", err)
+				return
+			}
 		}
 		switch proto(c) {
 		case "fastlane":
@@ -326,7 +357,7 @@ func StartClient(parent context.Context, e config.Exit, c config.Carrier, logf L
 			}
 		case "web":
 			web.Dial(ctx, net.JoinHostPort(e.Host, fmt.Sprint(c.Port)), c.SNI, c.ServerPin, []byte(c.Secret), dev, lg)
-		case "wss":
+		case "wss", config.LinkProto:
 			wss(c).Dial(ctx, net.JoinHostPort(e.Host, fmt.Sprint(c.Port)), dev, lg)
 		case "ssh":
 			err := sshcarrier.Dial(ctx, net.JoinHostPort(e.Host, fmt.Sprint(c.Port)), e.ID.SSHKey, c.ServerPin, c.SSHPool, dev, lg)
@@ -334,15 +365,15 @@ func StartClient(parent context.Context, e config.Exit, c config.Carrier, logf L
 				lg("ssh ended: %v", err)
 			}
 		case "xray":
-			if err := xrayClient(ctx, e, c, dev, lg); err != nil && ctx.Err() == nil {
+			if err := xrayClient(ctx, e, c, to, dev, lg); err != nil && ctx.Err() == nil {
 				lg("xray: %v", err)
 			}
 		case "frp":
-			if err := frpClient(ctx, e, c, dev, lg); err != nil && ctx.Err() == nil {
+			if err := frpClient(ctx, e, c, to, dev, lg); err != nil && ctx.Err() == nil {
 				lg("frp: %v", err)
 			}
 		case "backhaul":
-			if err := backhaulClient(ctx, e, c, dev, lg); err != nil && ctx.Err() == nil {
+			if err := backhaulClient(ctx, e, c, to, dev, lg); err != nil && ctx.Err() == nil {
 				lg("backhaul: %v", err)
 			}
 		default:
@@ -733,12 +764,20 @@ func (x *exitServer) run(ctx context.Context, sc config.ServerCarrier, lg Logf) 
 		case "6to4":
 			err = sixToFour(ctx, devName, local, remote, srvIP+"/30", sc.GREKey, false, lg)
 		case "vxlan":
-			err = kernelLink(ctx, p, devName, "", remote, sc.Port, sc.VNI, srvIP+"/30", lg)
+			err = kernelLink(ctx, p, devName, "", remote, sc.Port, sc.VNI, srvIP+"/30", kernelMTU, lg)
 		case "gre":
-			err = kernelLink(ctx, p, devName, "", remote, sc.Port, sc.GREKey, srvIP+"/30", lg)
+			err = kernelLink(ctx, p, devName, "", remote, sc.Port, sc.GREKey, srvIP+"/30", kernelMTU, lg)
 		}
 	case "4in6":
 		err = fourInSix(ctx, devName, sc.RemoteV6, entryIP6, srvIP+"/30", lg)
+	case config.LinkProto:
+		if err = x.guardLink(ctx, sc.Carrier, devName, cliIP); err != nil {
+			return err
+		}
+		if sc.Wire != "wss" {
+			return x.serveLink(ctx, sc, devName, srvIP, lg)
+		}
+		external = false
 	case "ipsec":
 		err = ipsecServer(ctx, sc.Carrier, x.s.Host, x.bind, devName, srvIP+"/30", lg)
 	default:
@@ -802,10 +841,17 @@ func (x *exitServer) run(ctx context.Context, sc config.ServerCarrier, lg Logf) 
 		return err
 	}
 	defer dev.Close()
-	if err = ops.SetupTun(devName, srvIP+"/30", MTU); err != nil {
-		return err
+	if sc.IsLink() {
+		if err = ops.SetupTun(devName, srvIP+"/30", linkMTU(sc.Wire)); err != nil {
+			return err
+		}
+		spawn(ctx, func() { speed.ServeEcho(ctx, at(srvIP, speed.Port)) })
+	} else {
+		if err = ops.SetupTun(devName, srvIP+"/30", MTU); err != nil {
+			return err
+		}
+		speedServer()
 	}
-	speedServer()
 	if sc.Reversed() {
 		return reverseExit(ctx, sc, entryIP, dev, lg)
 	}
@@ -836,7 +882,7 @@ func (x *exitServer) run(ctx context.Context, sc config.ServerCarrier, lg Logf) 
 		l := link.New(link.Config{Server: true, Static: noise.DHKey{Private: priv, Public: pub}, Allow: x.allowPub, Conn: w,
 			Facades: []facade.Facade{facade.Raw{}}, Dev: dev, MaxPad: 32, MaxFrame: MTU, Logf: lg})
 		return l.RunNoClose(ctx)
-	case "web", "wss":
+	case "web", "wss", config.LinkProto:
 		cert, err := tls.X509KeyPair([]byte(sc.CertPEM), []byte(sc.KeyPEM))
 		if err != nil {
 			return err
@@ -845,7 +891,7 @@ func (x *exitServer) run(ctx context.Context, sc config.ServerCarrier, lg Logf) 
 		if err != nil {
 			return err
 		}
-		if sc.Proto == "wss" {
+		if sc.IsWSS() {
 			return wss(sc.Carrier).Serve(ctx, l, cert, dev, lg)
 		}
 		return web.Serve(ctx, l, cert, []byte(sc.Secret), dev, lg)

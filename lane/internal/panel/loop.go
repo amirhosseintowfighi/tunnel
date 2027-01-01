@@ -57,7 +57,7 @@ func (m *Manager) tick(now time.Time) {
 		var drx, dtx int64
 		seen := map[string][2]int64{}
 		for _, c := range st.Carriers {
-			if c.Dev == "" {
+			if c.Dev == "" || c.Link() { // what a link carries is counted at its engine
 				continue
 			}
 			rx, tx := sysinfo.DevBytes(c.Dev)
@@ -240,7 +240,7 @@ func (m *Manager) applyLimits() {
 		}
 		var devs []string
 		for _, c := range st.Carriers {
-			if c.Dev != "" {
+			if c.Dev != "" && !c.Link() {
 				devs = append(devs, fmt.Sprintf("%q", c.Dev))
 			}
 		}

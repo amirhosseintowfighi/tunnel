@@ -2,9 +2,11 @@
 package speed
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"strconv"
@@ -275,6 +277,86 @@ func measure(dst string, secs int, mode byte, maxBytes int64, m *meter) (int64, 
 		return n, el, io.ErrUnexpectedEOF
 	}
 	return n, el, nil
+}
+
+// EchoSize is what Check sends each way: more than two full packets.
+const EchoSize = 3000
+
+func echo(c net.Conn) {
+	b := make([]byte, EchoSize)
+	if _, err := io.ReadFull(c, b); err == nil {
+		c.Write(b)
+	}
+}
+
+// ServeEcho answers Check and Probe and nothing else: who reaches it has not
+// proved to be the entry.
+func ServeEcho(ctx context.Context, addr string) {
+	slots := make(chan struct{}, 32)
+	for ctx.Err() == nil {
+		l, err := net.Listen("tcp", addr)
+		if err != nil { // the address comes with the device
+			select {
+			case <-ctx.Done():
+			case <-time.After(time.Second):
+			}
+			continue
+		}
+		stop := context.AfterFunc(ctx, func() { l.Close() })
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				break
+			}
+			select {
+			case slots <- struct{}{}:
+			default:
+				c.Close()
+				continue
+			}
+			go func() {
+				defer func() { c.Close(); <-slots }()
+				c.SetDeadline(time.Now().Add(6 * time.Second))
+				var h [2]byte
+				if _, err := io.ReadFull(c, h[:]); err == nil && h[0] == 'E' {
+					echo(c)
+				}
+			}()
+		}
+		stop()
+		l.Close()
+	}
+}
+
+// Check sends full packets both ways through a tunnel. Where only small ones
+// get through, connecting works and this does not.
+func Check(ctx context.Context, local, peer string, wait time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	d := net.Dialer{LocalAddr: &net.TCPAddr{IP: net.ParseIP(local)}}
+	c, err := d.DialContext(ctx, "tcp", net.JoinHostPort(peer, strconv.Itoa(Port)))
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	end, _ := ctx.Deadline()
+	c.SetDeadline(end)
+	b := make([]byte, 2+EchoSize)
+	b[0] = 'E'
+	for i := range b[2:] {
+		b[2+i] = byte(i)
+	}
+	if _, err := c.Write(b); err != nil {
+		return err
+	}
+	got := make([]byte, EchoSize)
+	if _, err := io.ReadFull(c, got); err != nil {
+		return fmt.Errorf("it connects, but full packets do not get through: %w", err)
+	}
+	if !bytes.Equal(got, b[2:]) {
+		return errors.New("what comes back is not what was sent")
+	}
+	return nil
 }
 
 // Probe checks reachability through a tunnel without ICMP (ICMP carriers need

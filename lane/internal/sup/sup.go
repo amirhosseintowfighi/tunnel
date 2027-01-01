@@ -155,6 +155,7 @@ func (s *Sup) startSlot(ctx context.Context, sl *slot) {
 	st.Score = score(st)
 	sl.st = st
 	sl.fails = 0
+	s.tellWays() // they may have changed while it was coming up
 	s.mu.Unlock()
 	if st.Up {
 		s.logf("carrier %s is up (%s)", sl.c.Name, st.Dev)
@@ -392,7 +393,7 @@ func (s *Sup) handle(sl *slot) *carrier.Handle {
 // anyUp reports whether some carrier works. Called with mu held.
 func (s *Sup) anyUp() bool {
 	for _, sl := range s.slots {
-		if sl.h != nil && sl.st.Up {
+		if sl.h != nil && sl.st.Up && !sl.st.Link() {
 			return true
 		}
 	}
@@ -405,7 +406,7 @@ func (s *Sup) liveSlots() []*slot {
 	defer s.mu.Unlock()
 	var out []*slot
 	for _, sl := range s.slots {
-		if sl.h != nil && sl.st.Up && !sl.trial && !sl.gone {
+		if sl.h != nil && sl.st.Up && !sl.trial && !sl.gone && !sl.st.Link() {
 			out = append(out, sl)
 		}
 	}

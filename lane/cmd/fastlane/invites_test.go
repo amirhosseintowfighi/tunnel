@@ -52,6 +52,11 @@ func TestRevoke(t *testing.T) {
 			continue
 		case "vxlan", "gre", "6to4", "4in6": // no secret
 			continue
+		case config.LinkProto:
+			if !c.IsWSS() { // the engines prove who they are
+				continue
+			}
+			secret = c.Secret
 		case "web", "wss", "golden-gre", "ipsec":
 			secret = c.Secret
 		case "lightway":

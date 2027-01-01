@@ -41,7 +41,7 @@ func eachTransport(f func(s Spec, v config.Transport)) {
 	for _, p := range []string{"frp", "backhaul", "xray"} {
 		for _, v := range config.Transports[p] {
 			s := Spec{Template: p, Transport: v.Name}
-			if NeedsSite(p, v.Name, "") {
+			if NeedsSite(config.Template{Proto: p}, v.Name, "") {
 				s.SNI = "www.example.com"
 			}
 			f(s, v)

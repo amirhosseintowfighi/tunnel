@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"lane/internal/carrier"
 	"lane/internal/config"
 	"lane/internal/ops"
 	"lane/internal/panel"
@@ -111,6 +112,7 @@ func uninstall(cfgPath string, yes, keepCfg bool) {
 	}
 	raw.Cleanup()
 	realip.Cleanup()
+	carrier.CleanLinks()
 	steady.Cleanup()
 	if f != nil && f.Client != nil {
 		for _, e := range f.Client.Exits {

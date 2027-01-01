@@ -25,7 +25,7 @@ func (m *Manager) benchTick(states []sup.State, now time.Time) {
 	isp := m.Client().ISP
 	for _, st := range states {
 		for _, c := range st.Carriers {
-			if c.Blocked || c.CheckedAt.IsZero() {
+			if c.Blocked || c.Link() || c.CheckedAt.IsZero() {
 				continue
 			}
 			k := bench.Key{Exit: st.Exit, Carrier: c.Name, ISP: isp}
@@ -114,7 +114,7 @@ func (m *Manager) Advice(now time.Time) []bench.Advice {
 	for _, st := range m.States() {
 		var usable []string
 		for _, c := range st.Carriers {
-			if !c.Blocked && c.Up && c.Verdict != sup.Cut {
+			if !c.Blocked && !c.Link() && c.Up && c.Verdict != sup.Cut {
 				usable = append(usable, c.Name)
 			}
 		}

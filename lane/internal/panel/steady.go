@@ -103,7 +103,7 @@ func (m *Manager) syncSteady(ctx context.Context, states []sup.State, now time.T
 		}
 		var devs []string
 		for _, c := range st.Carriers {
-			if c.Dev != "" && carries(e, c.Name) {
+			if c.Dev != "" && !c.Link() && carries(e, c.Name) {
 				devs = append(devs, c.Dev)
 			}
 		}

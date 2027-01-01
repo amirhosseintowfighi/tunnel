@@ -90,6 +90,9 @@ func (m *Manager) SetAuto(exit string, a config.AutoTunnels) error {
 			return errors.New(x + " is in the list twice")
 		}
 		seen[x] = true
+		if t.Proto == config.LinkProto {
+			return errors.New(t.Name + " only carries engines: it is no tunnel of its own")
+		}
 		if kindRisk(t) != "" || t.NeedsV6 {
 			return errors.New(t.Name + " needs a person's decision: add it by hand")
 		}
@@ -199,7 +202,7 @@ func (m *Manager) autoTick(ctx context.Context, e config.Exit, c config.AutoTunn
 	if !ok || st.Pinned != "" { // a person chose
 		return
 	}
-	good := slices.ContainsFunc(st.Carriers, func(x sup.CState) bool { return !x.Trial && !x.Shaky && x.Rating() == sup.Good })
+	good := slices.ContainsFunc(st.Carriers, func(x sup.CState) bool { return !x.Trial && !x.Link() && !x.Shaky && x.Rating() == sup.Good })
 	m.cj.mu.Lock()
 	if j := m.cj.last[e.Name]; j != nil && !j.over() {
 		m.cj.mu.Unlock()
@@ -235,7 +238,7 @@ func (m *Manager) autoTick(ctx context.Context, e config.Exit, c config.AutoTunn
 	}
 	note(func() { a.tries = append(a.tries, now); a.note = "trying" })
 	ch := manage.Change{Kind: "add", Secs: autoSecs, New: &manage.New{Spec: carrier.Spec{Template: t.Name, Port: port, SNI: c.SNI}}}
-	if !carrier.NeedsSite(t.Proto, "", "") {
+	if !carrier.NeedsSite(t, "", "") {
 		ch.New.SNI = ""
 	}
 	if i := slices.IndexFunc(st.Carriers, func(x sup.CState) bool { return x.Name == c.LastAdded }); c.LastAdded != "" && i >= 0 {
@@ -278,9 +281,9 @@ func probeKind(t config.Template) string {
 	switch {
 	case t.Wire == "icmp":
 		return "icmp"
-	case t.Proto == "gre":
+	case t.Proto == "gre", t.Proto == config.LinkProto && t.Wire == "gre":
 		return "gre"
-	case t.Proto == "6to4":
+	case t.Proto == "6to4", t.Proto == config.LinkProto && t.Wire == "6to4":
 		return "ip41"
 	case t.Wire == "esp":
 		return "esp"

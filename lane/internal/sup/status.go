@@ -34,10 +34,16 @@ type CState struct {
 	Earlier   bool      `json:"unconfirmed,omitempty"` // risky, runs because it did before approvals existed
 	Shaky     bool      `json:"shaky,omitempty"`       // broke several times in a row: used only if nothing else works
 	Trial     bool      `json:"trial,omitempty"`       // being tried: it takes no traffic yet
+	Over      string    `json:"over,omitempty"`        // the link that this engine can go through
+	Way       string    `json:"way,omitempty"`         // what it takes now: "gre" (the link) or "public"
+	WayNote   string    `json:"way_note,omitempty"`    // why it is not the link
 	Restarts  int       `json:"restarts"`
 	CheckedAt time.Time `json:"checked_at"`
 	SpeedAt   time.Time `json:"speed_at"`
 }
+
+// Link reports whether the carrier takes no traffic itself, see config.Way.
+func (c CState) Link() bool { return c.Proto == config.LinkProto }
 
 type Event struct {
 	At   time.Time `json:"at"`
@@ -79,6 +85,13 @@ func (s *Sup) Snapshot() State {
 	for _, sl := range s.slots {
 		c := sl.st
 		c.Shaky, c.Trial = sl.shaky(time.Now()), sl.trial
+		if sl.h != nil {
+			// an engine keeps its relay when the choice is taken from it
+			if w, ok := s.exit.Ways[c.Name]; ok {
+				c.Over = w.Over
+				c.Way, c.WayNote = sl.h.Way()
+			}
+		}
 		st.Carriers = append(st.Carriers, c)
 	}
 	st.Carriers = append(st.Carriers, s.blocked...)

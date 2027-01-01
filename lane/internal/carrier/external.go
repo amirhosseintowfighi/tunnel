@@ -222,4 +222,5 @@ const (
 	pipeEntryPort = 29000
 	pipeDoorPort  = 29500 // where a helper program listens that does not face the internet itself
 	pipeAskPort   = 29501 // where frps asks what it may open
+	pipeWayPort   = 29502 // where an engine connects to if it can go through a link, see relay
 )

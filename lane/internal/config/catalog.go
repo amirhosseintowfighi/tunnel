@@ -68,4 +68,12 @@ var Catalog = []Template{
 		Desc: "IPsec in the kernel inside MPLS over IP (IP proto 137), where the kernel has it"},
 	{Name: "web-wss", Short: "wss", Proto: "wss", Port: 8443, Recommended: true,
 		Desc: "WebSocket in TLS 1.3, Chrome fingerprint, pinned cert, nginx decoy (TCP) - for paths where only web ports get through"},
+	{Name: "link-gre", Short: "lkg", Proto: LinkProto, Wire: "gre", NeedsEntryIP: true,
+		Desc: "a path for frp / backhaul / xray, not a tunnel of its own: GRE (IP proto 47)"},
+	{Name: "link-6to4", Short: "lk6", Proto: LinkProto, Wire: "6to4", NeedsEntryIP: true,
+		Desc: "a path for frp / backhaul / xray: GRE inside 6in4 (IP proto 41)"},
+	{Name: "link-4in6", Short: "lk4", Proto: LinkProto, Wire: "4in6", NeedsEntryIP: true, NeedsV6: true,
+		Desc: "a path for frp / backhaul / xray: GRE between the public IPv6 addresses"},
+	{Name: "link-wss", Short: "lkw", Proto: LinkProto, Wire: "wss", Port: 8443,
+		Desc: "a path for frp / backhaul / xray: WebSocket in TLS, where only web ports get through"},
 }

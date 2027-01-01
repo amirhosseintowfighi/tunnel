@@ -88,8 +88,8 @@ const Tunnels = {
       <div class="body form"><p class="mute" style="margin:0">${t('tn_h')}</p><div class="scroll"><table class="tbl stack"><tbody>${v.carriers.map(c => {
         const l = live[c.name], bad = !c.off && c.note;
         const tag = c.off ? `<span class="tag">${t('tn_is_off')}</span>` : bad ? `<span class="tag bad">${t('tn_bad')}</span>` : l?.up ? `<span class="tag ok">${l.name === e.active ? t('in_use') : t('open')}</span>` : v.error ? '' : `<span class="tag">${t('tn_runs')}</span>`;
-        return `<tr><td><b class="ltr">${esc(c.name)}</b><div class="faint ltr" style="font-size:13.5px">${esc(c.proto)}${c.wire ? '/' + esc(c.wire) : ''}${c.port ? ' :' + c.port : ''}</div>${c.direction ? `<span class="tag">${t('tn_rev_tag')}</span>` : ''}${c.transport ? ` <span class="tag">${this.via(c.transport)}${c.cdn ? ' + CDN' : ''}</span>` : ''}</td><td>${tag}${bad ? `<div class="faint ltr" style="font-size:13.5px">${esc(c.note)}</div>` : ''}</td>
-          <td class="end">${v.on ? `<button class="btn sm" data-tn="rep" data-c="${esc(c.name)}" ${can ? '' : 'disabled'}>${t('tn_replace')}</button> <button class="btn sm" data-tn="${c.off ? 'on' : 'off'}" data-c="${esc(c.name)}" ${can ? '' : 'disabled'}>${c.off ? t('tn_on') : t('tn_offb')}</button> <button class="btn sm danger" data-tn="rm" data-c="${esc(c.name)}" ${can ? '' : 'disabled'}>${t('tn_remove')}</button>` : ''}</td></tr>`;
+        return `<tr><td><b class="ltr">${esc(c.name)}</b><div class="faint ltr" style="font-size:13.5px">${esc(c.proto)}${c.wire ? '/' + esc(c.wire) : ''}${c.port ? ' :' + c.port : ''}</div>${c.direction ? `<span class="tag">${t('tn_rev_tag')}</span>` : ''}${c.transport ? ` <span class="tag">${this.via(c.transport)}${c.cdn ? ' + CDN' : ''}</span>` : ''}${Ways.tag({ ...c, way: l?.way, way_note: l?.way_note })}</td><td>${tag}${bad ? `<div class="faint ltr" style="font-size:13.5px">${esc(c.note)}</div>` : ''}</td>
+          <td class="end">${c.can_ride && !c.off ? `<button class="btn sm" data-tn="way" data-c="${esc(c.name)}" ${run ? 'disabled' : ''}>${t('wy_btn')}</button> ` : ''}${v.on ? `<button class="btn sm" data-tn="rep" data-c="${esc(c.name)}" ${can ? '' : 'disabled'}>${t('tn_replace')}</button> <button class="btn sm" data-tn="${c.off ? 'on' : 'off'}" data-c="${esc(c.name)}" ${can ? '' : 'disabled'}>${c.off ? t('tn_on') : t('tn_offb')}</button> <button class="btn sm danger" data-tn="rm" data-c="${esc(c.name)}" ${can ? '' : 'disabled'}>${t('tn_remove')}</button>` : ''}</td></tr>`;
       }).join('')}</tbody></table></div></div></section>`;
     if (!v.on) return h;
     h += this.pathView(st) + this.autoView(v);
@@ -149,6 +149,7 @@ const Tunnels = {
     const on = {
       load: () => { st.v = null; this.draw(name, true); this.load(name); },
       add: () => this.form(name, st.v, null, change),
+      way: b => Ways.form(name, st.v, b.dataset.c),
       rep: b => this.form(name, st.v, b.dataset.c, change),
       on: b => change({ kind: 'on', name: b.dataset.c }),
       off: again(async b => (await confirmBox(t('tn_off_q', b.dataset.c), t('tn_offb'), true)) && { kind: 'off', name: b.dataset.c }),
@@ -188,6 +189,7 @@ const Tunnels = {
           (x ? `<div class="field"><label for="tt">${t('tn_via')}</label><select id="tt">${vias.map(y => `<option value="${esc(y.name)}" ${y === x ? 'selected' : ''}>${this.via(y.name)}</option>`).join('')}</select>${this.viaHint(k, x) ? `<span class="hint">${this.viaHint(k, x)}</span>` : ''}</div>` : '') +
           (k.port ? field('tp', t('tn_port'), t(rev ? 'tn_port_r' : 'tn_port_h'), '', 'number') : '') + (thru ? field('tcd', t('tn_cdn'), t('tn_cdn_h'), cdn) : '') + (site ? field('tsn', t(cert ? 'tn_sni_c' : 'tn_sni'), t(cert ? 'tn_sni_ch' : rev ? 'tn_sni_r' : 'tn_sni_h'), sni) : '') + (k.has_path ? field('tpa', t('tn_wp'), t('tn_wp_h'), pth) + field('thh', t('tn_hh'), t('tn_hh_h'), hh) : '') +
           (rev ? field('tip', t('tn_ip'), v.entry_ip ? t('tn_ip_r') : '') : k.needs_ip && !v.entry_ip ? field('tip', t('tn_ip')) : '') + (k.needs_v6 ? (v.entry_ip6 ? '' : field('ti6', t('tn_ip6'))) + field('tx6', t('tn_x6')) : '') + (k.needs_fake ? field('tfe', t('tn_fe')) + field('tfx', t('tn_fx')) : '') +
+          (k.link ? `<p class="mute" style="margin:0">${esc(risks.link?.[LANG] || risks.link?.en || '')}</p>` : '') +
           (k.risk ? `<p style="margin:0">${esc(risks[k.risk]?.[LANG] || risks[k.risk]?.en || '')}</p><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="tra"> <span>${t('risk_accept')}</span></label>` : '');
         if (k.reverse) $('#td', m).onchange = upd;
         if (x) $('#tt', m).onchange = upd;

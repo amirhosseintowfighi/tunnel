@@ -28,6 +28,10 @@ func (s *Sup) Name() string { return s.name }
 // fails over, and traffic returns to it when it is back.
 func (s *Sup) Pin(name string) error {
 	s.mu.Lock()
+	if sl := s.slotByName(name); sl != nil && sl.st.Link() {
+		s.mu.Unlock()
+		return fmt.Errorf("%s is a link: it only carries the engines that are set to go over it", name)
+	}
 	if name != "" && s.slotByName(name) == nil {
 		s.mu.Unlock()
 		for _, b := range s.blocked {

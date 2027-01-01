@@ -66,6 +66,7 @@ func cmdRun(args []string) {
 	}
 	raw.Cleanup() // rules of a run that was killed
 	realip.Cleanup()
+	carrier.CleanLinks()
 	steady.Cleanup()
 	switch f.Role {
 	case "exit":
@@ -364,8 +365,24 @@ func cmdStatus(args []string) {
 				up = fmt.Sprintf("%.1f", c.UpMbps)
 			}
 			rows = append(rows, []string{c.Name, state, fmt.Sprintf("%.0fms", c.RTTms), fmt.Sprintf("%.0f%%", c.LossPct),
-				fmt.Sprintf("%.1f", c.DownMbps), up, c.CheckedAt.Format("15:04:05"), oneLine(c.Note, 110)})
+				fmt.Sprintf("%.1f", c.DownMbps), up, c.CheckedAt.Format("15:04:05"), oneLine(wayNote(c), 110)})
 		}
 		ui.Table(rows)
 	}
+}
+
+// wayNote is the note of a carrier, and what it has to do with a link.
+func wayNote(c sup.CState) string {
+	switch {
+	case c.Link() && c.Note == "":
+		return "a link: it only carries engines"
+	case c.Way == config.WayLink && c.Note == "":
+		return "over " + c.Over
+	case c.Way == config.WayPublic && c.Note == "":
+		if c.WayNote != "" {
+			return "over the public address: " + c.Over + " does not work (" + c.WayNote + ")"
+		}
+		return "over the public address, not " + c.Over
+	}
+	return c.Note
 }

@@ -46,6 +46,7 @@ func usage() {
   fastlane terminal on [-for 24h]|off   (entry) allow the panel's web terminal, a root shell (default: off)
   fastlane carriers [-c config]         list the carriers and which of them need an approval
   fastlane carriers approve|revoke NAME... [-exit NAME]   accept the warning of a risky carrier, or turn it off
+  fastlane carriers way ENGINE LINK|off [auto|gre|public] [-exit NAME]   (entry) send frp, backhaul or xray through a link
   fastlane carriers seal NAME           protect an frp or backhaul carrier made by an earlier version (run it on both servers)
   fastlane real-ip [on|off] [-c config]   (exit) let the services here see the clients' own addresses (default: off)
   fastlane manage [on|off] [-c config]    (exit) let the entry's panel change the tunnels of this exit (default: off)

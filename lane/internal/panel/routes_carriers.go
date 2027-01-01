@@ -33,6 +33,16 @@ func (s *Server) carrierRoutes(api *http.ServeMux) {
 	})
 	post("/stop", func(n string, w http.ResponseWriter, r *http.Request) error { return m.StopChange(n) })
 	post("/sync", func(n string, w http.ResponseWriter, r *http.Request) error { return m.SyncCarriers(n, by(r)) })
+	post("/way", func(n string, w http.ResponseWriter, r *http.Request) error {
+		var q struct {
+			Name string `json:"name"`
+			config.Way
+		}
+		if err := body(r, &q); err != nil {
+			return err
+		}
+		return m.SetWay(n, q.Name, q.Way, by(r))
+	})
 	post("/auto", func(n string, w http.ResponseWriter, r *http.Request) error {
 		var a config.AutoTunnels
 		if err := body(r, &a); err != nil {

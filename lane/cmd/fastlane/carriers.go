@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"flag"
 	"fmt"
 	"os/exec"
@@ -56,15 +57,20 @@ func cmdCarriers(args []string) {
 	if err != nil {
 		die("%v", err)
 	}
+	if cmd == "way" {
+		cmdWay(f, *cp, *only, names)
+		return
+	}
 	// one group on an exit, one per exit on an entry
 	type group struct {
 		title string
 		cs    []*config.Carrier
 		ap    *config.Approvals
+		ways  map[string]config.Way
 	}
 	var groups []group
 	if f.Server != nil {
-		g := group{title: "this exit", ap: &f.Server.Approved}
+		g := group{title: "this exit", ap: &f.Server.Approved, ways: f.Server.Ways}
 		for i := range f.Server.Carriers {
 			g.cs = append(g.cs, &f.Server.Carriers[i].Carrier)
 		}
@@ -76,7 +82,7 @@ func cmdCarriers(args []string) {
 			if *only != "" && *only != e.Name {
 				continue
 			}
-			g := group{title: "exit " + e.Name, ap: &e.Approved}
+			g := group{title: "exit " + e.Name, ap: &e.Approved, ways: e.Ways}
 			for j := range e.Carriers {
 				g.cs = append(g.cs, &e.Carriers[j])
 			}
@@ -88,6 +94,7 @@ func cmdCarriers(args []string) {
 	}
 	if cmd == "list" {
 		for _, g := range groups {
+			ways := g.ways
 			fmt.Printf("\n%s%s%s\n", ui.Bold, g.title, ui.Reset)
 			rows := [][]string{{"carrier", "risk", "state"}}
 			for _, c := range g.cs {
@@ -95,6 +102,11 @@ func cmdCarriers(args []string) {
 				switch {
 				case c.Off:
 					state = "turned off from the entry's panel"
+				case c.IsLink():
+					state = "a link: it only carries engines"
+				case ways[c.Name].Over != "":
+					w := ways[c.Name]
+					state += " - over " + w.Over + " (" + cmp.Or(w.Path, "auto") + ")"
 				case c.Risk() == "":
 				case !g.ap.Allow(*c):
 					state = ui.Red + "off: needs approval" + ui.Reset

@@ -82,7 +82,7 @@ func (m *Manager) ways(exit string, last ...string) (peers []string) {
 	var first, rest, end []string
 	for _, c := range st.Carriers {
 		switch {
-		case !c.Up || c.Peer == "" || c.Risk == config.RiskPlain:
+		case !c.Up || c.Peer == "" || c.Link() || c.Risk == config.RiskPlain:
 		case slices.Contains(last, c.Name):
 			end = append(end, c.Peer)
 		case c.Name == st.Active:
@@ -148,6 +148,10 @@ type CarrierRow struct {
 	Risk      string `json:"risk,omitempty"`
 	Approved  bool   `json:"approved"`
 	Note      string `json:"note,omitempty"`
+	// An engine that can go over a link, the one it uses ("" = none) and how.
+	CanRide bool   `json:"can_ride,omitempty"`
+	Over    string `json:"over,omitempty"`
+	Path    string `json:"path,omitempty"`
 }
 
 // Kind is something that can be added.
@@ -163,6 +167,7 @@ type Kind struct {
 	NeedsFake bool   `json:"needs_fake,omitempty"`
 	Reverse   bool   `json:"reverse,omitempty"` // the exit can also be the one that connects
 	Via       []Via  `json:"via,omitempty"`     // the transports, the usual one first
+	Link      bool   `json:"link,omitempty"`    // it only carries engines, see config.Way
 	Why       string `json:"why,omitempty"`     // it cannot run on the exit
 }
 
@@ -177,7 +182,7 @@ type Via struct {
 func vias(t config.Template, known []string) (l []Via) {
 	for _, x := range config.Transports[t.Proto] {
 		if x.Name == "" || slices.Contains(known, x.Name) {
-			l = append(l, Via{Name: x.Name, UDP: x.UDP, CDN: x.CDN, NeedsSNI: carrier.NeedsSite(t.Proto, x.Name, "")})
+			l = append(l, Via{Name: x.Name, UDP: x.UDP, CDN: x.CDN, NeedsSNI: carrier.NeedsSite(t, x.Name, "")})
 		}
 	}
 	if len(l) < 2 {
@@ -209,7 +214,7 @@ func (m *Manager) Carriers(ctx context.Context, exit string) (CarrierView, error
 	if err := m.askExit(ctx, exit, "list", struct{}{}, &l); err != nil {
 		v.Error = err.Error()
 		for _, c := range e.Carriers { // what is known here
-			v.Carriers = append(v.Carriers, row(c, e.Approved.Allow(c), ""))
+			v.Carriers = append(v.Carriers, row(c, e.Approved.Allow(c), "", e.Ways[c.Name]))
 		}
 		return v, nil
 	}
@@ -218,11 +223,11 @@ func (m *Manager) Carriers(ctx context.Context, exit string) (CarrierView, error
 		return v, nil
 	}
 	for _, c := range l.Carriers {
-		v.Carriers = append(v.Carriers, row(c.Carrier, c.Approved, c.Note))
+		v.Carriers = append(v.Carriers, row(c.Carrier, c.Approved, c.Note, e.Ways[c.Name]))
 	}
 	v.Differs = l.Pending == "" && !sameCarriers(used(l), e.Carriers)
 	for _, t := range config.Catalog {
-		k := Kind{Name: t.Name, Random: t.RandomPort, Risk: kindRisk(t), NeedsSNI: carrier.NeedsSite(t.Proto, "", ""), HasPath: t.Proto == "wss", NeedsIP: t.NeedsEntryIP, NeedsV6: t.NeedsV6, NeedsFake: t.Wire == "spoof"}
+		k := Kind{Name: t.Name, Random: t.RandomPort, Risk: kindRisk(t), NeedsSNI: carrier.NeedsSite(t, "", ""), Link: t.Proto == config.LinkProto, HasPath: config.Carrier{Proto: t.Proto, Wire: t.Wire}.IsWSS(), NeedsIP: t.NeedsEntryIP, NeedsV6: t.NeedsV6, NeedsFake: t.Wire == "spoof"}
 		if t.Wire != "dns" {
 			k.Port = t.Port
 		}
@@ -237,8 +242,8 @@ func (m *Manager) Carriers(ctx context.Context, exit string) (CarrierView, error
 	return v, nil
 }
 
-func row(c config.Carrier, approved bool, note string) CarrierRow {
-	return CarrierRow{Name: c.Name, Proto: c.Proto, Wire: c.Wire, Port: c.Port, Direction: c.Direction, Transport: c.Transport, CDN: c.CDN, SNI: c.SNI, Off: c.Off, Risk: c.Risk(), Approved: approved, Note: note}
+func row(c config.Carrier, approved bool, note string, w config.Way) CarrierRow {
+	return CarrierRow{Name: c.Name, Proto: c.Proto, Wire: c.Wire, Port: c.Port, Direction: c.Direction, Transport: c.Transport, CDN: c.CDN, SNI: c.SNI, Off: c.Off, Risk: c.Risk(), Approved: approved, Note: note, CanRide: c.CanRide() == nil, Over: w.Over, Path: w.Path}
 }
 
 // used is what of the exit's list belongs into the config here.
@@ -427,7 +432,7 @@ func (m *Manager) change(ctx context.Context, exit string, c manage.Change, j *C
 			gone := false
 			st, _ := m.state(exit)
 			for _, x := range st.Carriers {
-				if x.Up && x.Risk != config.RiskPlain && !slices.Contains(p.Gone, x.Name) {
+				if x.Up && !x.Link() && x.Risk != config.RiskPlain && !slices.Contains(p.Gone, x.Name) {
 					gone = m.cj.call(tctx, e, x.Peer, "list", struct{}{}, &l) == nil
 				}
 				if gone {
@@ -559,7 +564,7 @@ func (m *Manager) storeCarriers(exit string, l []config.Carrier, a config.Approv
 	_, err := m.editExit(exit, func(x *config.Exit) error {
 		n := *x
 		n.Carriers, n.ID.PublicIP = l, ip
-		n.Approved = nil
+		n.Approved, n.Ways = nil, config.WaysOf(x.Ways, l)
 		for _, c := range l {
 			if ap, ok := a[c.Name]; ok && c.Risk() != "" {
 				if n.Approved == nil {

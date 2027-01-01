@@ -232,7 +232,7 @@ func (a *Agent) Handle(via config.Carrier, pin, op string, in json.RawMessage) (
 		return nil, true, errOff
 	}
 	// The answers hold keys, and nobody on the way may change a request's answer.
-	if via.Risk() == config.RiskPlain {
+	if via.Risk() == config.RiskPlain || via.IsLink() {
 		return nil, true, fmt.Errorf("%s is not encrypted; this needs another tunnel", via.Name)
 	}
 	parse := func(v any) error {
@@ -504,7 +504,7 @@ func (a *Agent) check(t *tx) error {
 		if c.Off || !t.approved.Allow(c.Carrier) {
 			continue
 		}
-		control = control || c.Risk() != config.RiskPlain
+		control = control || c.Risk() != config.RiskPlain && !c.IsLink()
 		for _, o := range t.target[:i] {
 			if !o.Off && overlap(o.Carrier, c.Carrier) {
 				return fmt.Errorf("%s and %s cannot run at the same time: choose another port, or replace %s", c.Name, o.Name, o.Name)

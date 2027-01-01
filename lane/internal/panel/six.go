@@ -223,7 +223,7 @@ func (m *Manager) syncSix(ctx context.Context, states []sup.State, c config.Clie
 		q := wants[st.Exit]
 		e := exits[st.Exit]
 		for _, cs := range st.Carriers {
-			if !cs.Up || cs.Peer == "" || cs.Dev == "" || cs.Local == "" {
+			if !cs.Up || cs.Link() || cs.Peer == "" || cs.Dev == "" || cs.Local == "" {
 				continue
 			}
 			k := realKey(st.Exit, cs.Peer)

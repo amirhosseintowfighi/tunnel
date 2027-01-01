@@ -6,6 +6,7 @@ import (
 	"errors"
 	"slices"
 	"sync"
+	"time"
 
 	"lane/internal/carrier"
 	"lane/internal/config"
@@ -17,10 +18,70 @@ func (s *Sup) all() []*slot {
 	return s.slots
 }
 
+// cfg is the exit with the carriers that are there now.
 func (s *Sup) cfg() config.Exit {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.exit
+	e := s.exit
+	e.Carriers = s.carriers()
+	return e
+}
+
+// carriers lists those that are not being removed. Called with mu held.
+func (s *Sup) carriers() (l []config.Carrier) {
+	for _, sl := range s.slots {
+		if !sl.gone {
+			l = append(l, sl.c)
+		}
+	}
+	return l
+}
+
+// tellWays gives the running engines their ways. Called with mu held.
+func (s *Sup) tellWays() {
+	l := s.carriers()
+	for _, sl := range s.slots {
+		if sl.h == nil || sl.gone {
+			continue
+		}
+		if w, ok := s.exit.Ways[sl.c.Name]; ok {
+			sl.h.SetWay(w, carrier.LinkOf(l, w))
+		} else {
+			sl.h.SetWay(config.Way{Path: config.WayPublic}, nil)
+		}
+	}
+}
+
+// SetWay changes the path of an engine. Only an engine that had no choice until
+// now is started again for it, the others go on running.
+func (s *Sup) SetWay(name string, ways map[string]config.Way) {
+	s.mu.Lock()
+	s.exit.Ways = ways
+	s.tellWays()
+	sl := s.slotByName(name)
+	var old *carrier.Handle
+	if w, ok := ways[name]; ok && sl != nil && sl.h != nil && !sl.busy && !sl.gone && !sl.h.SetWay(w, carrier.LinkOf(s.carriers(), w)) {
+		old, sl.h, sl.busy = sl.h, nil, true
+		sl.st.Up = false
+	}
+	s.mu.Unlock()
+	if old == nil {
+		return
+	}
+	s.choose() // the others take its traffic meanwhile
+	s.mu.Lock()
+	if s.active == sl { // nothing else works
+		s.active = nil
+	}
+	s.mu.Unlock()
+	old.Stop()
+	s.mu.Lock()
+	sl.busy, sl.nextUp = false, time.Time{}
+	s.mu.Unlock()
+	select { // the main loop starts it
+	case s.grown <- struct{}{}:
+	default:
+	}
 }
 
 // Add starts more carriers of e, whose address and approvals count from now on.
@@ -43,6 +104,7 @@ func (s *Sup) Add(e config.Exit, l []config.Carrier, trial bool) error {
 			s.slots = append(s.slots, &slot{c: c, st: st, trial: trial})
 		}
 	}
+	s.tellWays()
 	s.mu.Unlock()
 	select {
 	case s.grown <- struct{}{}:
@@ -84,6 +146,7 @@ func (s *Sup) Remove(names []string) {
 	}
 	s.choose()
 	s.mu.Lock()
+	s.tellWays() // before their link goes
 	s.slots = slices.DeleteFunc(slices.Clone(s.slots), func(sl *slot) bool { return sl.gone })
 	var wg sync.WaitGroup
 	for _, sl := range out {

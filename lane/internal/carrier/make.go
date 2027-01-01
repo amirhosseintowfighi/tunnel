@@ -83,8 +83,11 @@ func PortKey(c config.Carrier, port int) string {
 	if c.Via().UDP {
 		return fmt.Sprint("udp ", port)
 	}
+	if c.IsWSS() {
+		return fmt.Sprint("tcp ", port)
+	}
 	switch c.Proto {
-	case "web", "wss", "ssh", "xray", "frp", "backhaul", "khaymali":
+	case "web", "ssh", "xray", "frp", "backhaul", "khaymali":
 		return fmt.Sprint("tcp ", port)
 	}
 	return fmt.Sprint("udp ", port)
@@ -96,6 +99,10 @@ func Holds(c config.Carrier) (l []string) {
 	switch p := proto(c); {
 	case c.Reversed():
 		return []string{fmt.Sprint("entry tcp ", c.Port)}
+	case p == config.LinkProto && c.Wire == "gre": // next to a gre carrier: their keys differ
+		return []string{"link gre"}
+	case p == config.LinkProto && c.Wire != "wss":
+		return []string{c.Wire}
 	case p == "gre", p == "6to4", p == "4in6", p == "golden-gre":
 		return []string{p}
 	case c.Wire == "icmp":
@@ -114,7 +121,11 @@ func Holds(c config.Carrier) (l []string) {
 
 // Make fills in the keys and certificates that a carrier needs on the exit.
 func Make(c *config.ServerCarrier, s Spec, host string, idx int) error {
-	switch c.Proto {
+	kind := c.Proto
+	if c.IsLink() {
+		kind = c.Wire // it has the keys of the carrier that it is made like
+	}
+	switch kind {
 	case "fastlane", "rakhsh":
 		crt, key, pin, err := dgram.CertPEM("cdn-" + host)
 		if err != nil {
@@ -138,7 +149,7 @@ func Make(c *config.ServerCarrier, s Spec, host string, idx int) error {
 			return err
 		}
 		c.CertPEM, c.KeyPEM, c.ServerPin, c.SNI, c.Secret = string(crt), string(key), pin, s.SNI, randHex(16)
-		if c.Proto == "wss" {
+		if c.IsWSS() {
 			if c.Path, c.HTTPHost = s.Path, s.HTTPHost; c.Path == "" {
 				c.Path = "/" + randHex(8)
 			}
@@ -157,7 +168,9 @@ func Make(c *config.ServerCarrier, s Spec, host string, idx int) error {
 	case "vxlan":
 		c.VNI = 4200 + idx
 	case "gre":
-		c.GREKey = 4100 + idx
+		if c.GREKey = 4100 + idx; c.IsLink() {
+			c.GREKey += 200
+		}
 	case "6to4":
 		c.GREKey = 60 + idx
 	case "4in6":
@@ -252,9 +265,10 @@ func DefaultPort(t config.Template, transport string) int {
 
 // NeedsSite reports whether a template with a transport has to be told the
 // name of a site.
-func NeedsSite(proto, transport, cdn string) bool {
-	v, _ := config.TransportOf(proto, transport)
-	return cdn == "" && (proto == "web" || proto == "wss" || v.TLS || config.Carrier{Proto: proto, Transport: transport}.Reality())
+func NeedsSite(t config.Template, transport, cdn string) bool {
+	v, _ := config.TransportOf(t.Proto, transport)
+	c := config.Carrier{Proto: t.Proto, Wire: t.Wire, Transport: transport}
+	return cdn == "" && (t.Proto == "web" || c.IsWSS() || v.TLS || c.Reality())
 }
 
 // CheckSpec tells what is wrong with a choice made far away.
@@ -282,11 +296,11 @@ func CheckSpec(s Spec) error {
 	if s.Port < 0 || s.Port > 65534 || s.Port != 0 && (t.Port == 0 || t.Wire == "dns") {
 		return errors.New("that port cannot be used for " + t.Name)
 	}
-	if NeedsSite(t.Proto, s.Transport, s.CDN) && !siteRe.MatchString(s.SNI) {
+	if NeedsSite(t, s.Transport, s.CDN) && !siteRe.MatchString(s.SNI) {
 		return errors.New(t.Name + " needs the name of a site to look like, for example www.example.com")
 	}
 	switch {
-	case (s.Path != "" || s.HTTPHost != "") && t.Proto != "wss":
+	case (s.Path != "" || s.HTTPHost != "") && !(config.Carrier{Proto: t.Proto, Wire: t.Wire}).IsWSS():
 		return errors.New(t.Name + " has no path or Host of its own")
 	case s.Path != "" && !config.WebPathRe.MatchString(s.Path):
 		return errors.New("the path has to look like /live/feed: letters, digits, dot, dash and underscore")

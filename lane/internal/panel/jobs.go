@@ -146,6 +146,9 @@ func pick(st sup.State, name string) (sup.CState, error) {
 	}
 	for _, c := range st.Carriers {
 		if c.Name == name {
+			if c.Link() {
+				return c, fmt.Errorf("%s only carries engines: test one that goes over it", name)
+			}
 			if !c.Up || c.Peer == "" {
 				return c, fmt.Errorf("carrier %s is not up", name)
 			}
@@ -238,7 +241,7 @@ func (m *Manager) StartCompare(exit string, secs int) (string, error) {
 	if !ok {
 		return "", fmt.Errorf("exit %q is not running", exit)
 	}
-	st.Carriers = slices.DeleteFunc(st.Carriers, func(c sup.CState) bool { return c.Blocked })
+	st.Carriers = slices.DeleteFunc(st.Carriers, func(c sup.CState) bool { return c.Blocked || c.Link() })
 	ctx, cancel := context.WithTimeout(m.context(), 5*time.Minute)
 	j := &Job{ID: newID(), Kind: "compare", Exit: exit, Secs: secs, Streams: 4, Phase: "ping", Started: time.Now(), cancel: cancel}
 	for _, c := range st.Carriers {

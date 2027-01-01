@@ -213,6 +213,11 @@ func wizardExit(path string, existing *config.File) {
 		}
 	}
 	ui.OK("%d carriers configured", len(s.Carriers))
+	var all []config.Carrier
+	for _, c := range s.Carriers {
+		all = append(all, c.Carrier)
+	}
+	s.Ways = askWays(all)
 
 	ui.Step(3, total, "Internet access for clients")
 	s.NAT = ui.Confirm("Let tunnel clients reach the internet through this server (NAT)?", true)
@@ -294,7 +299,11 @@ func backupConfig(path string) {
 func askSpec(t config.Template, host string, c config.Carrier) (s carrier.Spec) {
 	reversed := c.Reversed()
 	s.Direction, s.Transport, s.CDN = c.Direction, c.Transport, c.CDN
-	switch t.Proto {
+	kind := t.Proto
+	if c.IsLink() {
+		kind = t.Wire
+	}
+	switch kind {
 	case "web":
 		s.SNI = ui.Ask("SNI / site name shown to scanners", "www.example.com")
 	case "wss":
@@ -313,7 +322,7 @@ func askSpec(t config.Template, host string, c config.Carrier) (s carrier.Spec) 
 	case "4in6":
 		s.ExitV6 = ui.Ask("Public IPv6 of this (exit) server", "")
 	case "xray", "frp", "backhaul":
-		if !carrier.NeedsSite(t.Proto, s.Transport, s.CDN) {
+		if !carrier.NeedsSite(t, s.Transport, s.CDN) {
 			break
 		}
 		if !c.Reality() {
@@ -342,7 +351,7 @@ func printPorts(s *config.Server) {
 			ui.Info("  %-12s nothing here; TCP %d on the ENTRY server, which this one connects to", c.Name, c.Port)
 		case c.Wire == "icmp":
 			ui.Info("  %-12s ICMP echo (no port)", c.Name)
-		case c.Proto == "web", c.Proto == "wss":
+		case c.Proto == "web", c.IsWSS():
 			ui.Info("  %-12s TCP %d", c.Name, c.Port)
 		case c.Proto == "golden-gre":
 			ui.Info("  %-12s ICMP echo (Golden-GRE relay) + its loopback ports", c.Name)
@@ -352,11 +361,11 @@ func printPorts(s *config.Server) {
 			ui.Info("  %-12s UDP %d and %d", c.Name, c.Port, c.Port+1)
 		case c.Proto == "ipsec" && c.Wire == "moi":
 			ui.Info("  %-12s UDP %d and IP protocol 137 (MPLS)", c.Name, c.Port)
-		case c.Proto == "gre":
+		case c.Proto == "gre", c.IsLink() && c.Wire == "gre":
 			ui.Info("  %-12s IP protocol 47", c.Name)
-		case c.Proto == "6to4":
+		case c.Proto == "6to4", c.IsLink() && c.Wire == "6to4":
 			ui.Info("  %-12s IP protocol 41", c.Name)
-		case c.Proto == "4in6":
+		case c.Proto == "4in6", c.IsLink() && c.Wire == "4in6":
 			ui.Info("  %-12s IP protocol 47 over IPv6", c.Name)
 		case c.Proto == "khaymali", c.Proto == "lightway" && c.Wire == "tcp":
 			ui.Info("  %-12s TCP %d", c.Name, c.Port)
@@ -389,7 +398,7 @@ func printPorts(s *config.Server) {
 }
 
 func inviteFor(s *config.Server, id config.Identity) string {
-	e := config.Exit{Name: s.Host, Host: s.Host, Index: s.Index, ID: id}
+	e := config.Exit{Name: s.Host, Host: s.Host, Index: s.Index, ID: id, Ways: s.Ways}
 	for _, c := range s.Carriers {
 		if !c.Off {
 			e.Carriers = append(e.Carriers, c.Carrier)

@@ -97,6 +97,9 @@ func (m *Manager) runProbe(ctx context.Context, p *Probe, e config.Exit) {
 			st := sup.Rate(hs[i], p.Rows[i])
 			set(func() {
 				p.Rows[i] = st
+				if st.Link() {
+					return
+				}
 				switch st.Verdict {
 				case sup.Good:
 					p.Good++
@@ -162,6 +165,9 @@ func (m *Manager) ReplaceInvite(name string, e config.Exit) error {
 		old = *x
 		n := old
 		n.Host, n.Index, n.ID, n.Carriers = e.Host, e.Index, e.ID, e.Carriers
+		if n.Ways = e.Ways; n.Ways == nil {
+			n.Ways = config.WaysOf(old.Ways, e.Carriers)
+		}
 		n.Approved = nil
 		for _, c := range n.Carriers { // the same kind of risk under the same name stays accepted
 			if a, ok := old.Approved[c.Name]; ok && old.Approved.Allow(c) && c.Risk() != "" {
@@ -194,7 +200,7 @@ func (m *Manager) ReplaceInvite(name string, e config.Exit) error {
 		return nil
 	}
 	_, err = m.editExit(name, func(x *config.Exit) error {
-		x.Host, x.Index, x.ID, x.Carriers, x.Approved = old.Host, old.Index, old.ID, old.Carriers, old.Approved
+		x.Host, x.Index, x.ID, x.Carriers, x.Approved, x.Ways = old.Host, old.Index, old.ID, old.Carriers, old.Approved, old.Ways
 		return nil
 	})
 	m.applyExit(name)

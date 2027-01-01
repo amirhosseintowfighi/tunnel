@@ -349,8 +349,12 @@ func checkEntry(l *findings, c *config.Client, states []sup.State, active bool, 
 			l.repairable("restart")
 			continue
 		}
-		up, use := 0, ""
+		up, links, use := 0, 0, ""
 		for _, x := range st.Carriers {
+			if x.Link() {
+				links++
+				continue
+			}
 			if r := x.Rating(); r == sup.Good || r == sup.Weak {
 				up++
 			}
@@ -360,9 +364,9 @@ func checkEntry(l *findings, c *config.Client, states []sup.State, active bool, 
 		}
 		switch use {
 		case sup.Good:
-			l.ok("exits", "%s: %s is in use, %d of %d carriers work", e.Name, st.Active, up, len(st.Carriers))
+			l.ok("exits", "%s: %s is in use, %d of %d carriers work", e.Name, st.Active, up, len(st.Carriers)-links)
 		case sup.Weak, sup.Cut:
-			l.warn("exits", "fastlane status", "%s: %s is in use but %s, %d of %d carriers work", e.Name, st.Active, use, up, len(st.Carriers))
+			l.warn("exits", "fastlane status", "%s: %s is in use but %s, %d of %d carriers work", e.Name, st.Active, use, up, len(st.Carriers)-links)
 		default:
 			l.bad("exits", "check that the exit runs and that its ports are open: fastlane doctor on the exit", "%s: no carrier works", e.Name)
 		}

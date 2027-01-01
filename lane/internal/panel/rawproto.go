@@ -131,12 +131,12 @@ func upPeers(fs []config.Forward, states []sup.State, rt map[int]forward.Route, 
 				continue
 			}
 			// it is reached through any carrier that works, and through none it is not
-			works := slices.ContainsFunc(st.Carriers, func(c sup.CState) bool { return c.Up })
+			works := slices.ContainsFunc(st.Carriers, func(c sup.CState) bool { return c.Up && !c.Link() })
 			if a := own(st); a != "" && works {
 				up[f.ID] = append(up[f.ID], a)
 			}
 			for _, c := range st.Carriers {
-				if c.Up && c.Peer != "" {
+				if c.Up && c.Peer != "" && !c.Link() {
 					up[f.ID] = append(up[f.ID], c.Peer, six.Addr(c.Peer))
 				}
 			}

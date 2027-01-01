@@ -25,7 +25,7 @@ func check(t *testing.T, name, got string) {
 	t.Helper()
 	path := filepath.Join("testdata", name)
 	if *golden {
-		os.MkdirAll("testdata", 0o755)
+		os.MkdirAll(filepath.Dir(path), 0o755)
 		os.WriteFile(path, []byte(got), 0o644)
 		return
 	}

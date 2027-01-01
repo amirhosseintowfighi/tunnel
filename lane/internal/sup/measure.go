@@ -75,6 +75,12 @@ func rate(h *carrier.Handle, st CState, capBytes, mark int64, upload bool) (CSta
 		return st, 0, 0
 	}
 	st.LossPct, st.RTTms = speed.Probe(h.Local, h.Peer, 4)
+	if st.Link() && st.LossPct < 100 { // it has no speed of its own to measure
+		if err := speed.Check(context.Background(), h.Local, h.Peer, 5*time.Second); err != nil {
+			st.Up, st.Note, st.Score = false, err.Error(), 0
+		}
+		return st, 0, 0
+	}
 	if st.LossPct >= 100 {
 		st.Up = false
 		st.Note = "probe failed"

@@ -42,7 +42,7 @@ type use struct {
 func (s *Sup) planRound(set Settings) []*slot {
 	var live []int
 	for i, sl := range s.slots {
-		if sl.h != nil && sl.st.Up && !sl.trial && !sl.gone {
+		if sl.h != nil && sl.st.Up && !sl.trial && !sl.gone && !sl.st.Link() {
 			live = append(live, i)
 		}
 	}
@@ -66,7 +66,7 @@ func (s *Sup) planRound(set Settings) []*slot {
 	for n := 0; n < len(s.slots) && len(out) < want; n++ {
 		i := (s.rr + n) % len(s.slots)
 		sl := s.slots[i]
-		if sl == s.active || sl.h == nil || !sl.st.Up || sl.trial || sl.gone {
+		if sl == s.active || sl.h == nil || !sl.st.Up || sl.trial || sl.gone || sl.st.Link() {
 			continue
 		}
 		out = append(out, sl)

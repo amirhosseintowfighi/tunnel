@@ -54,7 +54,7 @@ const Topo = {
     let y = small ? 106 : 34, g = '', trunk = [];
     const srcX = small ? 16 : 96, a = small ? 46 : W * .24, b = small ? W - 16 : W * .74;
     ov.exits.forEach((e, i) => {
-      const col = `var(--r${i % 6})`, cs = [...(e.carriers || [])].sort((p, q) => (q.name === e.active) - (p.name === e.active));
+      const col = `var(--r${i % 6})`, cs = (e.carriers || []).filter(c => c.proto !== 'link').sort((p, q) => (q.name === e.active) - (p.name === e.active));
       const n = Math.max(1, cs.length), y0 = y, mid = y0 + (n - 1) * row / 2, open = e.health === 'ok' || e.health === 'degraded';
       const rate = e.rx_bps + e.tx_bps;
       const f = Topo.fleet.find(v => (v.exits || []).includes(e.name));

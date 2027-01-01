@@ -18,7 +18,7 @@ import (
 // Check).
 type Carrier struct {
 	Name   string `json:"name"`           // unique per exit, e.g. fastlane-dns
-	Proto  string `json:"proto"`          // fastlane | noise | sayeh | web | wss | khaymali | golden-gre | lightway | vxlan | gre | ipsec
+	Proto  string `json:"proto"`          // fastlane | noise | sayeh | web | wss | khaymali | golden-gre | lightway | vxlan | gre | ipsec | link
 	Wire   string `json:"wire,omitempty"` // udp | dns | icmp (fastlane, noise, sayeh); dns | icmp (golden-gre)
 	Port   int    `json:"port,omitempty"` // udp / tcp port
 	ICMPID uint16 `json:"icmp_id,omitempty"`
@@ -129,11 +129,12 @@ type Exit struct {
 	Label   string `json:"label,omitempty"`   // display name (any language); Name stays the id
 	Country string `json:"country,omitempty"` // where it is, two letters like DE; the administrator says so
 	// Approved holds the risky carriers this server's administrator accepted.
-	Approved Approvals    `json:"approved,omitempty"`
-	Disabled bool         `json:"disabled,omitempty"`  // turned off from the panel: carriers stopped, settings kept
-	RateMbit float64      `json:"rate_mbit,omitempty"` // speed cap per direction on this exit's tunnels (0 = none)
-	QuotaGB  float64      `json:"quota_gb,omitempty"`  // monthly traffic cap; the exit turns off until the 1st (0 = none)
-	Auto     *AutoTunnels `json:"auto,omitempty"`      // add another tunnel by itself when none works well
+	Approved Approvals      `json:"approved,omitempty"`
+	Ways     map[string]Way `json:"ways,omitempty"`      // the engines that go through a link, by name
+	Disabled bool           `json:"disabled,omitempty"`  // turned off from the panel: carriers stopped, settings kept
+	RateMbit float64        `json:"rate_mbit,omitempty"` // speed cap per direction on this exit's tunnels (0 = none)
+	QuotaGB  float64        `json:"quota_gb,omitempty"`  // monthly traffic cap; the exit turns off until the 1st (0 = none)
+	Auto     *AutoTunnels   `json:"auto,omitempty"`      // add another tunnel by itself when none works well
 }
 
 // AutoTunnels is the automatic choice of tunnels for one exit.
@@ -383,6 +384,7 @@ type Server struct {
 	NAT      bool            `json:"nat"`
 	OutIface string          `json:"out_iface,omitempty"`
 	Approved Approvals       `json:"approved,omitempty"` // the risky carriers accepted on this server
+	Ways     map[string]Way  `json:"ways,omitempty"`     // what new invites say about engines and links
 	RealIP   bool            `json:"real_ip,omitempty"`  // let the entry show its clients' own addresses to the services here
 	Manage   bool            `json:"manage,omitempty"`   // let the entry add, change and remove carriers
 	History  []CarrierSet    `json:"history,omitempty"`  // the carriers before each change that the entry made, newest last
@@ -473,7 +475,7 @@ func DecodeInvite(s string) (Exit, error) {
 	}
 	// Only what an exit puts in: routes, limits and approvals are this server's
 	// own decisions.
-	e = Exit{Name: e.Name, Host: e.Host, Index: e.Index, Carriers: e.Carriers, ID: e.ID}
+	e = Exit{Name: e.Name, Host: e.Host, Index: e.Index, Carriers: e.Carriers, ID: e.ID, Ways: e.Ways}
 	if err := e.CheckInvite(); err != nil {
 		return Exit{}, fmt.Errorf("this invite is not acceptable: %w", err)
 	}

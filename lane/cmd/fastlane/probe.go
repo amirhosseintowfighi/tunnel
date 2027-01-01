@@ -129,13 +129,17 @@ func measure(exits []config.Exit, isp, out string, tune bool) (use int) {
 		good, weak, cut := 0, 0, 0
 		for i, c := range e.Carriers {
 			st := sup.Rate(res[i].h, res[i].st)
-			if res[i].h != nil {
+			if res[i].h != nil && !c.IsLink() { // the engines may need their link until the end
 				res[i].h.Stop()
 			}
 			rep.Results = append(rep.Results, st)
 			nums := fmt.Sprintf("rtt %.0f ms  loss %.0f%%  down %.1f Mbit/s  up %.1f Mbit/s", st.RTTms, st.LossPct, st.DownMbps, st.UpMbps)
 			switch st.Verdict {
 			case sup.Good:
+				if c.IsLink() {
+					fmt.Printf("  %s✔%s %-14s rtt %.0f ms  loss %.0f%%  - a link for engines\n", ui.Green, ui.Reset, c.Name, st.RTTms, st.LossPct)
+					break
+				}
 				good++
 				fmt.Printf("  %s✔%s %-14s %s\n", ui.Green, ui.Reset, c.Name, nums)
 			case sup.Weak:
@@ -148,7 +152,12 @@ func measure(exits []config.Exit, isp, out string, tune bool) (use int) {
 				fmt.Printf("  %s✘%s %-14s %s\n", ui.Red, ui.Reset, c.Name, oneLine(st.Note, 160))
 			}
 		}
-		fmt.Printf("\n  %d of %d carriers are good", good, len(e.Carriers))
+		for i, c := range e.Carriers {
+			if res[i].h != nil && c.IsLink() {
+				res[i].h.Stop()
+			}
+		}
+		fmt.Printf("\n  %d of %d carriers are good", good, len(e.Carriers)-links(e.Carriers))
 		if weak > 0 {
 			fmt.Printf(", %d weak", weak)
 		}
@@ -169,4 +178,13 @@ func measure(exits []config.Exit, isp, out string, tune bool) (use int) {
 		use += good + weak
 	}
 	return use
+}
+
+func links(l []config.Carrier) (n int) {
+	for _, c := range l {
+		if c.IsLink() {
+			n++
+		}
+	}
+	return n
 }

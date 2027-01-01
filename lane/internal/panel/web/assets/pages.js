@@ -160,7 +160,7 @@ function exitCard(e) {
     <div><h3>${esc(exitLabel(e))}</h3><div class="host"><span class="ltr">${esc(e.host)}</span>${e.label ? `<span class="ltr">${esc(e.name)}</span>` : ''}</div>
       <div class="state">${signal(open, off ? 'none' : healthDot(e.health))}${healthText(e)}${act?.up ? `<span class="mute num">${fmtN(act.rtt_ms, 0)} ms</span>` : ''}</div></div>
     <div class="figs"><div><span>${t('down')}</span><b>${R(e.rx_bps)}</b></div><div><span>${t('up')}</span><b>${R(e.tx_bps)}</b></div><div><span>${t('today')}</span><b>${B(e.today.rx + e.today.tx)}</b></div></div>
-    <div class="lanes">${(e.carriers || []).map(c => `<span class="lane${c.name === e.active ? ' active' : c.up ? '' : ' down'}" title="${c.blocked ? t('risk_off') : c.name === e.active ? t('in_use') : c.up ? t('open') : off ? t('off') : t('h_down')}">${signal(c.up, off ? 'none' : undefined)}<span class="ltr">${esc(c.name)}</span></span>`).join('')}</div>
+    <div class="lanes">${(e.carriers || []).filter(c => c.proto !== 'link').map(c => `<span class="lane${c.name === e.active ? ' active' : c.up ? '' : ' down'}" title="${c.blocked ? t('risk_off') : c.name === e.active ? t('in_use') : c.up ? t('open') : off ? t('off') : t('h_down')}">${signal(c.up, off ? 'none' : undefined)}<span class="ltr">${esc(c.name)}</span></span>`).join('')}</div>
     ${e.rate_mbit || e.quota_gb || e.pinned ? `<div class="lanes limits" style="border:0;padding:0;margin-top:8px">
       ${e.pinned ? `<span class="tag warn">${t('pinned')}: <span class="ltr">${esc(e.pinned)}</span></span>` : ''}
       ${e.rate_mbit ? `<span class="tag">${t('rate_cap')}: <span class="num">${e.rate_mbit}</span></span>` : ''}
@@ -430,11 +430,11 @@ function bindDoctor(c, name) {
 
 function exitOverview(e) {
   const rows = (e.carriers || []).map(c => `<tr>
-    <td><b class="ltr">${esc(c.name)}</b><div class="faint ltr" style="font-size:13.5px">${esc(c.proto)}${c.wire ? '/' + esc(c.wire) : ''}${c.dev ? GAP + esc(c.dev) : ''}</div>${c.direction ? `<span class="tag">${t('tn_rev_tag')}</span>` : ''}</td>
+    <td><b class="ltr">${esc(c.name)}</b><div class="faint ltr" style="font-size:13.5px">${esc(c.proto)}${c.wire ? '/' + esc(c.wire) : ''}${c.dev ? GAP + esc(c.dev) : ''}</div>${c.direction ? `<span class="tag">${t('tn_rev_tag')}</span>` : ''}${Ways.tag(c)}</td>
     <td>${c.blocked ? `<span class="tag warn">${t('risk_off')}</span>` : c.up ? `<span class="tag ${c.verdict === 'cut' ? 'bad' : c.verdict === 'weak' ? 'warn' : 'ok'}">${c.name === e.active ? t('in_use') : t('open')}${c.verdict === 'cut' || c.verdict === 'weak' ? `<br>${t('v_' + c.verdict)}` : ''}</span>` : `<span class="tag ${e.health === 'off' ? '' : 'bad'}">${e.health === 'off' ? t('off') : t('h_down')}</span>`}</td>
     <td class="num">${c.up ? fmtN(c.rtt_ms, 0) + ' ms' : '—'}<div class="faint" style="font-size:13.5px">${c.up ? fmtN(c.loss_pct, 0) + '% ' + t('loss') : ''}</div></td>
     <td class="num">${c.down_mbps ? `↓ ${fmtN(c.down_mbps)}${GAP}↑ ${fmtN(c.up_mbps)}` : '—'}</td>
-    <td class="end">${c.up && c.name !== e.pinned ? `<button class="btn sm" data-pin="${esc(c.name)}">${t('use_this')}</button>` : ''}${c.risk ? ` <button class="btn sm${c.blocked || c.unconfirmed ? '' : ' ghost'}" data-risk="${esc(c.name)}">${c.blocked || c.unconfirmed ? t('risk_review') : t('risk_stop')}</button>` : ''}</td></tr>
+    <td class="end">${c.up && c.proto !== 'link' && c.name !== e.pinned ? `<button class="btn sm" data-pin="${esc(c.name)}">${t('use_this')}</button>` : ''}${c.risk ? ` <button class="btn sm${c.blocked || c.unconfirmed ? '' : ' ghost'}" data-risk="${esc(c.name)}">${c.blocked || c.unconfirmed ? t('risk_review') : t('risk_stop')}</button>` : ''}</td></tr>
     ${c.unconfirmed ? `<tr class="note"><td colspan="5" style="padding-top:0"><span class="tag warn">${t('risk_confirm')}</span></td></tr>` : ''}
     ${c.shaky ? `<tr class="note"><td colspan="5" style="padding-top:0"><span class="tag warn">${t('shaky')}</span></td></tr>` : ''}
     ${c.note && !c.blocked ? `<tr class="note"><td colspan="5" class="faint" style="font-size:13.5px;padding-top:0">${esc(c.note)}</td></tr>` : ''}`).join('');
@@ -804,7 +804,7 @@ const Speed = {
     const running = j && !['done', 'error', 'cancelled'].includes(j.phase);
     let h = head(t('speed'), t('speed_sub'));
     if (!ex.length) return h + `<div class="panel empty">${art('exits')}<h3>${t('no_exits_title')}</h3><div>${t('no_exits')}</div></div>`;
-    const carriers = (e?.carriers || []).filter(c => c.up);
+    const carriers = (e?.carriers || []).filter(c => c.up && c.proto !== 'link');
     h += `<section class="panel"><div class="body form" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr));align-items:end">
       <div class="field"><label for="se">${t('exit_l')}</label><select id="se">${ex.map(x => `<option value="${esc(x.name)}" ${x.name === Speed.exit ? 'selected' : ''}>${esc(exitLabel(x))}</option>`).join('')}</select></div>
       <div class="field"><label for="sc">${t('carrier')}</label><select id="sc"><option value="">${t('active_carrier')}${e?.active ? ' (' + esc(e.active) + ')' : ''}</option>${carriers.map(c => `<option value="${esc(c.name)}" ${c.name === Speed.carrier ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>

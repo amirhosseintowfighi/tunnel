@@ -36,6 +36,7 @@ var wires = map[string][]string{
 	"lightway":   {"", "udp", "tcp"},
 	"ipsec":      {"udp", "esp", "fou", "moi"},
 	"golden-gre": {"dns", "icmp", "none"},
+	LinkProto:    {"gre", "6to4", "4in6", "wss"},
 }
 
 var tunnelNet = netip.MustParsePrefix("10.77.0.0/16")
@@ -58,7 +59,7 @@ func (c Carrier) Check() error {
 	if c.Proto == "ipsec" && (c.Port == 0 || c.Port == 65535) {
 		return bad("bad port %d", c.Port)
 	}
-	if c.Proto == "wss" && (c.Port == 0 || !WebPathRe.MatchString(c.Path) || !DomainRe.MatchString(c.SNI) || c.HTTPHost != "" && !DomainRe.MatchString(c.HTTPHost) ||
+	if c.IsWSS() && (c.Port == 0 || !WebPathRe.MatchString(c.Path) || !DomainRe.MatchString(c.SNI) || c.HTTPHost != "" && !DomainRe.MatchString(c.HTTPHost) ||
 		len(c.ServerPin) != 64 || len(c.Secret) < 32) {
 		return bad("its port, path, site name, certificate or secret is missing or wrong")
 	}
@@ -131,6 +132,9 @@ func (e Exit) CheckInvite() error {
 		if a := netip.MustParsePrefix(c.Subnet).Addr().As4(); int(a[2]) != e.Index {
 			return fmt.Errorf("carrier %q: tunnel subnet %s is not one of exit %d", c.Name, c.Subnet, e.Index)
 		}
+	}
+	if err := CheckWays(e.Ways, e.Carriers); err != nil {
+		return err
 	}
 	id := e.ID
 	if len(id.Name) > 200 || strings.ContainsFunc(id.Name, unicode.IsControl) {

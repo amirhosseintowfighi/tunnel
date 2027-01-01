@@ -494,3 +494,24 @@ func TestAllKinds(t *testing.T) {
 		t.Error("history", len(f.Server.History))
 	}
 }
+
+// A link is no tunnel: the last one that is must stay, and nothing is asked
+// through a link.
+func TestLinks(t *testing.T) {
+	r := newRig(t, "fastlane", "frp", "link-gre")
+	if _, err := r.prepare(Change{Kind: "remove", Name: "frp", Version: r.list().Version}); err != nil {
+		t.Fatal(err)
+	}
+	r.fire()
+	r = newRig(t, "fastlane", "link-gre")
+	if _, err := r.prepare(Change{Kind: "remove", Name: "fastlane", Version: r.list().Version}); err == nil || !strings.Contains(err.Error(), "encrypted tunnel has to stay") {
+		t.Errorf("only a link is left: %v", err)
+	}
+	if _, _, err := r.a.Handle(config.Carrier{Name: "link-gre", Proto: config.LinkProto, Wire: "gre"}, "pin", "carriers.list", nil); err == nil {
+		t.Error("answers through a link")
+	}
+	p, err := r.prepare(Change{Kind: "add", Version: r.list().Version, New: &New{Spec: carrier.Spec{Template: "link-wss", SNI: "www.example.com"}}})
+	if err != nil || len(p.Start) != 1 || p.Start[0].Wire != "wss" || p.Start[0].Path == "" {
+		t.Errorf("%+v %v", p.Start, err)
+	}
+}

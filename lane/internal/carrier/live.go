@@ -32,6 +32,7 @@ type Live struct {
 type liveRun struct {
 	cancel context.CancelFunc
 	done   chan struct{}
+	c      config.Carrier
 
 	mu   sync.Mutex
 	note string // why it does not run now
@@ -106,8 +107,9 @@ func (l *Live) Start(sc config.ServerCarrier) error {
 		return fmt.Errorf("%s runs already", sc.Name)
 	}
 	ctx, cancel := context.WithCancel(l.ctx)
-	r := &liveRun{cancel: cancel, done: make(chan struct{})}
+	r := &liveRun{cancel: cancel, done: make(chan struct{}), c: sc.Carrier}
 	l.runs[sc.Name] = r
+	l.relink()
 	go func() {
 		defer close(r.done)
 		l.x.keep(ctx, sc, r.say, func(f string, a ...any) { l.logf("[exit/"+sc.Name+"] "+f, a...) })
@@ -131,6 +133,7 @@ func (l *Live) Stop(name string) {
 	l.mu.Lock()
 	if l.runs[name] == r {
 		delete(l.runs, name)
+		l.relink()
 	}
 	l.mu.Unlock()
 }
@@ -164,6 +167,8 @@ type exitServer struct {
 	mu                sync.Mutex
 	entryIP, entryIP6 string
 	shares            map[int]*dnsShare
+	guards            sync.Mutex // of ports, and held while rules load
+	ports             []int      // what links let through
 }
 
 func (x *exitServer) entry() (ip, ip6 string) {

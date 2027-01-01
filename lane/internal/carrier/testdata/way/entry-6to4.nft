@@ -1,0 +1,24 @@
+table inet fastlane_link_fl1lk {}
+delete table inet fastlane_link_fl1lk
+table inet fastlane_link_fl1lk {
+ chain in { type filter hook input priority -10; policy accept;
+  iifname "fl1lks" meta l4proto != 47 drop
+  iifname != "fl1lk" accept
+  ip saddr != 10.77.1.13 drop
+  tcp flags syn tcp option maxseg size > 1240 tcp option maxseg size set 1240
+  ct state established,related accept
+  drop
+ }
+ chain out { type filter hook output priority -10; policy accept;
+  oifname != "fl1lk" accept
+  ip daddr != 10.77.1.13 drop
+  meta nfproto ipv6 drop
+  tcp flags syn tcp option maxseg size > 1240 tcp option maxseg size set 1240
+  meta l4proto { tcp, icmp } accept
+  drop
+ }
+ chain through { type filter hook forward priority -10; policy accept;
+  iifname { "fl1lk", "fl1lks" } drop
+  oifname { "fl1lk", "fl1lks" } drop
+ }
+}

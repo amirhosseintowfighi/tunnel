@@ -173,7 +173,7 @@ func (m *Manager) Exits() []ExitView {
 		up, all := 0, 0
 		activeUp := false
 		for _, c := range v.Carriers {
-			if c.Blocked {
+			if c.Blocked || c.Link() {
 				continue
 			}
 			all++

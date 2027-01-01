@@ -59,7 +59,7 @@ func (s *Sup) pick(set Settings, now time.Time) *slot {
 		return than == nil || !set.Ordered && s.value(sl, set) > s.value(than, set)
 	}
 	for _, sl := range s.slots {
-		if !sl.st.Up || sl.h == nil || sl.trial || sl.gone {
+		if !sl.st.Up || sl.h == nil || sl.trial || sl.gone || sl.st.Link() {
 			continue
 		}
 		if s.st.Pinned == sl.c.Name {

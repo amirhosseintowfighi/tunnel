@@ -113,7 +113,7 @@ func sealPipe(c net.Conn, key []byte, dialer bool) (net.Conn, error) {
 
 // xrayClient runs Xray-core as a Reality outbound to the exit and bridges the
 // FastLane TUN into its local inbound. It blocks until ctx ends.
-func xrayClient(ctx context.Context, e config.Exit, c config.Carrier, dev tun.Device, lg Logf) error {
+func xrayClient(ctx context.Context, e config.Exit, c config.Carrier, to target, dev tun.Device, lg Logf) error {
 	if c.Xray == nil {
 		return errors.New("xray carrier is missing its parameters")
 	}
@@ -125,7 +125,7 @@ func xrayClient(ctx context.Context, e config.Exit, c config.Carrier, dev tun.De
 	if err != nil {
 		return err
 	}
-	cfg := xray.ClientConfig(xrayKeys(c, "", "", ""), e.Host, c.Port, local, pipeEntryPort)
+	cfg := xray.ClientConfig(xrayKeys(c, "", "", ""), to.host, to.port, local, pipeEntryPort)
 	path := filepath.Join(RunDir, DevName("fl", e.Index, c.Short), "xray.json")
 	if err := writeFile(path, cfg, 0o600); err != nil {
 		return err
@@ -178,7 +178,7 @@ func xrayKeys(c config.Carrier, priv, crt, key string) xray.Keys {
 // both directions over a pool of connections; frp's own multiplexing is off, or
 // all of them would share one TCP connection again.
 
-func frpClient(ctx context.Context, e config.Exit, c config.Carrier, dev tun.Device, lg Logf) error {
+func frpClient(ctx context.Context, e config.Exit, c config.Carrier, to target, dev tun.Device, lg Logf) error {
 	_, local, err := pipeAddrs(c.Subnet)
 	if err != nil {
 		return err
@@ -187,13 +187,14 @@ func frpClient(ctx context.Context, e config.Exit, c config.Carrier, dev tun.Dev
 	if err != nil {
 		return err
 	}
-	host, f := e.Host, c
+	host, f := to.host, c
+	f.Port = to.port
 	if front(c) {
 		lk, err := lockOf(c, e.Host, "", "")
 		if err != nil {
 			return err
 		}
-		if err := wrapDial(ctx, at(local, pipeDoorPort), at(host, c.Port), lk); err != nil {
+		if err := wrapDial(ctx, at(local, pipeDoorPort), at(host, f.Port), lk); err != nil {
 			return err
 		}
 		host, f.Port = local, pipeDoorPort
@@ -241,7 +242,7 @@ func frpServer(ctx context.Context, sc config.ServerCarrier, bind, peer string, 
 // maps it to the entry-side FastLane listener; the exit's pipeDial drives
 // traffic into it.
 
-func backhaulClient(ctx context.Context, e config.Exit, c config.Carrier, dev tun.Device, lg Logf) error {
+func backhaulClient(ctx context.Context, e config.Exit, c config.Carrier, to target, dev tun.Device, lg Logf) error {
 	_, local, err := pipeAddrs(c.Subnet)
 	if err != nil {
 		return err
@@ -250,7 +251,7 @@ func backhaulClient(ctx context.Context, e config.Exit, c config.Carrier, dev tu
 	if err != nil {
 		return err
 	}
-	exit := net.JoinHostPort(e.Host, fmt.Sprint(c.Port))
+	exit := at(to.host, to.port)
 	lk, err := lockOf(c, e.Host, "", "")
 	if err != nil {
 		return err

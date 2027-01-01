@@ -386,6 +386,7 @@ func (s *Server) routes(api *http.ServeMux) {
 	// kept for older scripts
 	api.HandleFunc("GET /api/risks", func(w http.ResponseWriter, r *http.Request) {
 		out := map[string]map[string]string{}
+		out["link"] = map[string]string{"fa": config.LinkText("fa"), "en": config.LinkText("en")}
 		for _, k := range []string{config.RiskPlain, config.RiskRaw, config.RiskSpoof} {
 			out[k] = map[string]string{"fa": config.RiskText(k, "fa"), "en": config.RiskText(k, "en")}
 		}

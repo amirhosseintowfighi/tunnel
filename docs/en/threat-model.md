@@ -59,6 +59,7 @@ attacker who runs code of their choice inside it.
 | noise-dns, noise-icmp | Noise IK with a replay window; a new key every 3 to 6 minutes, the old one wiped after 15 seconds | public key |
 | sayeh, sayeh-dns | WireGuard | public key |
 | web-tls | TLS that looks like Chrome | pinned server certificate and an HMAC cookie |
+| web-wss | TLS 1.3 that looks like Chrome, WebSocket inside | pinned server certificate, a secret path and an HMAC cookie; one secret for all clients |
 | ssh | SSH | pinned host key |
 | frp (made after v1.2.0, or sealed); backhaul made or sealed with the version after v1.4.0 | Noise NNpsk0 inside the helper program; for backhaul also around it | the shared secret of the invite |
 | backhaul sealed with v1.3.0 or v1.4.0 | the same Noise inside, but the program sends its secret in plain text | **whoever listened on the path can pose as either side**; seal it again |
@@ -96,7 +97,7 @@ traffic.
 
 ## When an invite leaks
 
-`sudo fastlane invite revoke NAME` on the exit removes the client's key. `web-tls`, `golden-gre`, `ipsec-*`, `lightway`, `xray`, `frp`
+`sudo fastlane invite revoke NAME` on the exit removes the client's key. `web-tls`, `web-wss`, `golden-gre`, `ipsec-*`, `lightway`, `xray`, `frp`
 and `backhaul` have one secret for all clients; it is replaced, and the other clients need a new invite for these carriers. `vxlan`,
 `gre`, `6to4` and `4in6` have no secret to revoke and can only be turned off. If the exit itself was broken into, revoking is not
 enough: set it up anew.

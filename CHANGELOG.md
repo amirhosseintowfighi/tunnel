@@ -14,6 +14,9 @@ Update the exits first; an entry tells you when an exit is too old for this.
 - **The exit can connect to the entry** (reversed), for when the exit cannot be reached from Iran but the other way is open. For
   `frp`, `xray` and `backhaul`; setup and the panel ask *Who connects?* The entry needs a public IPv4 and an open TCP port.
   Pools, switching, limits and speed tests stay the same. The entry has to be new too.
+- **New tunnel `web-wss`**: WebSocket in TLS 1.3 on TCP 8443, for paths where only web ports get through. Chrome's fingerprint, a
+  pinned certificate, a path and Host of your choice; strangers see an ordinary nginx. Recommended in setup, also in the panel.
+  Both servers need this version: an older entry only says that it does not know the tunnel and uses the others.
 - **More transports for `frp`, `backhaul` and `xray`**: multiplexed TCP, KCP, QUIC, WebSocket, WebSocket or gRPC or XHTTP in TLS,
   Reality with XHTTP or gRPC. Setup and the panel ask *How it travels*; the default stays. FastLane makes and pins the
   certificates. `xray` can go through a CDN with a domain of yours. Both servers need this version.

@@ -59,6 +59,7 @@ I/O خام و دیباگ برایش بسته است. ولی root است و بر�
 | noise-dns، noise-icmp | Noise IK، پنجرهٔ replay؛ کلید هر ۳ تا ۶ دقیقه عوض می‌شود و قبلی بعد از ۱۵ ثانیه پاک | کلید عمومی |
 | sayeh، sayeh-dns | WireGuard | کلید عمومی |
 | web-tls | TLS با نمای Chrome | pin گواهی سرور و کوکی HMAC |
+| web-wss | TLS 1.3 با نمای Chrome و WebSocket داخل آن | pin گواهی سرور، مسیر محرمانه و کوکی HMAC؛ یک راز برای همهٔ کلاینت‌ها |
 | ssh | SSH | pin کلید میزبان |
 | frp (ساخته‌شده بعد از v1.2.0، یا seal شده)؛ backhaul که با نسخهٔ بعد از v1.4.0 ساخته یا seal شده | Noise NNpsk0 داخل برنامهٔ جانبی؛ برای backhaul دور آن هم | راز مشترک invite |
 | backhaul که با v1.3.0 یا v1.4.0 رمز شده | همان Noise در داخل، ولی خود برنامه راز را خوانا می‌فرستد | **هر کس روی مسیر شنود کرده می‌تواند خود را جای هر دو طرف جا بزند**؛ دوباره seal کنید |
@@ -94,7 +95,7 @@ invite از آدم دیگری می‌آید و مقدارهایش به فایل�
 
 ## وقتی یک invite لو می‌رود
 
-`sudo fastlane invite revoke NAME` روی سرور خارج کلید آن کلاینت را حذف می‌کند. `web-tls`، `golden-gre`، `ipsec-*`، `lightway`، `xray`، `frp` و `backhaul`
+`sudo fastlane invite revoke NAME` روی سرور خارج کلید آن کلاینت را حذف می‌کند. `web-tls`، `web-wss`، `golden-gre`، `ipsec-*`، `lightway`، `xray`، `frp` و `backhaul`
 یک راز مشترک برای همهٔ کلاینت‌ها دارند؛ آن راز عوض می‌شود و کلاینت‌های دیگر برای همین حامل‌ها invite تازه می‌خواهند. `vxlan`، `gre`،
 `6to4` و `4in6` رازی ندارند که باطل شود و فقط باید خاموش شوند. اگر خود سرور خارج لو رفته، revoke کافی نیست: خروجی را از نو بسازید.
 

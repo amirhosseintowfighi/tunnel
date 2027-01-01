@@ -22,7 +22,7 @@ Phase 5 is closed: v1.4.0 is out, the signing key is the owner's (`release.pub`)
 | H4 | Managing carriers of both sides from the entry's panel | partial; **built now** | before: only the invite change with a way back: `internal/panel/trial.go:36` | 5.1, over SSH |
 | H5 | Reverse direction (the exit connects) | absent; **built now** | the entry always connects: `internal/carrier/pipe.go:159-275` | — |
 | H6 | More transports for frp, backhaul and xray | partial; **built now** | one each: `internal/carrier/pipe.go:168-276`, `internal/xray/xray.go:81` | — |
-| H7 | A carrier of WebSocket over TLS | absent | there is `web-tls` (`internal/web/web.go`); WebSocket serves only the terminal | — |
+| H7 | A carrier of WebSocket over TLS | absent; **built now** | there was `web-tls` (`internal/web/web.go`); WebSocket served only the terminal | — |
 | H8 | An agent on the server, without SSH | partial | `internal/fleet/tasks.go`, `internal/panel/remotes.go` | extends 5.1 |
 | H9 | Several entries with one leader | absent | — | — |
 | H10 | DNS failover with several providers | partial | Cloudflare and one record only: `internal/dnsfo/dnsfo.go:40` | — |
@@ -39,7 +39,7 @@ Phase 5 is closed: v1.4.0 is out, the signing key is the owner's (`release.pub`)
 ## Order
 
 1. **6.1:** H1, H2, H4, H3 and H5 (done)
-2. **6.2:** H6 (done), H7, H19
+2. **6.2:** H6 (done), H7 (done), H19
 3. **6.3:** H10, H8, H9
 4. **6.4:** H11, H12, H13
 5. **6.5:** H15, and what the owner approves
@@ -225,3 +225,22 @@ Left out on purpose:
 | `useEncryption` and `useCompression` of frp | the data is encrypted already: a second time only costs speed, and encrypted data does not compress |
 | `proxyProtocolVersion`, port ranges, several proxies | inside frp there is one stream between two FastLanes. The client's IP is H1's job, and FastLane forwards the ports |
 | `edge_ip` of backhaul | the token would go through TLS that the CDN opens. Use `xray` for a CDN |
+
+## H7: what was built
+
+`web-wss` is for a path where IP protocols 47 (GRE) and 41 (6to4) are closed but a TCP port that looks like the web is open.
+
+- **On the wire:** TLS 1.3 with Chrome's ClientHello on TCP 8443 (any port can be chosen), then a WebSocket (RFC 6455). Port,
+  path, Host and SNI can be set. There is no way to turn TLS off.
+- **Who gets in:** the entry accepts only the pinned certificate. The exit wants the path and a cookie made from the secret and
+  the time (2 minutes, so both clocks must be right). Everybody else gets nginx pages: 200 on `/`, 404 elsewhere.
+- **Speed and stability:** 4 connections side by side, like `web-tls`; keepalive every 5 seconds, a silent connection is given up
+  after 25; a new attempt every 2 seconds. A slow line slows the sender down instead of filling memory.
+- **Limits:** 128 KB per frame, 1 MB per message, 16 KB for the request. Wrong frames end the connection. MTU inside is 1200.
+- **Limits of the disguise:** the certificate is self-signed, so a visitor who checks it notices. Traffic volume and timing are not
+  hidden. For the SNI use a domain of yours that points at the exit.
+
+**This is not kernel GRE.** It carries IP packets through a TUN device, in the FastLane process, over TCP. Users, ports and
+switching work as with any other tunnel. But another router or program that wants to speak GRE (protocol 47) with the exit cannot
+use it. TCP inside TCP is also slower than UDP carriers on a lossy path. There is no mode for kernel GRE inside it: nothing here
+needs one yet; H19 is about engines and GRE.

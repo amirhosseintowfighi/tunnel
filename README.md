@@ -157,7 +157,8 @@ Choose **Exit server**. The wizard asks:
 | Exit number (1-99) | `1` for the first exit. **Every exit used by the same entry needs a different number.** Tunnel addresses become `10.77.<number>.x` |
 | Carriers | Which tunnels to offer (numbers, comma separated). The recommended set is preselected. More tunnels means more options when one gets blocked. See [the tunnels](#8-the-tunnels) |
 | Port for each tunnel | Press Enter for the default, or pick another port |
-| SNI (for `web-tls`) | The site name shown to scanners, e.g. a real-looking domain |
+| SNI (for `web-tls` and `web-wss`) | The site name shown to scanners, e.g. a real-looking domain |
+| Path and Host (for `web-wss`) | Press Enter: a random path, and the same name as the SNI |
 | NAT | **Yes**. Lets tunnel users reach the internet through this server |
 | Outgoing interface | Detected automatically (e.g. `eth0`) |
 | Name of the first client | e.g. `iran1` |
@@ -183,6 +184,7 @@ At the end you get:
 | `fastlane-dns`, `sayeh-dns`, `noise-dns` | UDP 53 (they share it) |
 | `sayeh` | UDP 51820 |
 | `web-tls` | TCP 443 |
+| `web-wss` | TCP 8443 |
 | `lightway` | UDP 27690 |
 | `khaymali` | TCP 4443 |
 | `vxlan` | UDP 4789 |
@@ -288,6 +290,7 @@ you out of SSH.
 | 23 | `ipsec-esp` | same, without UDP around it: the least overhead | IP proto 50 |
 | 24 | `ipsec-fou` | same, inside GRE over UDP (FOU) | raw UDP |
 | 25 | `ipsec-moi` | same, inside MPLS over IP, for paths that pass only unusual protocols | IP proto 137 |
+| 26 | `web-wss` | **WebSocket in TLS 1.3** that looks like Chrome, pinned certificate, for paths where IP protocols 47 and 41 are closed but a web port is open. Anyone else who connects sees an ordinary nginx. It carries packets like the other TUN carriers and is [no replacement for kernel GRE](docs/en/phase6.md#h7-what-was-built) | TCP 8443 |
 
 Carriers 14–16 need the entry's public IPv4 (the exit addresses its return packets to it); the wizard asks.
 `fastlane-spoof` only works where the servers' provider lets them send packets with a forged source address, and
@@ -614,7 +617,7 @@ Take it back:
 ```bash
 sudo fastlane invite revoke iran2
 ```
-Some carriers (`web-tls`, `golden-gre`, `ipsec-*`, `lightway`, `xray`, `frp`, `backhaul`) share one secret between all clients. Revoking
+Some carriers (`web-tls`, `web-wss`, `golden-gre`, `ipsec-*`, `lightway`, `xray`, `frp`, `backhaul`) share one secret between all clients. Revoking
 replaces it, so the other clients need a new invite for these (`fastlane invite show NAME`); their other carriers go on. Put it in with
 *Replace invite* in the panel (exit → *Manage*): if it does not work, the old one comes back by itself.
 

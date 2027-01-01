@@ -6,6 +6,7 @@ package carrier
 import (
 	"context"
 	"errors"
+	"golang.org/x/sys/unix"
 	"io"
 	"net"
 	"net/netip"
@@ -20,6 +21,10 @@ const (
 	gateRate   = 4.0 // and then per second
 	gateKnown  = 4096
 )
+
+// What comes through a link has the other server's tunnel address. Nobody gets
+// an answer there otherwise, so this is no way around the limit.
+var linkNet = netip.MustParsePrefix("10.77.0.0/16") // see SubnetFor
 
 // gate limits who takes connections: everybody can reach the port, but one
 // address cannot take all of them.
@@ -75,7 +80,7 @@ func (g *gate) enter(a netip.Addr) bool {
 		g.from[a] = v
 	}
 	v.tokens, v.at = min(gateBurst, v.tokens+now.Sub(v.at).Seconds()*gateRate), now
-	if v.tokens < 1 || v.open >= gateSource || g.all >= gateAll && a != g.peer {
+	if v.tokens < 1 || v.open >= gateSource || g.all >= gateAll && a != g.peer && !linkNet.Contains(a) {
 		return false
 	}
 	v.tokens--
@@ -131,6 +136,7 @@ func serveGate(ctx context.Context, l net.Listener, to string, lk lock, peer str
 			}
 			return err
 		}
+		soonDead(c)
 		src := sourceOf(c.RemoteAddr())
 		if !g.enter(src) {
 			if g.say() {
@@ -164,6 +170,22 @@ func serveGate(ctx context.Context, l net.Listener, to string, lk lock, peer str
 	}
 }
 
+// soonDead ends a connection within half a minute once the other server does
+// not answer any more. Otherwise a helper program waits for many minutes for
+// one whose path is gone: Backhaul takes no new client until the old one ends.
+func soonDead(c net.Conn) {
+	t, ok := c.(*net.TCPConn)
+	if !ok {
+		return
+	}
+	t.SetKeepAliveConfig(net.KeepAliveConfig{Enable: true, Idle: 10 * time.Second, Interval: 5 * time.Second, Count: 4})
+	if rc, err := t.SyscallConn(); err == nil {
+		rc.Control(func(fd uintptr) {
+			unix.SetsockoptInt(int(fd), unix.IPPROTO_TCP, unix.TCP_USER_TIMEOUT, 20_000) // with data on the way
+		})
+	}
+}
+
 // wrapDial listens on the loopback address at for the helper program and takes
 // each of its connections to the other server through the lock.
 func wrapDial(ctx context.Context, at, to string, lk lock) error {
@@ -184,6 +206,7 @@ func wrapDial(ctx context.Context, at, to string, lk lock) error {
 				if err != nil {
 					return
 				}
+				soonDead(out)
 				stop := context.AfterFunc(ctx, func() { out.Close() })
 				defer stop()
 				s, err := lk.Dial(ctx, out)

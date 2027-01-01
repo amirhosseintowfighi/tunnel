@@ -58,6 +58,10 @@ func (c Carrier) Check() error {
 	if c.Proto == "ipsec" && (c.Port == 0 || c.Port == 65535) {
 		return bad("bad port %d", c.Port)
 	}
+	if c.Proto == "wss" && (c.Port == 0 || !WebPathRe.MatchString(c.Path) || !DomainRe.MatchString(c.SNI) || c.HTTPHost != "" && !DomainRe.MatchString(c.HTTPHost) ||
+		len(c.ServerPin) != 64 || len(c.Secret) < 32) {
+		return bad("its port, path, site name, certificate or secret is missing or wrong")
+	}
 	if err := c.checkDirection(); err != nil {
 		return bad("%v", err)
 	}

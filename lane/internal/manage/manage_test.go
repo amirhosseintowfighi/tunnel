@@ -276,6 +276,41 @@ func TestRemoveOffOn(t *testing.T) {
 	r.want("fastlane gre", "fastlane gre")
 }
 
+func wssNew(path, host string) Change {
+	return Change{Kind: "add", New: &New{Spec: carrier.Spec{Template: "web-wss", SNI: "www.example.com", Path: path, HTTPHost: host}}}
+}
+
+func TestAddWSS(t *testing.T) {
+	for _, c := range []Change{wssNew("", ""), wssNew("/live/feed_1", "cdn.example.com")} {
+		r := newRig(t, "fastlane", "ssh")
+		p, err := r.prepare(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		x, n := p.Start[0], c.New
+		if x.Port != 8443 || x.SNI != n.SNI || x.HTTPHost != n.HTTPHost || n.Path != "" && x.Path != n.Path || len(x.Path) < 10 {
+			t.Errorf("%+v", x)
+		}
+		if err := x.Check(); err != nil {
+			t.Error(err)
+		}
+		for what, f := range map[string]func(*config.Carrier){
+			"path":   func(c *config.Carrier) { c.Path = "" },
+			"line":   func(c *config.Carrier) { c.Path = "/a\n" },
+			"host":   func(c *config.Carrier) { c.HTTPHost = "a\r\nb" },
+			"pin":    func(c *config.Carrier) { c.ServerPin = "" },
+			"secret": func(c *config.Carrier) { c.Secret = "" },
+			"port":   func(c *config.Carrier) { c.Port = 0 },
+		} {
+			y := x
+			f(&y)
+			if y.Check() == nil {
+				t.Error("an invite without a good", what, "was taken")
+			}
+		}
+	}
+}
+
 func TestRefused(t *testing.T) {
 	r := newRig(t, "fastlane", "ssh")
 	v := r.list().Version
@@ -287,6 +322,12 @@ func TestRefused(t *testing.T) {
 		"port in use":    add("ssh", r.a.s.Carriers[1].Port),
 		"bad port":       add("ssh", 70000),
 		"no site":        add("web-tls", 0),
+		"wss, no site":   add("web-wss", 0),
+		"bad path":       wssNew("/a b", ""),
+		"path, line end": wssNew("/a\r\nX: y", ""),
+		"path up":        wssNew("/../a", ""),
+		"bad Host":       wssNew("", "x y"),
+		"path of ssh":    {Kind: "add", New: &New{Spec: carrier.Spec{Template: "ssh", Path: "/a"}}},
 		"not accepted":   add("gre", 0),
 		"via itself":     {Kind: "remove", Name: "fastlane"},
 		"empty":          {Kind: "add"},

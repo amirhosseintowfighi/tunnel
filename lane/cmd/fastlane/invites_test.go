@@ -52,7 +52,7 @@ func TestRevoke(t *testing.T) {
 			continue
 		case "vxlan", "gre", "6to4", "4in6": // no secret
 			continue
-		case "web", "golden-gre", "ipsec":
+		case "web", "wss", "golden-gre", "ipsec":
 			secret = c.Secret
 		case "lightway":
 			secret = c.LWPass

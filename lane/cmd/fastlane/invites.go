@@ -58,7 +58,7 @@ func revoke(s *config.Server, i int) (renewed, open []string, err error) {
 	for k := range s.Carriers {
 		c := &s.Carriers[k]
 		switch c.Proto {
-		case "web":
+		case "web", "wss":
 			c.Secret = randHex(16)
 		case "golden-gre", "ipsec":
 			c.Secret = randHex(32)

@@ -157,6 +157,7 @@ type Kind struct {
 	Random    bool   `json:"random,omitempty"`
 	Risk      string `json:"risk,omitempty"`
 	NeedsSNI  bool   `json:"needs_sni,omitempty"`
+	HasPath   bool   `json:"has_path,omitempty"` // a path and a Host header can be chosen
 	NeedsIP   bool   `json:"needs_ip,omitempty"`
 	NeedsV6   bool   `json:"needs_v6,omitempty"`
 	NeedsFake bool   `json:"needs_fake,omitempty"`
@@ -221,7 +222,7 @@ func (m *Manager) Carriers(ctx context.Context, exit string) (CarrierView, error
 	}
 	v.Differs = l.Pending == "" && !sameCarriers(used(l), e.Carriers)
 	for _, t := range config.Catalog {
-		k := Kind{Name: t.Name, Random: t.RandomPort, Risk: kindRisk(t), NeedsSNI: t.Proto == "web" || t.Proto == "xray", NeedsIP: t.NeedsEntryIP, NeedsV6: t.NeedsV6, NeedsFake: t.Wire == "spoof"}
+		k := Kind{Name: t.Name, Random: t.RandomPort, Risk: kindRisk(t), NeedsSNI: carrier.NeedsSite(t.Proto, "", ""), HasPath: t.Proto == "wss", NeedsIP: t.NeedsEntryIP, NeedsV6: t.NeedsV6, NeedsFake: t.Wire == "spoof"}
 		if t.Wire != "dns" {
 			k.Port = t.Port
 		}

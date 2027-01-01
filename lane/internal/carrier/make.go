@@ -22,9 +22,11 @@ import (
 // Spec is what a person (or the entry) chooses about a new carrier. Everything
 // else is made here.
 type Spec struct {
-	Template   string `json:"template"`       // a name in config.Catalog
-	Port       int    `json:"port,omitempty"` // 0 = choose one
-	SNI        string `json:"sni,omitempty"`  // web-tls, xray: the site it looks like
+	Template   string `json:"template"`            // a name in config.Catalog
+	Port       int    `json:"port,omitempty"`      // 0 = choose one
+	SNI        string `json:"sni,omitempty"`       // web-tls, web-wss, xray: the site it looks like
+	Path       string `json:"path,omitempty"`      // web-wss: "" = a random one
+	HTTPHost   string `json:"http_host,omitempty"` // web-wss: the Host header, "" = SNI
 	SpoofEntry string `json:"spoof_entry,omitempty"`
 	SpoofExit  string `json:"spoof_exit,omitempty"`
 	ExitV6     string `json:"exit_v6,omitempty"`   // 4in6: the exit's public IPv6
@@ -82,7 +84,7 @@ func PortKey(c config.Carrier, port int) string {
 		return fmt.Sprint("udp ", port)
 	}
 	switch c.Proto {
-	case "web", "ssh", "xray", "frp", "backhaul", "khaymali":
+	case "web", "wss", "ssh", "xray", "frp", "backhaul", "khaymali":
 		return fmt.Sprint("tcp ", port)
 	}
 	return fmt.Sprint("udp ", port)
@@ -130,12 +132,17 @@ func Make(c *config.ServerCarrier, s Spec, host string, idx int) error {
 		p := sayeh.RandomParams()
 		c.SayehPriv, c.ServerPub = priv, pub
 		c.Sayeh = &config.SayehParams{Jc: p.Jc, Jmin: p.Jmin, Jmax: p.Jmax, S1: p.S1, S2: p.S2, H1: p.H1, H2: p.H2, H3: p.H3, H4: p.H4}
-	case "web":
+	case "web", "wss":
 		crt, key, pin, err := dgram.CertPEM(s.SNI)
 		if err != nil {
 			return err
 		}
 		c.CertPEM, c.KeyPEM, c.ServerPin, c.SNI, c.Secret = string(crt), string(key), pin, s.SNI, randHex(16)
+		if c.Proto == "wss" {
+			if c.Path, c.HTTPHost = s.Path, s.HTTPHost; c.Path == "" {
+				c.Path = "/" + randHex(8)
+			}
+		}
 	case "lightway":
 		c.SNI = "lw-" + randHex(4) + ".fastlane"
 		ca, crt, key, err := LightwayPKI(c.SNI)
@@ -247,7 +254,7 @@ func DefaultPort(t config.Template, transport string) int {
 // name of a site.
 func NeedsSite(proto, transport, cdn string) bool {
 	v, _ := config.TransportOf(proto, transport)
-	return cdn == "" && (proto == "web" || v.TLS || config.Carrier{Proto: proto, Transport: transport}.Reality())
+	return cdn == "" && (proto == "web" || proto == "wss" || v.TLS || config.Carrier{Proto: proto, Transport: transport}.Reality())
 }
 
 // CheckSpec tells what is wrong with a choice made far away.
@@ -277,6 +284,14 @@ func CheckSpec(s Spec) error {
 	}
 	if NeedsSite(t.Proto, s.Transport, s.CDN) && !siteRe.MatchString(s.SNI) {
 		return errors.New(t.Name + " needs the name of a site to look like, for example www.example.com")
+	}
+	switch {
+	case (s.Path != "" || s.HTTPHost != "") && t.Proto != "wss":
+		return errors.New(t.Name + " has no path or Host of its own")
+	case s.Path != "" && !config.WebPathRe.MatchString(s.Path):
+		return errors.New("the path has to look like /live/feed: letters, digits, dot, dash and underscore")
+	case s.HTTPHost != "" && !siteRe.MatchString(s.HTTPHost):
+		return errors.New("the Host header has to be the name of a site, for example www.example.com")
 	}
 	if t.Wire == "spoof" {
 		for _, a := range []string{s.SpoofEntry, s.SpoofExit} {

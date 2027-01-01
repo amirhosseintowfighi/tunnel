@@ -91,6 +91,11 @@ func TestSetAutoRefuses(t *testing.T) {
 			t.Error("accepted:", what)
 		}
 	}
+	wss := ok
+	wss.List = []string{"web-wss"}
+	if wss.SNI = ""; m.SetAuto(name, wss) == nil {
+		t.Error("web-wss was taken without a site")
+	}
 	e, _ := m.exitCfg(name)
 	if e.Auto == nil || len(e.Auto.List) != 3 {
 		t.Error("a refused setting was stored")

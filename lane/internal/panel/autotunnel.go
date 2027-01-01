@@ -235,7 +235,7 @@ func (m *Manager) autoTick(ctx context.Context, e config.Exit, c config.AutoTunn
 	}
 	note(func() { a.tries = append(a.tries, now); a.note = "trying" })
 	ch := manage.Change{Kind: "add", Secs: autoSecs, New: &manage.New{Spec: carrier.Spec{Template: t.Name, Port: port, SNI: c.SNI}}}
-	if t.Proto != "web" && t.Proto != "xray" {
+	if !carrier.NeedsSite(t.Proto, "", "") {
 		ch.New.SNI = ""
 	}
 	if i := slices.IndexFunc(st.Carriers, func(x sup.CState) bool { return x.Name == c.LastAdded }); c.LastAdded != "" && i >= 0 {

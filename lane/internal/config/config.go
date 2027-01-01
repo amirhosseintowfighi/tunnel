@@ -18,7 +18,7 @@ import (
 // Check).
 type Carrier struct {
 	Name   string `json:"name"`           // unique per exit, e.g. fastlane-dns
-	Proto  string `json:"proto"`          // fastlane | noise | sayeh | web | khaymali | golden-gre | lightway | vxlan | gre | ipsec
+	Proto  string `json:"proto"`          // fastlane | noise | sayeh | web | wss | khaymali | golden-gre | lightway | vxlan | gre | ipsec
 	Wire   string `json:"wire,omitempty"` // udp | dns | icmp (fastlane, noise, sayeh); dns | icmp (golden-gre)
 	Port   int    `json:"port,omitempty"` // udp / tcp port
 	ICMPID uint16 `json:"icmp_id,omitempty"`
@@ -62,6 +62,10 @@ type Carrier struct {
 	// CDN; without one the certificate is pinned (ServerPin).
 	Transport string `json:"transport,omitempty"`
 	CDN       string `json:"cdn,omitempty"`
+	// wss: the path only this carrier knows, and the name in the Host header if
+	// it is not the SNI.
+	Path     string `json:"path,omitempty" secret:"1"`
+	HTTPHost string `json:"http_host,omitempty"`
 	// TLSCert and TLSKey are in the invite only if the entry is the one that
 	// listens, for a transport with TLS.
 	TLSCert    string `json:"tls_cert,omitempty"`

@@ -66,4 +66,6 @@ var Catalog = []Template{
 		Desc: "IPsec in the kernel inside GRE over UDP (FOU)"},
 	{Name: "ipsec-moi", Short: "ipm", Proto: "ipsec", Wire: "moi", Port: 4500, RandomPort: true,
 		Desc: "IPsec in the kernel inside MPLS over IP (IP proto 137), where the kernel has it"},
+	{Name: "web-wss", Short: "wss", Proto: "wss", Port: 8443, Recommended: true,
+		Desc: "WebSocket in TLS 1.3, Chrome fingerprint, pinned cert, nginx decoy (TCP) - for paths where only web ports get through"},
 }

@@ -69,6 +69,9 @@ func (c Carrier) Reality() bool {
 // DomainRe is a name that can be in a certificate.
 var DomainRe = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`)
 
+// WebPathRe is a path that a carrier can have on a web server.
+var WebPathRe = regexp.MustCompile(`^(/[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}){1,4}$`)
+
 var pathRe = regexp.MustCompile(`^[a-z0-9]{8,64}$`)
 
 func (c Carrier) checkTransport() error {

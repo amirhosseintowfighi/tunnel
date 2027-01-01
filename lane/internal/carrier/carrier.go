@@ -326,6 +326,8 @@ func StartClient(parent context.Context, e config.Exit, c config.Carrier, logf L
 			}
 		case "web":
 			web.Dial(ctx, net.JoinHostPort(e.Host, fmt.Sprint(c.Port)), c.SNI, c.ServerPin, []byte(c.Secret), dev, lg)
+		case "wss":
+			wss(c).Dial(ctx, net.JoinHostPort(e.Host, fmt.Sprint(c.Port)), dev, lg)
 		case "ssh":
 			err := sshcarrier.Dial(ctx, net.JoinHostPort(e.Host, fmt.Sprint(c.Port)), e.ID.SSHKey, c.ServerPin, c.SSHPool, dev, lg)
 			if ctx.Err() == nil {
@@ -348,6 +350,10 @@ func StartClient(parent context.Context, e config.Exit, c config.Carrier, logf L
 		}
 	}()
 	return h, nil
+}
+
+func wss(c config.Carrier) web.WSS {
+	return web.WSS{SNI: c.SNI, Host: c.HTTPHost, Path: c.Path, Pin: c.ServerPin, Secret: []byte(c.Secret)}
 }
 
 func sleepCtx(ctx context.Context, d time.Duration) {
@@ -830,7 +836,7 @@ func (x *exitServer) run(ctx context.Context, sc config.ServerCarrier, lg Logf) 
 		l := link.New(link.Config{Server: true, Static: noise.DHKey{Private: priv, Public: pub}, Allow: x.allowPub, Conn: w,
 			Facades: []facade.Facade{facade.Raw{}}, Dev: dev, MaxPad: 32, MaxFrame: MTU, Logf: lg})
 		return l.RunNoClose(ctx)
-	case "web":
+	case "web", "wss":
 		cert, err := tls.X509KeyPair([]byte(sc.CertPEM), []byte(sc.KeyPEM))
 		if err != nil {
 			return err
@@ -838,6 +844,9 @@ func (x *exitServer) run(ctx context.Context, sc config.ServerCarrier, lg Logf) 
 		l, err := x.listen(ctx, sc.Port, lg)
 		if err != nil {
 			return err
+		}
+		if sc.Proto == "wss" {
+			return wss(sc.Carrier).Serve(ctx, l, cert, dev, lg)
 		}
 		return web.Serve(ctx, l, cert, []byte(sc.Secret), dev, lg)
 	case "ssh":

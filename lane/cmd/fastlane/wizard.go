@@ -297,6 +297,19 @@ func askSpec(t config.Template, host string, c config.Carrier) (s carrier.Spec) 
 	switch t.Proto {
 	case "web":
 		s.SNI = ui.Ask("SNI / site name shown to scanners", "www.example.com")
+	case "wss":
+		s.Template = t.Name
+		for range 20 { // input that has ended answers nothing for ever
+			s.SNI = strings.ToLower(ui.Ask("SNI / site name shown to scanners", "www.example.com"))
+			s.Path = ui.Ask("Path of the WebSocket (Enter = a random one)", "")
+			s.HTTPHost = strings.ToLower(ui.Ask("Name in the Host header (Enter = the same as the SNI)", ""))
+			err := carrier.CheckSpec(s)
+			if err == nil {
+				return s
+			}
+			ui.Fail("%v", err)
+		}
+		die("no usable answer for %s", t.Name)
 	case "4in6":
 		s.ExitV6 = ui.Ask("Public IPv6 of this (exit) server", "")
 	case "xray", "frp", "backhaul":
@@ -329,7 +342,7 @@ func printPorts(s *config.Server) {
 			ui.Info("  %-12s nothing here; TCP %d on the ENTRY server, which this one connects to", c.Name, c.Port)
 		case c.Wire == "icmp":
 			ui.Info("  %-12s ICMP echo (no port)", c.Name)
-		case c.Proto == "web":
+		case c.Proto == "web", c.Proto == "wss":
 			ui.Info("  %-12s TCP %d", c.Name, c.Port)
 		case c.Proto == "golden-gre":
 			ui.Info("  %-12s ICMP echo (Golden-GRE relay) + its loopback ports", c.Name)

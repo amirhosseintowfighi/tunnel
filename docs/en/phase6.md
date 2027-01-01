@@ -34,12 +34,12 @@ Phase 5 is closed: v1.4.0 is out, the signing key is the owner's (`release.pub`)
 | H16 | MikroTik | absent | — | owner decides |
 | H17 | Split and direct download configs | absent | — | owner decides |
 | H18 | An eBPF engine | absent | the only BPF is a small ICMP filter: `internal/ops/echo.go:8` | 5.2 is another thing (xfrm) |
-| H19 | frp, backhaul and xray on top of GRE | absent | GRE stands alone: `internal/carrier/kernellink.go` | — |
+| H19 | frp, backhaul and xray on top of GRE | absent; **built now** | GRE stands alone: `internal/carrier/kernellink.go` | — |
 
 ## Order
 
 1. **6.1:** H1, H2, H4, H3 and H5 (done)
-2. **6.2:** H6 (done), H7 (done), H19
+2. **6.2:** H6 (done), H7 (done), H19 (done)
 3. **6.3:** H10, H8, H9
 4. **6.4:** H11, H12, H13
 5. **6.5:** H15, and what the owner approves
@@ -243,4 +243,53 @@ Left out on purpose:
 **This is not kernel GRE.** It carries IP packets through a TUN device, in the FastLane process, over TCP. Users, ports and
 switching work as with any other tunnel. But another router or program that wants to speak GRE (protocol 47) with the exit cannot
 use it. TCP inside TCP is also slower than UDP carriers on a lossy path. There is no mode for kernel GRE inside it: nothing here
-needs one yet; H19 is about engines and GRE.
+needs one. For engines and GRE see H19 below.
+
+## H19: what was built
+
+`frp`, `backhaul` and `xray` can reach the exit through a **link** instead of straight. A link is a tunnel that carries only engines:
+
+| Link | On the wire | MTU | Needs |
+|---|---|---|---|
+| `link-gre` | GRE, IP protocol 47 | 1380 | the module `ip_gre`, public IPv4 of both servers |
+| `link-6to4` | GRE in IP protocol 41 | 1280 | `sit` and `ip6_gre` |
+| `link-4in6` | GRE over the public IPv6 | 1280 | `ip6_gre`, public IPv6 of both servers |
+| `link-wss` | like `web-wss`, TCP 8443 | 1360 | no module |
+
+- **Path:** `auto` (the default) uses the link while it works, otherwise the public address, and comes back later. `gre` is always the
+  link and `public` always the public address; no check changes these two.
+- **When it changes:** after 3 failed checks in a row, and only if the public address answers. Back after 5 good checks and at least 30
+  seconds; if the link lasted less than 10 minutes, that wait doubles each time, up to 10 minutes. It comes back sooner if the public
+  address fails. A check is 3000 bytes there and back through the link, and the engine's port answering.
+- **The engine is left alone:** it is connected to a fixed local address, and FastLane takes each connection along the right path. A
+  change closes the earlier connections and the engine connects again, which takes some seconds. Users go through the other tunnels then.
+- **Where to set it:** when the exit is set up, in the entry's panel (*Tunnels → Path*), or on the entry:
+
+```bash
+sudo fastlane carriers way frp link-gre auto
+```
+
+With `off` in place of the link the engine goes straight again. This is the entry's own choice; nothing changes on the exit.
+
+**Security.** GRE has no encryption and does not know who is on the other side. So:
+
+- Traffic of users never goes through a link directly, not even if no other tunnel works.
+- Only an engine that encrypts is accepted (Noise for `frp` and `backhaul`, Reality or TLS for `xray`). An old `frp` or `backhaul` that is
+  not sealed is refused.
+- The firewall of a link lets through only the ports of the engines and the port of the check (7777) on the exit. The entry accepts no new
+  connection from it, and nothing is forwarded from or to a link.
+- TCP segments are held to the MTU of the link, so packets are not split.
+
+Limits:
+
+- IP protocols 47 and 41 are blocked in many networks. A link does not open them: try `link-wss` or `link-4in6`, or let `auto` take the
+  public address.
+- Only engines that the entry connects, over TCP and without a CDN. Not reversed ones, `kcp`, `quic` or a CDN.
+- A link is one more layer. It makes nothing faster on a path that works; `link-wss` is TCP inside TCP, and slower.
+- `link-6to4` does not fit next to `6to4` on one exit, nor `link-4in6` next to `4in6`. `link-gre` works next to `gre`.
+- Both servers need this version. An older entry does not know links and connects the engines straight.
+
+The carriers that stand alone (`gre`, `6to4`, `4in6`, `vxlan`, `golden-gre`) did not change.
+
+Found and fixed on the way: when a path broke suddenly, the exit took the earlier connection of `backhaul` for alive for minutes and accepted
+no new one. A connection without answers is now closed after about half a minute, also without a link.

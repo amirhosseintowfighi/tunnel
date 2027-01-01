@@ -71,6 +71,8 @@ attacker who runs code of their choice inside it.
 | ipsec-udp, -esp, -fou, -moi | ESP with AES-256-GCM in the kernel, replay window of 1024 and extended sequence numbers; new keys every hour from Noise NNpsk0, also after every restart. What was recorded earlier stays unreadable if the secret leaks later | shared secret of the invite: whoever has it can pose as either side |
 | golden-gre | XChaCha20-Poly1305 | shared secret; no replay window |
 | xray, lightway, khaymali | helper program | as in that project; not examined here |
+| link-gre, link-6to4, link-4in6 | none of their own; they carry only engines that encrypt | none. Someone on the path can inject packets, but reaches only the engines' ports, which are public anyway, or break the link (then `auto` takes the public address) |
+| link-wss | as web-wss | as web-wss |
 | **vxlan, gre, 6to4, 4in6** | **none** | **none**; anyone on the path can read and inject |
 
 Carriers without encryption, raw and spoof do not start until an administrator accepted the warning on **that** server. An

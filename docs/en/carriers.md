@@ -41,6 +41,12 @@ you get a complaint, choose another carrier. Following the law and the provider'
 not a web site, on their free plan or altogether, and may close the domain or the account. Read their terms, and use a domain that
 you can afford to lose.
 
+## Links
+
+`link-gre`, `link-6to4`, `link-4in6` and `link-wss` need no approval: no user's traffic goes through them directly, only `frp`, `backhaul` and
+`xray`, which encrypt it themselves ([details](phase6.md#h19-what-was-built)). But GRE and protocol 41 are plainly visible, and some providers
+forbid or block IP tunnels. Read the AUP of both first.
+
 ## IPsec
 
 `ipsec-udp`, `ipsec-esp`, `ipsec-fou` and `ipsec-moi` are encrypted and need no approval. The kernel encrypts and forwards the

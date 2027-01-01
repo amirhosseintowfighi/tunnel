@@ -162,7 +162,7 @@ Choose **Exit server**. The wizard asks:
 | NAT | **Yes**. Lets tunnel users reach the internet through this server |
 | Outgoing interface | Detected automatically (e.g. `eth0`) |
 | Name of the first client | e.g. `iran1` |
-| Public IPv4 of the entry | Asked only if you chose `golden-gre`, `vxlan` or `gre` |
+| Public IPv4 of the entry | Asked only if you chose a tunnel that needs it, such as `golden-gre`, `vxlan`, `gre` or `link-gre` |
 | Install the service | **Yes**. FastLane then starts now and after every reboot |
 
 At the end you get:
@@ -188,7 +188,8 @@ At the end you get:
 | `lightway` | UDP 27690 |
 | `khaymali` | TCP 4443 |
 | `vxlan` | UDP 4789 |
-| `gre` | IP protocol 47 |
+| `gre`, `link-gre` | IP protocol 47 |
+| `link-wss` | TCP 8443, or the next free web port |
 | `ipsec-udp` | UDP, a random port picked by the wizard |
 | `ipsec-esp` | the same, and IP protocol 50 |
 | `ipsec-fou` | that UDP port and the one after it |
@@ -291,6 +292,7 @@ you out of SSH.
 | 24 | `ipsec-fou` | same, inside GRE over UDP (FOU) | raw UDP |
 | 25 | `ipsec-moi` | same, inside MPLS over IP, for paths that pass only unusual protocols | IP proto 137 |
 | 26 | `web-wss` | **WebSocket in TLS 1.3** that looks like Chrome, pinned certificate, for paths where IP protocols 47 and 41 are closed but a web port is open. Anyone else who connects sees an ordinary nginx. It carries packets like the other TUN carriers and is [no replacement for kernel GRE](docs/en/phase6.md#h7-what-was-built) | TCP 8443 |
+| 27–30 | `link-gre`, `link-6to4`, `link-4in6`, `link-wss` | not tunnels for users but [paths for `frp`, `backhaul` and `xray`](docs/en/phase6.md#h19-what-was-built), with an automatic way back to the public address | IP proto 47, 41, 47 over IPv6, TCP 8443 |
 
 Carriers 14–16 need the entry's public IPv4 (the exit addresses its return packets to it); the wizard asks.
 `fastlane-spoof` only works where the servers' provider lets them send packets with a forged source address, and
@@ -545,6 +547,7 @@ sudo fastlane panel-passwd && sudo systemctl restart fastlane
 | `fastlane probe [-c FILE] [-exit NAME]` | entry | the same, for exits already in the config |
 | `fastlane carriers` | both | lists the carriers, their risk, and whether they are allowed |
 | `fastlane carriers approve NAME` / `revoke NAME` | both | allows or forbids a risky carrier |
+| `fastlane carriers way ENGINE LINK [auto\|gre\|public]` | entry | sends `frp`, `backhaul` or `xray` through a link; `off` in place of the link goes straight again |
 | `fastlane carriers seal NAME` | both | adds FastLane's encryption to an `frp` or `backhaul` carrier made with v1.2.0 or older |
 | `fastlane invite NAME [-c FILE]` | exit | creates another client and prints its invite (reloads the service) |
 | `fastlane invite list [-json]` / `show NAME` | exit | the clients; prints an invite again |

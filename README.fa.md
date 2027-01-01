@@ -168,7 +168,7 @@ sudo fastlane
 | NAT | **بله**. کاربرهای تانل از طریق این سرور به اینترنت وصل می‌شوند |
 | Outgoing interface | خودکار تشخیص داده می‌شود (مثلاً `eth0`) |
 | نام اولین کلاینت | مثلاً `iran1` |
-| IPv4 عمومی سرور ایران | فقط اگر `golden-gre`، `vxlan` یا `gre` را انتخاب کرده باشید |
+| IPv4 عمومی سرور ایران | فقط اگر تانلی مثل `golden-gre`، `vxlan`، `gre` یا `link-gre` را انتخاب کرده باشید |
 | نصب سرویس | **بله**. FastLane الان و بعد از هر ری‌استارت اجرا می‌شود |
 
 در پایان دو چیز می‌گیرید:
@@ -195,7 +195,8 @@ sudo fastlane
 | `lightway` | UDP 27690 |
 | `khaymali` | TCP 4443 |
 | `vxlan` | UDP 4789 |
-| `gre` | پروتکل IP شماره‌ی ۴۷ |
+| `gre`، `link-gre` | پروتکل IP شماره‌ی ۴۷ |
+| `link-wss` | TCP 8443 یا پورت وب آزاد بعدی |
 | `ipsec-udp` | UDP، یک پورت تصادفی که ویزارد انتخاب می‌کند |
 | `ipsec-esp` | همان، به‌علاوه‌ی پروتکل IP شماره‌ی ۵۰ |
 | `ipsec-fou` | همان پورت UDP و پورت بعدی‌اش |
@@ -301,6 +302,7 @@ FastLane عمداً گزینه‌ی «همه‌ی ترافیک این سرور �
 | ۲۴ | `ipsec-fou` | همان، داخل GRE روی UDP ‏(FOU) | UDP خام |
 | ۲۵ | `ipsec-moi` | همان، داخل MPLS روی IP، برای مسیرهایی که فقط پروتکل‌های نامعمول را عبور می‌دهند | پروتکل ۱۳۷ |
 | ۲۶ | `web-wss` | **WebSocket داخل TLS 1.3** شبیه کروم با گواهی pin شده؛ برای مسیری که پروتکل ۴۷ و ۴۱ بسته است ولی یک پورت وب باز است. هر کس دیگری وصل شود یک nginx معمولی می‌بیند. مثل بقیه‌ی حامل‌های TUN بسته حمل می‌کند و [جای GRE کرنل را نمی‌گیرد](docs/phase6.md#h7-چه-ساخته-شد) | TCP 8443 |
+| ۲۷ تا ۳۰ | `link-gre`، `link-6to4`، `link-4in6`، `link-wss` | تانل کاربران نیستند؛ [مسیری برای `frp`، `backhaul` و `xray`](docs/phase6.md#h19-چه-ساخته-شد) با برگشت خودکار به آدرس عمومی | پروتکل ۴۷، ۴۱، ۴۷ روی IPv6،‏ TCP 8443 |
 
 حامل‌های ۱۴ تا ۱۶ به IPv4 عمومی سرور ایران نیاز دارند (سرور خارج بسته‌های برگشتی را به آن می‌فرستد)؛ ویزارد می‌پرسد.
 `fastlane-spoof` فقط جایی کار می‌کند که دیتاسنتر اجازه‌ی فرستادن بسته با مبدأ جعلی بدهد، و `6to4`/`4in6` به ماژول‌های
@@ -552,6 +554,7 @@ sudo fastlane panel-passwd && sudo systemctl restart fastlane
 | `fastlane probe [-c FILE] [-exit NAME]` | ایران | همان تست، برای exit هایی که در تنظیمات هستند |
 | `fastlane carriers` | هر دو | فهرست حامل‌ها، خطرشان و اینکه مجازند یا نه |
 | `fastlane carriers approve NAME` / `revoke NAME` | هر دو | مجاز یا ممنوع کردن یک حامل پرریسک |
+| `fastlane carriers way ENGINE LINK [auto\|gre\|public]` | ورودی | بردن `frp`، `backhaul` یا `xray` از داخل یک لینک؛ با `off` دوباره مستقیم |
 | `fastlane carriers seal NAME` | هر دو | افزودن رمزنگاری FastLane به حامل `frp` یا `backhaul` که با v1.2.0 یا قدیمی‌تر ساخته شده |
 | `fastlane invite NAME [-c FILE]` | خارج | ساخت یک کلاینت دیگر و چاپ invite آن (سرویس را reload می‌کند) |
 | `fastlane invite list [-json]` / `show NAME` | خارج | فهرست کلاینت‌ها؛ چاپ دوباره‌ی یک invite |

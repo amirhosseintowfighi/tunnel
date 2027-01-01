@@ -17,6 +17,10 @@ Update the exits first; an entry tells you when an exit is too old for this.
 - **New tunnel `web-wss`**: WebSocket in TLS 1.3 on TCP 8443, for paths where only web ports get through. Chrome's fingerprint, a
   pinned certificate, a path and Host of your choice; strangers see an ordinary nginx. Recommended in setup, also in the panel.
   Both servers need this version: an older entry only says that it does not know the tunnel and uses the others.
+- **Links: `frp`, `backhaul` and `xray` through GRE.** `link-gre`, `link-6to4`, `link-4in6` and `link-wss` carry these engines instead of a
+  straight connection. The automatic path leaves a link that fails and comes back later; or fix it to the link or the public address. Set it
+  in setup, in the panel (*Tunnels → Path*) or with `fastlane carriers way`. The engines keep their own encryption, and nothing else can
+  use a link. Both servers need this version.
 - **More transports for `frp`, `backhaul` and `xray`**: multiplexed TCP, KCP, QUIC, WebSocket, WebSocket or gRPC or XHTTP in TLS,
   Reality with XHTTP or gRPC. Setup and the panel ask *How it travels*; the default stays. FastLane makes and pins the
   certificates. `xray` can go through a CDN with a domain of yours. Both servers need this version.
@@ -33,6 +37,7 @@ Update the exits first; an entry tells you when an exit is too old for this.
   servers need this version. Services on the exit now see the entry as `10.77.N.225` to `.253` instead of the tunnel's own address, and
   forwarded ports reach them at `10.77.N.254`: one that listens on, or allows, only a single tunnel address has to be changed. Not
   for clients' IPv6, ports that show the client's IP, protocols without ports, and `lightway`.
+- After a sudden break of the path `backhaul` could stay down for minutes: the exit held on to the dead connection. Now half a minute at most.
 - `backhaul` no longer holds small packets back for 40 ms, which made it slow at times.
 
 ### Security

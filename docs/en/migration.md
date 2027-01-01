@@ -98,4 +98,4 @@ sudo systemctl restart fastlane
 ```
 
 A new invite with `backhaul` does not work for that carrier on an entry with v1.4.0; the others do. Reversed carriers and
-the new transports need this version on both servers. Before you go back to v1.4.0, remove them: that version does not know them.
+the new transports need this version on both servers, and so do links. Before you go back to v1.4.0, remove them: that version does not know them.

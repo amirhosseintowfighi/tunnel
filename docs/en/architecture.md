@@ -45,6 +45,13 @@ show the client's own IP, protocols without ports, and `lightway`.
 | `bench`, `health` | history and comparison of the measurements; the list of checks and allowed repairs |
 | `ops`, `sysinfo`, `speed`, `metrics` | the system, speed tests, history |
 
+## Engines over links
+
+An engine (`frp`, `backhaul`, `xray`) connects to `127.77.N.x:29502`. A relay in FastLane (`carrier/way.go`) takes each connection either out
+of the link's own address or to the exit's public address, so the engine's configuration stays the same whatever the path. Without the link that
+address is not there and the connection fails; it never takes another way silently. The firewall of a link (`carrier/linkguard.go`) is an nft
+table of its own that comes and goes with it. `sup` never chooses a link for the users' traffic.
+
 ## Choosing a carrier
 
 - **Alive:** a small TCP connection inside every carrier each 10 seconds. Two failures mean down, and the traffic moves at once.

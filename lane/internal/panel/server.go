@@ -46,6 +46,7 @@ type Server struct {
 	bot      *tgBot
 	remotes  remotes
 	fleet    fleetState
+	nodes    nodeState
 	health   healthState
 	latest   latest
 	inner    func(http.ResponseWriter, *http.Request, who) // the API as an account, after sign-in
@@ -161,7 +162,7 @@ func (s *Server) tokenScope(r *http.Request) (string, string, bool) {
 // tokenAllowed: what a token with scope may do. No token reaches the
 // panel's own settings, backups, tokens, notifications or updates.
 func tokenAllowed(scope, method, path string) bool {
-	for _, p := range []string{"/api/settings", "/api/backup", "/api/tokens", "/api/telegram", "/api/update", "/api/system", "/api/logout", "/api/users", "/api/me", "/api/audit", "/api/servers", "/api/fleet", "/api/term", "/api/health", "/api/alerts"} {
+	for _, p := range []string{"/api/settings", "/api/backup", "/api/tokens", "/api/telegram", "/api/update", "/api/system", "/api/logout", "/api/users", "/api/me", "/api/audit", "/api/servers", "/api/fleet", "/api/nodes", "/api/term", "/api/health", "/api/alerts"} {
 		if strings.HasPrefix(path, p) {
 			return false
 		}
@@ -265,6 +266,10 @@ func (s *Server) newHandler() http.Handler {
 
 	// the panel may live under a secret path
 	h := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.center().Mine(r.TLS) { // one of our servers, not a browser
+			s.center().ServeHTTP(w, r)
+			return
+		}
 		if s.fleet.serveBlob(w, r) {
 			return
 		}
@@ -478,6 +483,8 @@ func (s *Server) Serve(ctx context.Context) error {
 	p := s.panelCfg()
 	srv := &http.Server{Addr: p.Listen, Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	s.startBot()
+	go s.nodeLoop(ctx)
+	go s.nodeListen(ctx)
 	go func() { <-ctx.Done(); srv.Close() }()
 	if p.CertPEM != "" {
 		cert, err := tls.X509KeyPair([]byte(p.CertPEM), []byte(p.KeyPEM))
@@ -493,6 +500,7 @@ func (s *Server) Serve(ctx context.Context) error {
 			tc.GetCertificate = s.acmeCerts(ctx, p, &cert)
 		}
 		tc.GetCertificate = s.fleet.certFor(tc.GetCertificate)
+		tc.GetConfigForClient = s.center().TLS
 		srv.TLSConfig = tc
 		err = srv.Serve(newSniffListener(l, tc))
 		if errors.Is(err, http.ErrServerClosed) {

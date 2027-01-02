@@ -330,11 +330,12 @@ type Panel struct {
 	Backup      *Backup  `json:"backup,omitempty"`
 	// Domain gets a Let's Encrypt certificate (HTTP-01 on port 80); the
 	// self-signed one still answers for the IP address.
-	Domain    string   `json:"domain,omitempty"`
-	ACMEEmail string   `json:"acme_email,omitempty"`
-	Remotes   []Remote `json:"remotes,omitempty"`  // other FastLane panels to watch
-	Fleet     *Fleet   `json:"fleet,omitempty"`    // servers this panel works on over SSH
-	Terminal  bool     `json:"terminal,omitempty"` // up to v1.2.0: web shell; ignored since (see: fastlane terminal)
+	Domain    string      `json:"domain,omitempty"`
+	ACMEEmail string      `json:"acme_email,omitempty"`
+	Remotes   []Remote    `json:"remotes,omitempty"`  // other FastLane panels to watch
+	Fleet     *Fleet      `json:"fleet,omitempty"`    // servers this panel works on over SSH
+	Nodes     *NodeCenter `json:"nodes,omitempty"`    // servers that connect to this panel
+	Terminal  bool        `json:"terminal,omitempty"` // up to v1.2.0: web shell; ignored since (see: fastlane terminal)
 }
 
 // User is an extra panel account. A viewer can look but not change anything.

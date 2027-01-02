@@ -287,10 +287,15 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--focus);outline-o
 .srvcard{grid-template-columns:minmax(0,1fr) auto}
 .srvcard .wide{grid-column:1/-1;margin:8px 0 0}
 .fltask{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px}.fltask .msg{flex-basis:100%;margin:0}
-.flhead{margin:28px 0 20px;padding:18px 26px;display:flex;align-items:center;gap:14px 20px;flex-wrap:wrap}.flhead:first-child{margin-top:0}.flhead h2{margin:0;font-size:21px;font-weight:600}.flhead p{margin:2px 0 0;max-width:62ch}.flhead .acts{margin-inline-start:auto}
+.flhead{margin:28px 0 20px;padding:18px 26px;display:flex;align-items:center;gap:14px 20px;flex-wrap:wrap}.flhead:first-child{margin-top:0}.flhead h2{margin:0;font-size:21px;font-weight:600}.flhead p{margin:2px 0 0;max-width:62ch}.flhead .acts{margin-inline-start:auto}.flhead .acts,.form .acts{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .srvcard .kv{grid-column:1/-1;margin:14px 0 0;padding-top:16px;border-top:1px solid var(--line);display:flex;flex-wrap:wrap;gap:8px 34px}
 .srvcard .kv div{display:flex;gap:10px}
 .srvcard .kv dd{text-align:start}
+.ndbulk{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 20px;padding:12px 26px}.ndbulk .sp{flex:1}
+.ndh{margin:30px 0 14px;font-size:19px;font-weight:600}
+.ndjobs{gap:10px}.ndjob{padding:16px 26px}.ndjh{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px}.ndjh .sp{flex:1}.ndjh time{font-size:13.5px;color:var(--faint)}
+.ndjob ol{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:6px}.ndjob li{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px}.ndjob small{flex-basis:100%;color:var(--mute);overflow-wrap:anywhere}.ndjob .msg{margin:10px 0 0;overflow-wrap:anywhere}
+.ndlog{max-height:none}.modal .secret code{flex:1;word-break:break-all;max-height:130px;overflow:auto}
 /* choices inside forms */
 .carriers{display:flex;flex-wrap:wrap;gap:8px}
 .chip{display:inline-flex;align-items:center;gap:8px;height:38px;padding:0 13px;border-radius:11px;background:var(--fill)}

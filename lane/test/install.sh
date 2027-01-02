@@ -178,6 +178,39 @@ fi
 fastlane update -y -file "$T/bad/$B" > "$T/out" 2>&1; [ $? = 1 ] && grep -q "is back in place" "$T/out"; ok $? "$(tail -1 "$T/out")"
 stable "$V"; ok $? "$V runs"
 
+if [ -x "$T/testkey" ]; then
+echo "### a panel elsewhere updates this server, without SSH"
+N=v9.9.8; B="fastlane-$N-linux-$A.tar.gz"; R="$T/center/releases/$N"; mkdir -p "$T/good" "$R"; chmod -R 700 "$T/center"
+CGO_ENABLED=0 go build -buildvcs=false -trimpath -overlay "$T/overlay" -ldflags "-s -w -X main.version=$N" -o "$T/good/fastlane" ./cmd/fastlane; ok $? "a newer release"
+tar -C "$T/good" -czf "$R/$B" fastlane; cp install.sh "$R/"; (cd "$R" && sha256sum "$B" install.sh > SHA256SUMS)
+openssl dgst -sha256 -sign "$T/key" "$R/SHA256SUMS" | openssl base64 -A > "$R/SHA256SUMS.sig"
+ip netns add flcenter; ip link add flc0 type veth peer name flc1 netns flcenter; ip addr add 10.98.7.1/24 dev flc0; ip link set flc0 up
+ip -n flcenter addr add 10.98.7.2/24 dev flc1; ip -n flcenter link set flc1 up; ip -n flcenter link set lo up
+echo '{"role":"entry","client":{"exits":[]}}' > "$T/center.json"; printf '0.0.0.0:2266\npanel-pass-1\n' | "$T/good/fastlane" panel-passwd -c "$T/center.json" > /dev/null 2>&1
+# the same program as its own process, with its own files; it has the release already, and the server cannot get it from GitHub
+ip netns exec flcenter unshare -m bash -c "mount --make-rprivate /; mount --bind '$T/center' /var/lib/fastlane; mkdir -p /run/fastlane; mount -t tmpfs t /run/fastlane; exec '$T/good/fastlane' run -c '$T/center.json'" > "$T/center.log" 2>&1 & CENTER=$!
+sleep 3; U=https://10.98.7.2:2266/api; api -d '{"user":"admin","pass":"panel-pass-1"}' $U/login > /dev/null
+api -d '{"addrs":["10.98.7.2:2266"]}' $U/nodes/center > /dev/null
+api -d '{"name":"here"}' $U/nodes/token | python3 -c 'import json,sys;print(json.load(sys.stdin)["token"])' | fastlane node join -allow update,backup -y > "$T/out" 2>&1; ok $? "joined: $(tail -1 "$T/out")"
+here(){ api $U/nodes | python3 -c "import json,sys;d=json.load(sys.stdin);n=d['nodes'][0]['live'];h=n['hello'];print($1)"; }
+up(){ for _ in $(seq 40); do [ "$(here "n['online'] and h['version']==h['status']['version']=='$1' and h['status']['service']")" = active ] && return; sleep 1; done; here "n"; return 1; }
+up "$V"; ok $? "the panel sees it, with its service"
+api -d '{"lines":20}' $U/nodes/here/logs | grep -q fastlane; ok $? "and its log"
+njob(){ api -d "$1" $U/nodes/jobs > "$T/job"; for _ in $(seq 240); do [ "$(here "d['jobs'][0]['state']")" = running ] || break; sleep 1; done; here "d['jobs'][0]['state']+' '+d['jobs'][0].get('error','')"; }
+is "$(njob "{\"kind\":\"update\",\"nodes\":[\"here\"],\"version\":\"$N\"}")" "done " "updated from the panel"
+stable "$N"; ok $? "$N runs"; up "$N"; ok $? "the agent runs the new version too"
+is "$(njob '{"kind":"rollback","nodes":["here"]}')" "done " "and back"
+stable "$V"; ok $? "$V runs"; up "$V"; ok $? "the agent too"
+# one that does not run
+R="$T/center/releases/v9.9.9"; mkdir -p "$R"; cp "$T/bad/fastlane-v9.9.9-linux-$A.tar.gz" install.sh "$R/"; (cd "$R" && sha256sum ./*.tar.gz install.sh | sed 's# \./# #' > SHA256SUMS); openssl dgst -sha256 -sign "$T/key" "$R/SHA256SUMS" | openssl base64 -A > "$R/SHA256SUMS.sig"
+r=$(njob '{"kind":"update","nodes":["here"],"version":"v9.9.9"}'); [[ $r == failed*"back in place"* ]]; ok $? "a broken release: $r"
+stable "$V"; ok $? "$V runs"; up "$V"; ok $? "and the panel still has it"
+is "$(api -d '{}' $U/nodes/here/remove)" '{"ok":true}' "removed"; sleep 3
+[ ! -e /etc/fastlane/node.json ] && ! systemctl is-active -q fastlane-node && running "$V"; ok $? "the agent is gone, the tunnels are not"
+kill $CENTER; wait $CENTER 2>/dev/null; ip link del flc0; ip netns del flcenter
+grep -E "panic|DATA RACE" "$T/center.log"
+fi
+
 echo "### back to v1.2.0, which cannot read separate secrets"
 head -c 100000 "$T/old/fastlane" > /usr/local/bin/fastlane.prev; chmod 755 /usr/local/bin/fastlane.prev; p=$(systemctl show -p MainPID --value fastlane)
 fastlane update -rollback > "$T/out" 2>&1; [ $? = 1 ] && [ "$p" = "$(systemctl show -p MainPID --value fastlane)" ] && running "$V"; ok $? "a kept version that is cut off is refused, the service goes on: $(tail -1 "$T/out")"

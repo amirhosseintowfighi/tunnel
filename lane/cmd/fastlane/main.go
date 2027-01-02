@@ -51,6 +51,7 @@ func usage() {
   fastlane dns [-n 10]                  (entry) the records of the DNS failover, their targets and what changed
   fastlane real-ip [on|off] [-c config]   (exit) let the services here see the clients' own addresses (default: off)
   fastlane manage [on|off] [-c config]    (exit) let the entry's panel change the tunnels of this exit (default: off)
+  fastlane node join|status|allow|move|leave   let another panel look after this server; it connects there by itself, no SSH
   fastlane addon list|fetch|install FILE   programs of the xray, frp and backhaul carriers
   fastlane restore-config [-c config]   go back to the config that setup replaced
   fastlane spoof-scan send|recv ...     find source addresses the path lets through (for the spoof carrier)
@@ -103,6 +104,8 @@ func main() {
 		cmdRealIP(args)
 	case "manage":
 		cmdManage(args)
+	case "node":
+		cmdNode(args)
 	case "carriers":
 		cmdCarriers(args)
 	case "dns":

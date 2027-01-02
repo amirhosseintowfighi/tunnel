@@ -556,13 +556,9 @@ func (s *Server) fleetInstall(ctx context.Context, r fleet.Runner, t *FleetTask,
 	return fleet.Install(ctx, r, step("install"), rel)
 }
 
-func (s *Server) fleetHand(ctx context.Context, r fleet.Runner, t *FleetTask, step func(string) func(string), rel fleet.Release) error {
-	say := step("panel_download")
-	say("the server cannot get the release; the panel gets it\n")
-	arch, err := fleet.Arch(ctx, r)
-	if err != nil {
-		return err
-	}
+// releaseFiles downloads a release to this server, for others that cannot, and
+// checks it. What is here already is not downloaded again.
+func (s *Server) releaseFiles(ctx context.Context, version, arch string) (dir string, names []string, err error) {
 	mirror := s.fleet.mirror
 	if mirror == nil {
 		c := &http.Client{Timeout: 50 * time.Minute, CheckRedirect: safehttp.Redirects(5)}
@@ -571,17 +567,30 @@ func (s *Server) fleetHand(ctx context.Context, r fleet.Runner, t *FleetTask, st
 		}
 	}
 	all := filepath.Join(s.M.dataDir, "releases")
-	dir := filepath.Join(all, rel.Version)
-	names, err := mirror(ctx, rel.Version, arch, dir)
-	if err != nil {
-		return err
+	dir = filepath.Join(all, version)
+	if names, err = mirror(ctx, version, arch, dir); err != nil {
+		return "", nil, err
 	}
 	if old, err := os.ReadDir(all); err == nil { // only this version is kept
 		for _, o := range old {
-			if o.Name() != rel.Version && fleet.ValidVersion(o.Name()) {
+			if o.Name() != version && fleet.ValidVersion(o.Name()) {
 				os.RemoveAll(filepath.Join(all, o.Name()))
 			}
 		}
+	}
+	return dir, names, nil
+}
+
+func (s *Server) fleetHand(ctx context.Context, r fleet.Runner, t *FleetTask, step func(string) func(string), rel fleet.Release) error {
+	say := step("panel_download")
+	say("the server cannot get the release; the panel gets it\n")
+	arch, err := fleet.Arch(ctx, r)
+	if err != nil {
+		return err
+	}
+	dir, names, err := s.releaseFiles(ctx, rel.Version, arch)
+	if err != nil {
+		return err
 	}
 	send := func(name string, seen func(done, size int64)) error {
 		f, err := os.Open(filepath.Join(dir, name))

@@ -185,6 +185,7 @@ func (s *Server) adminAlerts(add func(kind, level, page, text, fa string), now t
 		}
 	}
 	s.remotes.mu.Unlock()
+	s.nodeAlerts(add, now)
 	for _, v := range s.fleetViews() {
 		if v.Error != "" && !v.OK {
 			add("server", "bad", "servers", "Server "+v.Name+" (SSH): "+v.Error, "سرور "+v.Name+" (SSH): "+v.Error)
@@ -200,6 +201,32 @@ func (s *Server) adminAlerts(add func(kind, level, page, text, fa string), now t
 				add("update", "info", "servers", "Server "+v.Name+" has the older "+st.Version, "سرور "+v.Name+" نسخه‌ی قدیمی‌تر "+st.Version+" را دارد")
 			}
 		}
+	}
+}
+
+// nodeAlerts are those about the servers that connect by themselves.
+func (s *Server) nodeAlerts(add func(kind, level, page, text, fa string), now time.Time) {
+	n := s.panelCfg().Nodes
+	if n == nil {
+		return
+	}
+	for _, x := range n.List {
+		l := s.center().State(x.Name)
+		if x.Pin == "" {
+			continue
+		}
+		st := l.Hello.Status
+		switch {
+		case !l.Online && s.M.start.Add(2*time.Minute).Before(now):
+			add("server", "bad", "servers", "Server "+x.Name+" is not connected to this panel", "سرور "+x.Name+" به این پنل وصل نیست")
+		case l.Online && st.Role != "" && st.Service != "active":
+			add("server", "bad", "servers", "Server "+x.Name+": the FastLane service is "+st.Service, "سرور "+x.Name+": سرویس FastLane فعال نیست ("+st.Service+")")
+		case l.Online && newer(s.Version, l.Hello.Version):
+			add("update", "info", "servers", "Server "+x.Name+" has the older "+l.Hello.Version, "سرور "+x.Name+" نسخه‌ی قدیمی‌تر "+l.Hello.Version+" را دارد")
+		}
+	}
+	if l := s.nodes.jobs.List(); len(l) > 0 && l[0].State == "failed" && now.Unix()-l[0].Ended < 24*3600 {
+		add("server", "warn", "servers", "The last job on the servers ("+l[0].Kind+") failed: "+l[0].Error, "آخرین کار روی سرورها ("+l[0].Kind+") شکست خورد: "+l[0].Error)
 	}
 }
 

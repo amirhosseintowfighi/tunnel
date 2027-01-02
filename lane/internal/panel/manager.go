@@ -319,6 +319,11 @@ func clonePanel(p config.Panel) config.Panel {
 		f.Hosts = slices.Clone(f.Hosts)
 		p.Fleet = &f
 	}
+	if p.Nodes != nil {
+		n := *p.Nodes
+		n.Addrs, n.List = slices.Clone(n.Addrs), slices.Clone(n.List)
+		p.Nodes = &n
+	}
 	if p.Webhook != nil {
 		w := *p.Webhook
 		p.Webhook = &w

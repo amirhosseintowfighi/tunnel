@@ -2,6 +2,7 @@ package config
 
 import (
 	"io"
+	"regexp"
 	"strings"
 	"sync"
 )
@@ -39,8 +40,14 @@ func learn(f *File) {
 	known.r = strings.NewReplacer(pairs...)
 }
 
+// Invites and tokens of servers are secrets that no configuration has.
+var tokens = regexp.MustCompile(`\b(FLN?[0-9]:)[A-Za-z0-9_+/=-]{20,}`)
+
 // Redact blanks out the secrets in s.
 func Redact(s string) string {
+	if strings.Contains(s, "FL") {
+		s = tokens.ReplaceAllString(s, "$1***")
+	}
 	known.RLock()
 	defer known.RUnlock()
 	if known.r == nil {

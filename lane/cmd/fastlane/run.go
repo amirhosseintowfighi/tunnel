@@ -291,6 +291,11 @@ func runEntry(ctx context.Context, path string, f *config.File, secureAfter, wd 
 	go secureLater(ctx, secureAfter, f, m.Secure)
 	m.Start(ctx)
 	go watchdog(ctx, wd, m.Stuck)
+	go func() {
+		if err := m.ServeNode(ctx, nodeSock); err != nil {
+			logf("the agent of this server cannot reach the service: %v", err)
+		}
+	}()
 	if p := f.Client.Panel; p != nil && p.Listen != "" {
 		ps := &panel.Server{M: m, Logs: ring, Cfg: *p, Version: version}
 		go func() {

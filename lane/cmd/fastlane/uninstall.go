@@ -58,6 +58,9 @@ func uninstall(cfgPath string, yes, keepCfg bool) {
 	if present(unitPath) {
 		ui.Info("service      fastlane.service (stopped and disabled)")
 	}
+	if present(nodeUnitPath) {
+		ui.Info("service      fastlane-node.service (this server leaves its panel)")
+	}
 	for _, p := range append([]string{exe}, installedPaths...) {
 		if p != "" && present(p) {
 			ui.Info("files        %s", p)
@@ -88,6 +91,9 @@ func uninstall(cfgPath string, yes, keepCfg bool) {
 			die("%v\nnothing was removed", err)
 		}
 		ui.OK("service stopped and removed")
+	}
+	if err := dropNode(); err != nil {
+		ui.Warn("the agent: %v", err)
 	}
 	// a FastLane started by hand (fastlane run) instead of the service
 	if out, err := exec.Command("pgrep", "-x", "fastlane").Output(); err == nil {

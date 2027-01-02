@@ -67,6 +67,12 @@ func AssetFor(version, arch string) string {
 // Mirror downloads what another server needs to install version, checks it and
 // puts it in dir. What is there and right is not downloaded again.
 func Mirror(ctx context.Context, c *http.Client, version, arch, dir string) ([]string, error) {
+	return MirrorFrom(ctx, c, Base, version, arch, dir)
+}
+
+// MirrorFrom is the same from another place than GitHub. It need not be trusted:
+// the signature decides.
+func MirrorFrom(ctx context.Context, c *http.Client, base, version, arch, dir string) ([]string, error) {
 	if !Signed() {
 		return nil, errors.New("this build knows no release key")
 	}
@@ -76,7 +82,7 @@ func Mirror(ctx context.Context, c *http.Client, version, arch, dir string) ([]s
 	}
 	have := func(n string) []byte { b, _ := os.ReadFile(filepath.Join(dir, n)); return b }
 	fetch := func(n string, max int64, ok func([]byte) error) ([]byte, error) {
-		b, err := get(ctx, c, Base+"/"+version+"/"+n, max)
+		b, err := get(ctx, c, base+"/"+version+"/"+n, max)
 		if err == nil {
 			err = ok(b)
 		}

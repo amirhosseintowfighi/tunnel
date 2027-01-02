@@ -448,6 +448,11 @@ From v1.1.0 the panel is new: Persian and English, dark and light, and it works 
     on the panel's port, or else in pieces over SSH. Whichever way it came, the server checks signature and checksum.
   * This key is root on those servers: keep the panel behind a strong password and two-step sign-in. An invite is still
     made on the server (`sudo fastlane setup`).
+* **Managed without SSH** (on the Servers page, next version): the server connects to the panel by itself, also from behind NAT. Make a
+  token in the panel and run `sudo fastlane node join` on the server; there you decide what the panel may do. Then: updates of
+  several servers one by one, with a way back; restart, repair, log, check, backup and restore; a tunnel between two servers in one step.
+  * The panel can only ask for these operations. It cannot run commands, and it holds no password of the server.
+  * If the panel is lost, the tunnels go on, and another panel can take its place. Details: [docs/en/phase6.md](docs/en/phase6.md#h8-what-was-built).
 * **Commands:** the useful shell commands, ready to copy.
 * **Settings:**
   * tunnel selection: speed tests on/off, daily budget, intervals, switch threshold, strategy;

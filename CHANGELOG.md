@@ -29,6 +29,9 @@ Update the exits first; an entry tells you when an exit is too old for this.
   history; `fastlane dns`. When the API is blocked, requests go through the exit (which has to be new too), and another FastLane server can
   change the record after a signed message, with its own account. An old `dns` setting goes on working; what you save in the panel
   replaces it, and v1.4.0 does not know the new one.
+- **Servers without SSH**: a server joins the panel with a one-time token (`sudo fastlane node join`) and connects by itself, also from behind NAT.
+  You decide on the server what the panel may do: updates, backups, tunnels. Updates of several servers go one by one and go back if one fails.
+  The panel can make a tunnel between two servers, and can be replaced by another one if it is lost. Management over SSH stays.
 - **Only from these networks**: a port can be limited to chosen networks.
 
 - **VPN with L2TP/IPsec, GRE, ESP, AH, ping** and a few other protocols without ports can be forwarded, only from networks that

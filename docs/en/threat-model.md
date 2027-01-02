@@ -100,6 +100,18 @@ terms (AUP) of your provider.
 - `POST /hook/dns` of the panel needs no login but a signature with a key of its own. With a stolen key one can only move the records of
   that sender between the addresses that are written down there. Wrong signatures count towards the lock of the login.
 
+## Servers that connect to the panel
+
+- Both sides are checked by pinned keys in TLS 1.3, without a public authority. The certificate for servers is shown only under a random name that the
+  token holds, so a scanner does not see that a panel looks after servers. Requests without a known key get no answer but a refusal.
+- A token is a secret for an hour: whoever uses it first joins in place of your server. The name then shows as joined and your own join fails; revoke it and make a new token.
+  Wrong tokens count towards a lock per address.
+- The panel sends names of operations with checked fields, never commands. The server checks fields, permission, age and id again. A panel
+  that is broken into can do what you allowed and nothing else, but with `backup` or `tunnels` that is enough to read or redirect traffic.
+- The agent runs as root, because it installs releases and restarts services. Releases need the owner's signature, whoever passes them on.
+- A server can only speak for itself. What it says (log, names, errors) is shown as text, with limits for size and rate.
+- The key of the center is encrypted in `config.secrets.json`. With it, and with the address, somebody can take the panel's place. Keep an exported file and its password apart.
+
 ## Invites are untrusted input
 
 An invite comes from someone else, and its values reach config files, arguments of programs and scripts. Up to v1.2.0 they were

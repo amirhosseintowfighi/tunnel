@@ -23,7 +23,7 @@ Phase 5 is closed: v1.4.0 is out, the signing key is the owner's (`release.pub`)
 | H5 | Reverse direction (the exit connects) | absent; **built now** | the entry always connects: `internal/carrier/pipe.go:159-275` | — |
 | H6 | More transports for frp, backhaul and xray | partial; **built now** | one each: `internal/carrier/pipe.go:168-276`, `internal/xray/xray.go:81` | — |
 | H7 | A carrier of WebSocket over TLS | absent; **built now** | there was `web-tls` (`internal/web/web.go`); WebSocket served only the terminal | — |
-| H8 | An agent on the server, without SSH | partial | `internal/fleet/tasks.go`, `internal/panel/remotes.go` | extends 5.1 |
+| H8 | An agent on the server, without SSH | partial; **finished now** | `internal/fleet/tasks.go`, `internal/panel/remotes.go` | extends 5.1 |
 | H9 | Several entries with one leader | absent | — | — |
 | H10 | DNS failover with several providers | partial; **finished now** | Cloudflare and one record only: `internal/dnsfo/dnsfo.go:40` | — |
 | H11 | Abuse guard for the whole server | partial | limits per plan, none for the server | — |
@@ -40,7 +40,7 @@ Phase 5 is closed: v1.4.0 is out, the signing key is the owner's (`release.pub`)
 
 1. **6.1:** H1, H2, H4, H3 and H5 (done)
 2. **6.2:** H6 (done), H7 (done), H19 (done)
-3. **6.3:** H10 (done), H8, H9
+3. **6.3:** H10 (done), H8 (done), H9
 4. **6.4:** H11, H12, H13
 5. **6.5:** H15, and what the owner approves
 
@@ -338,3 +338,51 @@ Limits:
 - Health is what this server sees, not what the user sees.
 - Two servers must not change one record independently. Let one decide and the other act only when asked.
 - The way through the tunnel needs an exit that is up to date.
+
+## H8: what was built
+
+A second way to look after servers, next to SSH: the server connects to the panel by itself. Nothing has to be open on it, it may be behind
+NAT, and the panel holds no login of it. SSH management of phase 5.1 stays as it is.
+
+**Add a server.** *Servers → Add without SSH* asks for a name and for what the panel may do, and shows a token once. On the server:
+
+```bash
+sudo fastlane node join
+```
+
+It asks for the token, shows what the panel wants, and you decide. This starts `fastlane-node.service`, apart from the tunnels.
+
+| Command on the server | What it does |
+|---|---|
+| `fastlane node status` | which panel, what it may do, does it answer |
+| `fastlane node allow update,backup` | change that; also `tunnels`, `move`, `all`, `none` |
+| `fastlane node move HOST:PORT` | the same panel has another address now |
+| `fastlane node leave` | belong to no panel any more |
+
+**What the panel can do:** state, log and doctor always. With your permission: update, go back, restart, repair, tune the network (`update`);
+backup and restore (`backup`); make and remove tunnels, path test (`tunnels`); hand over to another panel (`move`). The server checks the
+permission itself. There is no operation that runs a command or a script.
+
+- **Identity.** The token works once, for an hour, and only its hash is stored. Both sides then know each other by pinned keys in
+  TLS 1.3. *Change the key* makes a new one; *Revoke* cuts the server off at once.
+- **Once only.** Every command has an id that the server remembers, also after a restart. A repeated one is not done again, and
+  one that is too late is not started.
+- **Update of several servers** goes one by one. The next starts when the one before is back with the new version and its service runs. If one
+  fails, those updated before it go back too, unless you choose to keep them. Each server checks the signature itself. If it cannot reach
+  GitHub, the panel passes the release on.
+- **Tunnel between two servers.** The panel has an invite made on one and added on the other, and waits until the tunnel is up. If it does not come
+  up within two minutes, both are as they were. An empty server becomes an exit first, with the recommended carriers.
+- **If the panel is lost**, tunnels go on and the agents keep trying. A panel restored from its backup is the same to its servers.
+  Or save the *Key of the center* (encrypted with a password) and load it into any other panel; if the address changed, run
+  `fastlane node move`. To change panels while both live, make a token in the new one and use *Hand over*; the server joins the new one before it leaves the old.
+- A panel that listens on `127.0.0.1` only, or has no HTTPS, can open a port for servers alone (*Panel address*).
+
+Limits:
+
+- The list of running jobs is in the memory of the panel. If the panel restarts in the middle of a job, each server finishes the command it has,
+  but the job does not go on and nothing is taken back.
+- Only one entry at a time can use an exit, as before. Removing one client renews the keys that it shared with the others, so those need a new invite.
+- v1.4.0 and older have no agent. The panel refuses to update or to go back to them.
+- A path test needs `sudo fastlane manage on` on the exit, as before.
+- Whoever controls the panel controls the servers, within the permissions. `update` restarts services and installs signed releases only;
+  `backup` can read and replace all keys.

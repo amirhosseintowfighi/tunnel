@@ -103,3 +103,6 @@ the new transports need this version on both servers, and so do links. Before yo
 **DNS failover.** An old `dns` setting goes on as it is, with two differences: a server counts as down after 3 failures instead of 2, and
 the API is also tried through the exit. The configuration file does not change until you save something on the page *DNS*. From then on the
 setting is under `dns_plan`, which v1.4.0 does not know: after going back there is no DNS failover until you enter it again.
+
+**Servers without SSH.** v1.4.0 has no agent. Before you go back to it, run `sudo fastlane node leave` on each server, or `fastlane-node.service` keeps
+failing (the tunnels work). If the panel itself goes back, save the *Key of the center* first: v1.4.0 drops it the first time it saves settings.

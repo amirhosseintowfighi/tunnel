@@ -357,9 +357,6 @@ func (a *Agent) talk(ctx context.Context) error {
 				a.Logf("connected to the panel at %s as %s", addr, id.Name)
 			}
 			fails = 0
-			a.mu.Lock()
-			a.addr = addr
-			a.mu.Unlock()
 		case errors.Is(err, errPoked):
 		case ctx.Err() != nil:
 			return nil
@@ -480,6 +477,7 @@ func (a *Agent) exchange(ctx context.Context, c *http.Client, addr string, id *I
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.addr = addr // before the commands, which may need it
 	if len(o.Seen) > 0 {
 		a.mem.Done = slices.DeleteFunc(a.mem.Done, func(r Result) bool { return slices.Contains(o.Seen, r.ID) })
 		a.remember()

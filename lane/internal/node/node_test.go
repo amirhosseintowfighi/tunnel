@@ -742,3 +742,38 @@ func FuzzRead(f *testing.F) {
 		}
 	})
 }
+
+// A command can come with the very first answer after the agent started: where
+// that answer came from is known by then.
+func TestFirstAnswerHasCommand(t *testing.T) {
+	h := newHub(t)
+	b := newBox(t, token(t, h, "de"), Update)
+	h.online(t, "de")
+	do := b.a.Do
+	bases := make(chan string, 1)
+	for range 3 {
+		b.stop()
+		b.a.Do = func(ctx context.Context, op string, in any, l *Link, say func(string)) (any, error) {
+			bases <- l.Base
+			return do(ctx, op, in, l, say)
+		}
+		b.a.addr = "" // as in a new process
+		b.a.Logf = func(f string, _ ...any) {
+			if strings.HasPrefix(f, "connected") { // a slow journal
+				time.Sleep(50 * time.Millisecond)
+			}
+		}
+		b.a.starts = nil
+		c, err := h.Send("de", "", OpLogs, LogsIn{7}, "ali", time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.run(t)
+		if base := <-bases; base == "https://" || base == "" {
+			t.Fatalf("no address: %q", base)
+		}
+		if err := h.Wait(t.Context(), c, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

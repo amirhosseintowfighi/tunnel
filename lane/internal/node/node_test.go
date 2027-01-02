@@ -90,13 +90,12 @@ type box struct {
 }
 
 func (b *box) did() []string { b.mu.Lock(); defer b.mu.Unlock(); return slices.Clone(b.calls) }
-func (b *box) set(fn func(h *Hello)) {
-	b.mu.Lock()
-	fn(&b.hello)
-	b.mu.Unlock()
+func newBox(t *testing.T, tok string, allow ...string) *box {
+	t.Helper()
+	return newRoleBox(t, "", tok, allow...)
 }
 
-func newBox(t *testing.T, tok string, allow ...string) *box {
+func newRoleBox(t *testing.T, role, tok string, allow ...string) *box {
 	t.Helper()
 	d := t.TempDir()
 	tk, err := ReadToken(tok)
@@ -107,7 +106,7 @@ func newBox(t *testing.T, tok string, allow ...string) *box {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := &box{hello: Hello{Status: fleet.Status{Version: "v1.5.0", Service: "active"}}}
+	b := &box{hello: Hello{Status: fleet.Status{Role: role, Version: "v1.5.0", Service: "active"}}}
 	b.a = &Agent{Path: filepath.Join(d, "node.json"), Memory: filepath.Join(d, "memory.json"), Version: "v1.5.0", Logf: t.Logf, Poll: 400 * time.Millisecond,
 		Status: func(context.Context) Hello { b.mu.Lock(); defer b.mu.Unlock(); return b.hello },
 		Do: func(ctx context.Context, op string, in any, l *Link, say func(string)) (any, error) {
@@ -655,8 +654,7 @@ func inviteOf(t *testing.T) string {
 
 func TestTunnel(t *testing.T) {
 	h := newHub(t)
-	exit, entry := newBox(t, token(t, h, "de"), Tunnels), newBox(t, token(t, h, "ir"), Tunnels)
-	entry.set(func(h *Hello) { h.Status.Role = "entry" })
+	exit, entry := newBox(t, token(t, h, "de"), Tunnels), newRoleBox(t, "entry", token(t, h, "ir"), Tunnels)
 	inv, up := inviteOf(t), atomic.Bool{}
 	exit.mu.Lock()
 	exit.handle = func(op string, in any, _ func(string)) (any, error) {

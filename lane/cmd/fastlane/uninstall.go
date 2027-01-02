@@ -23,7 +23,7 @@ import (
 	"lane/internal/ui"
 )
 
-const unitPath = "/etc/systemd/system/fastlane.service"
+var unitPath = "/etc/systemd/system/fastlane.service"
 
 // Everything install.sh and FastLane itself put on a server, apart from the
 // config, which is asked about separately because it holds the keys.

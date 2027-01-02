@@ -20,8 +20,9 @@ type fakeSystemd struct {
 }
 
 func (f *fakeSystemd) use(t *testing.T) {
-	a, b := systemctl, healthy
-	t.Cleanup(func() { systemctl, healthy = a, b })
+	a, b, c := systemctl, healthy, unitPath
+	t.Cleanup(func() { systemctl, healthy, unitPath = a, b, c })
+	unitPath = filepath.Join(t.TempDir(), "fastlane.service") // never the one of this machine
 	healthy = func() error {
 		if f.sick {
 			f.sick = false

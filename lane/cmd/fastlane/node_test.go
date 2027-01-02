@@ -146,7 +146,6 @@ func TestRestoreGoesBack(t *testing.T) {
 	}
 	sys := &fakeSystemd{on: true, up: true, fail: func(c string, _ int) bool { return c == "daemon-reload" }}
 	sys.use(t)
-	// the unit is not there in a test, so putting it in place fails: as good as any failure
 	if _, err := n.restore(&node.RestoreIn{Data: data, Pass: "backup-pass"}, quiet); err == nil || !strings.Contains(err.Error(), "from before is back") {
 		t.Fatal(err)
 	}

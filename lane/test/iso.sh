@@ -6,6 +6,6 @@ set -e
 mount --make-rprivate /; mkdir -p /usr/local/lib/fastlane /etc/netns /var/lib/fastlane
 K=$(mktemp -d); cp -a /usr/local/lib/fastlane $K/
 mount -t tmpfs t /usr/local/lib/fastlane; cp -a $K/fastlane/. /usr/local/lib/fastlane/; rm -rf $K
-for d in /run /etc/netns /var/lib/fastlane; do mount -t tmpfs t $d; done
+mkdir -p /etc/systemd/system; for d in /run /etc/netns /var/lib/fastlane /etc/systemd/system; do mount -t tmpfs t $d; done
 mkdir -p /run/netns; ip link set lo up
 exec "$0"' "$1"

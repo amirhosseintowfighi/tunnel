@@ -331,7 +331,8 @@ An example of the message:
 
 Limits:
 
-- ArvanCloud and Cloudflare were tested only against a copy of their APIs, not with a real account. *Test* shows whether your account
+- ArvanCloud and Cloudflare were tested only against a copy of their APIs, not with a real account. All healthy servers
+  together at ArvanCloud is the least certain part: try it with a test record first. *Test* shows whether your account
   works, and changes nothing.
 - DNS failover is not immediate: noticing takes about half a minute, and some carriers ignore the TTL. Open connections do not move.
 - Health is what this server sees, not what the user sees.

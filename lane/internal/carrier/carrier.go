@@ -650,7 +650,9 @@ func (x *exitServer) wire(ctx context.Context, sc config.ServerCarrier, part int
 	if err != nil {
 		return nil, err
 	}
-	spawn(ctx, func() { <-ctx.Done(); pc.Close() })
+	if proto(sc.Carrier) != "fastlane" { // it closes the wire itself, after its goodbye
+		spawn(ctx, func() { <-ctx.Done(); pc.Close() })
+	}
 	return pc, nil
 }
 
@@ -866,6 +868,7 @@ func (x *exitServer) run(ctx context.Context, sc config.ServerCarrier, lg Logf) 
 		}
 		cert, err := tls.X509KeyPair([]byte(sc.CertPEM), []byte(sc.KeyPEM))
 		if err != nil {
+			w.Close()
 			return err
 		}
 		return dgram.RunServer(ctx, dgram.ServerOpts{Cert: cert, Allow: x.allowPin, Conn: w, Dev: dev, Logf: lg})

@@ -214,9 +214,32 @@ func RunServer(ctx context.Context, o ServerOpts) error {
 		SupportedProtocols: protocols(o.old), ReplayProtectionWindow: replayWindow,
 	}
 	l := shim.NewListener(o.Conn)
-	go func() { <-ctx.Done(); l.Close() }()
 	var cancelPrev context.CancelFunc
 	var mu sync.Mutex
+	var open sync.WaitGroup // sessions whose entry has to be told of the end
+	var stopped bool
+	begin := func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		if !stopped {
+			open.Add(1)
+		}
+		return !stopped
+	}
+	go func() {
+		<-ctx.Done()
+		mu.Lock()
+		stopped = true
+		mu.Unlock()
+		// the goodbyes go through the socket, so they come first
+		told := make(chan struct{})
+		go func() { open.Wait(); close(told) }()
+		select {
+		case <-told:
+		case <-time.After(time.Second):
+		}
+		l.Close()
+	}()
 	for {
 		peer, err := l.Accept()
 		if err != nil {
@@ -239,6 +262,11 @@ func RunServer(ctx context.Context, o ServerOpts) error {
 				c.Close()
 				return
 			}
+			if !begin() {
+				c.Close()
+				return
+			}
+			defer open.Done()
 			newest := func() context.Context { // ends the session before this one
 				cctx, cancel := context.WithCancel(ctx)
 				mu.Lock()

@@ -41,6 +41,8 @@ Update the exits first; an entry tells you when an exit is too old for this.
 - **IPv6 in DNS failover:** servers with an IPv6 address get an AAAA record, checked over IPv6.
 
 ### Fixed
+- After a change on the exit (a new invite, for example) the `fastlane` tunnel was silent for about 20 seconds, because the exit did not
+  say goodbye. Now the entry connects again at once. The exit has to be new.
 - **Open connections go on when the tunnel changes**, also when the one in use breaks or the exit restarts; until now they hung. Both
   servers need this version. Services on the exit now see the entry as `10.77.N.225` to `.253` instead of the tunnel's own address, and
   forwarded ports reach them at `10.77.N.254`: one that listens on, or allows, only a single tunnel address has to be changed. Not

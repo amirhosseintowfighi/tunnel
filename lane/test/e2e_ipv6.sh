@@ -204,6 +204,7 @@ echo "### 7. a pool, and an exit that restarts"
 Q=$(fwd '{"ports":"8090","to":8080,"proto":"tcp","listen":"dual","mode":"balance","members":[{"exit":"de"},{"exit":"nl"}]}')
 r=""; for i in $(seq 1 30); do r="$r $(a6 tcp 8090 | cut -d' ' -f1)"; [[ $r == *de*nl* || $r == *nl*de* ]] && break; sleep 0.5; done
 ok "$([[ $r == *de* && $r == *nl* ]] && echo 1)" "IPv6 clients of pool $Q reach both exits"
+[[ $r == *de* && $r == *nl* ]] || echo "    answers: $r; why: $(get $Q v6_why); $($C $U/api/overview | head -c 3000)"
 kill -9 $X1; sleep 1; ip netns exec lsrv $BIN run -c $T/exit.json >> $T/exit.log 2>&1 &
 sleep 2; for i in $(seq 1 60); do [ "$(a6 tcp 8081)" = "de 2001:db8:7::7 own" ] && break; sleep 1; done
 is "$(a6 tcp 8081)" "de 2001:db8:7::7 own" "after the exit was killed and started again"

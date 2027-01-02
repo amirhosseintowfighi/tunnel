@@ -5,9 +5,11 @@ import (
 	"cmp"
 	"context"
 	"crypto/tls"
+	"fmt"
 	"net"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -225,3 +227,59 @@ func TestStopWithoutAnswer(t *testing.T) {
 
 // quiet: sessions may still log when the test is over
 func quiet(string, ...any) {}
+
+// An exit that stops or reads its configuration again says so: an entry that is
+// not told waits for the silent exit until it gives the session up.
+func TestStoppedExitSaysGoodbye(t *testing.T) {
+	for _, old := range []bool{false, true} {
+		for range 2 {
+			d := t.TempDir()
+			sp, _ := GenCert(filepath.Join(d, "s"))
+			cp, _ := GenCert(filepath.Join(d, "c"))
+			sc, _ := tls.LoadX509KeyPair(filepath.Join(d, "s.crt"), filepath.Join(d, "s.key"))
+			cc, _ := tls.LoadX509KeyPair(filepath.Join(d, "c.crt"), filepath.Join(d, "c.key"))
+			sw, _ := net.ListenPacket("udp", "127.0.0.1:0")
+			up, said := make(chan bool, 9), make(chan string, 9)
+			ctx, cancel := context.WithCancel(t.Context())
+			sctx, stop := context.WithCancel(ctx)
+			ended, left := make(chan struct{}), make(chan struct{})
+			go func() {
+				defer close(ended)
+				RunServer(sctx, ServerOpts{Cert: sc, Allow: func(p string) bool { return p == cp }, Conn: sw, Dev: nd(), Logf: quiet, old: old, OnUp: func() { up <- true }})
+			}()
+			go func() {
+				defer close(left)
+				RunClient(ctx, ClientOpts{Cert: cc, ServerPin: sp, Dev: nd(), Dial: func() (net.PacketConn, net.Addr, error) {
+					c, err := net.ListenPacket("udp", "127.0.0.1:0")
+					return c, sw.LocalAddr(), err
+				}, Logf: func(f string, a ...any) {
+					if s := fmt.Sprintf(f, a...); strings.Contains(s, "ended") {
+						said <- s
+					}
+				}})
+			}()
+			select {
+			case <-up:
+			case <-time.After(10 * time.Second):
+				t.Fatal("no session")
+			}
+			time.Sleep(200 * time.Millisecond)
+			stop()
+			at := time.Now()
+			select {
+			case <-ended:
+				t.Log("stopped after", time.Since(at))
+			case <-time.After(3 * time.Second):
+				t.Fatal("the exit does not stop")
+			}
+			select {
+			case s := <-said:
+				t.Log(s)
+			case <-time.After(3 * time.Second):
+				t.Fatalf("the entry was not told (old peer: %v)", old)
+			}
+			cancel()
+			<-left
+		}
+	}
+}

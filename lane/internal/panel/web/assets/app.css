@@ -481,3 +481,16 @@ h3.sm{font-size:14.5px;font-weight:600;margin:20px 0 8px}
 .inline{display:flex;gap:10px}
 .inline input{flex:1;min-width:0}
 @media (max-width:640px){.bfoot{grid-template-columns:minmax(0,1fr)}.topolegend{padding:16px 18px 20px}}
+/* DNS failover */
+.dnrecs,.dnside{display:grid;gap:20px;align-content:start}
+.dnset+.dnset{margin-top:18px;padding-top:18px;border-top:1px solid var(--line)}
+.dnnow{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline;margin-bottom:8px}
+.dnnow b{font-size:18px;font-weight:600;overflow-wrap:anywhere}
+.dnset .tbl td:first-child{width:28px}
+.dnset .found{overflow-wrap:anywhere}
+.dnlist{list-style:none;margin:0;padding:0}
+.dnlist li{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:8px 0}
+.dnlist li+li{border-top:1px solid var(--line)}
+.dnlist small{display:block;color:var(--faint);overflow-wrap:anywhere}
+.dnacts,.dnlist .acts{display:flex;gap:4px;flex:none}
+.chk{display:flex;gap:10px;align-items:center;cursor:pointer}

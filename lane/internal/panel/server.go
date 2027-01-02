@@ -172,6 +172,9 @@ func tokenAllowed(scope, method, path string) bool {
 	if strings.HasPrefix(path, "/api/exits/") && (strings.HasSuffix(path, "/approve") || strings.Contains(path, "/carriers")) {
 		return false // the decision of a person
 	}
+	if strings.HasPrefix(path, "/api/dns") {
+		return false // it decides where every user goes
+	}
 	switch scope {
 	case "full":
 		return true
@@ -258,6 +261,7 @@ func (s *Server) newHandler() http.Handler {
 		s.inner(w, r, who{Name: ss.user, Role: ss.role})
 	}))
 	root.HandleFunc("GET /metrics", s.metrics)
+	root.HandleFunc("POST /hook/dns", s.dnsHook)
 
 	// the panel may live under a secret path
 	h := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -376,13 +380,7 @@ func (s *Server) routes(api *http.ServeMux) {
 		s.auditTerm(r, caller(r).Name, 200, "turned off")
 		jsonOut(w, 200, okJSON)
 	})
-	api.HandleFunc("GET /api/dns", func(w http.ResponseWriter, r *http.Request) {
-		if st, ok := m.DNSStatus(); ok {
-			jsonOut(w, 200, map[string]any{"enabled": true, "status": st})
-		} else {
-			jsonOut(w, 200, map[string]any{"enabled": false})
-		}
-	})
+	s.dnsRoutes(api)
 	// kept for older scripts
 	api.HandleFunc("GET /api/risks", func(w http.ResponseWriter, r *http.Request) {
 		out := map[string]map[string]string{}

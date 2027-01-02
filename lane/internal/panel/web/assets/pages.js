@@ -57,7 +57,7 @@ const Dash = {
         [t('forwarded'), `<span class="num">${ov.forwards.length}</span>`],
         [t('uptime'), dur(n.uptime)], [t('service_uptime'), dur(ov.service_uptime)],
         [t('bbr'), n.bbr ? t('on') : `<a class="tag warn" href="#/settings" data-sec="system">${t('off')}</a>`],
-        ...(ov.dns ? [['DNS', V6.dns(ov.dns)]] : []), ...(ov.dns?.aaaa ? [['DNS (AAAA)', V6.dns(ov.dns.aaaa)]] : []),
+        ...(ov.dns ? [['DNS', `<a href="#/dns">${V6.dns(ov.dns)}</a>`]] : []), ...(ov.dns?.aaaa ? [['DNS (AAAA)', `<a href="#/dns">${V6.dns(ov.dns.aaaa)}</a>`]] : []),
         [t('kernel'), `<span class="ltr">${esc(n.kernel || '')}</span>`, 1], [t('cores'), `<span class="num">${n.cores || '?'}</span>`], [t('version'), `<span class="ltr">${esc(ov.version || '')}</span>`],
       ].map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}
     </dl></section>`;

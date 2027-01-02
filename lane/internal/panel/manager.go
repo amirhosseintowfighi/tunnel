@@ -6,14 +6,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
+	"lane/internal/apiway"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -86,8 +85,12 @@ type Manager struct {
 	realWhy   map[int]string // ports whose exit does not see the clients' addresses now
 	docs      doctors
 	trial     trials
-	dns       *dnsfo.Manager
-	benchAt   map[bench.Key][2]time.Time // newest look and speed test in Bench
+	dns       *dnsfo.Engine
+	dnsWay    *apiway.Transport
+	dnsMu     sync.Mutex // one change of the plan at a time
+	dnsOn     bool
+	remote    func(ip string) (up, known bool) // another server that this panel watches
+	benchAt   map[bench.Key][2]time.Time       // newest look and speed test in Bench
 }
 
 // DataDir is where history and port usage are kept.
@@ -108,6 +111,7 @@ func NewManagerIn(path, statusDir, dataDir string, f *config.File, logf func(str
 	m.cj = newCarrierJobs()
 	m.real = realIPs{st: map[string]realState{}, busy: map[string]bool{}, call: callExit}
 	m.steady = newSteadies()
+	m.newDNS()
 	m.configureNotify()
 	return m
 }
@@ -163,90 +167,7 @@ func (m *Manager) Start(ctx context.Context) {
 	m.sixBusy.Add(1)
 	go func() { defer m.sixBusy.Done(); m.sixLoop(ctx) }()
 	go m.autoLoop(ctx)
-	if d := m.f.Client.DNS; d != nil && d.Token != "" && d.Zone != "" && d.Record != "" && len(d.Targets)+len(d.Targets6) > 0 {
-		dns := dnsfo.New(*d, m.targetUp)
-		m.mu.Lock()
-		m.dns = dns
-		m.mu.Unlock()
-		go func() {
-			// the tunnels need a while to come up: until then this server
-			// would look down and the record would move away for nothing
-			select {
-			case <-ctx.Done():
-			case <-time.After(45 * time.Second):
-				dns.Run(ctx, m.logf)
-			}
-		}()
-	}
-}
-
-// DNSStatus reports the Cloudflare failover state, or ok=false when it is off.
-func (m *Manager) DNSStatus() (dnsfo.Status, bool) {
-	m.mu.Lock()
-	d := m.dns
-	m.mu.Unlock()
-	if d == nil {
-		return dnsfo.Status{}, false
-	}
-	return d.Status(), true
-}
-
-// dnsView is the failover state for the overview, nil when it is off.
-func (m *Manager) dnsView() any {
-	if st, ok := m.DNSStatus(); ok {
-		return st
-	}
-	return nil
-}
-
-// targetUp is the health check of the DNS failover. This server cannot dial
-// its own forwarded ports (their rules apply to packets that arrive from
-// outside), so for its own address it looks at the port's state instead.
-func (m *Manager) targetUp(ctx context.Context, target string, port int, timeout time.Duration) bool {
-	if m.isSelf(target) {
-		for _, f := range m.Client().Forwards {
-			rs, err := forward.ParsePorts(f.Ports)
-			v6 := strings.Contains(target, ":")
-			if err != nil || f.Proto == "udp" || !inRanges(rs, port) || v6 && !f.V6() || !v6 && !f.V4() {
-				continue
-			}
-			// an exit that is changing carriers gets the usual timeout
-			for end := time.Now().Add(timeout); ; {
-				m.lmu.Lock()
-				rt, closed := m.fwdRoute[f.ID], m.fwdClosed[f.ID]
-				m.lmu.Unlock()
-				if closed == "" && rt.Open(v6) {
-					return true
-				}
-				if closed != "" || time.Now().After(end) || ctx.Err() != nil {
-					return false
-				}
-				time.Sleep(200 * time.Millisecond)
-			}
-		}
-	}
-	return dnsfo.TCPHealth(ctx, target, port, timeout)
-}
-
-// isSelf reports whether target is one of this server's addresses. Behind a
-// provider's NAT the public one is on no interface, but the exits know it.
-func (m *Manager) isSelf(target string) bool {
-	ip := net.ParseIP(target)
-	if ip == nil {
-		return false
-	}
-	addrs, _ := net.InterfaceAddrs()
-	for _, a := range addrs {
-		if n, ok := a.(*net.IPNet); ok && n.IP.Equal(ip) {
-			return true
-		}
-	}
-	for _, e := range m.Client().Exits {
-		if ip.Equal(net.ParseIP(e.ID.PublicIP)) || ip.Equal(net.ParseIP(e.ID.PublicIP6)) {
-			return true
-		}
-	}
-	return false
+	m.startDNS(ctx)
 }
 
 // applyExit makes an exit run, or not, as its settings say, restarting it if

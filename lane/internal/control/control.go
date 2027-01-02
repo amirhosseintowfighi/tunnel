@@ -8,6 +8,7 @@
 package control
 
 import (
+	"cmp"
 	"context"
 	"crypto"
 	"crypto/ecdsa"
@@ -100,6 +101,41 @@ func readMsg(r io.Reader, v any) error {
 
 // Call sends one request to the exit at addr and puts the answer in out.
 func Call(ctx context.Context, addr string, cert tls.Certificate, op string, in, out any) error {
+	c, err := dial(ctx, addr)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	defer context.AfterFunc(ctx, func() { c.Close() })()
+	return ask(c, addr, cert, op, in, out)
+}
+
+// Stream is what a handler returns to go on with the connection itself once the
+// answer is out. The connection is closed when it returns.
+type Stream func(net.Conn)
+
+// Open sends a request that is answered with a stream.
+func Open(ctx context.Context, addr string, cert tls.Certificate, op string, in any) (net.Conn, error) {
+	c, err := dial(ctx, addr)
+	if err != nil {
+		return nil, err
+	}
+	stop := context.AfterFunc(ctx, func() { c.Close() })
+	var out struct{}
+	if err := ask(c, addr, cert, op, in, &out); err != nil || !stop() {
+		c.Close()
+		return nil, cmp.Or(err, ctx.Err())
+	}
+	c.SetDeadline(time.Time{})
+	return c, nil
+}
+
+func dial(ctx context.Context, addr string) (net.Conn, error) {
+	d := net.Dialer{Timeout: timeout / 2}
+	return d.DialContext(ctx, "tcp", addr)
+}
+
+func ask(c net.Conn, addr string, cert tls.Certificate, op string, in, out any) error {
 	key, ok := cert.PrivateKey.(crypto.Signer)
 	if !ok || len(cert.Certificate) == 0 {
 		return errors.New("no key to sign with")
@@ -108,13 +144,6 @@ func Call(ctx context.Context, addr string, cert tls.Certificate, op string, in,
 	if err != nil {
 		return err
 	}
-	d := net.Dialer{Timeout: timeout / 2}
-	c, err := d.DialContext(ctx, "tcp", addr)
-	if err != nil {
-		return err
-	}
-	defer c.Close()
-	defer context.AfterFunc(ctx, func() { c.Close() })()
 	c.SetDeadline(time.Now().Add(timeout))
 	if _, err := c.Write([]byte{Byte, 1}); err != nil {
 		return err
@@ -170,6 +199,10 @@ func Serve(c net.Conn, to string, allow func(pin string) bool, handle func(pin, 
 	if err == nil {
 		out, err = handle(pin, b.Op, b.In)
 	}
+	run, stream := out.(Stream)
+	if stream {
+		out = struct{}{}
+	}
 	var r response
 	if err == nil {
 		r.Out, err = json.Marshal(out)
@@ -177,7 +210,10 @@ func Serve(c net.Conn, to string, allow func(pin string) bool, handle func(pin, 
 	if err != nil {
 		r = response{Err: err.Error()}
 	}
-	writeMsg(c, r)
+	if writeMsg(c, r) == nil && err == nil && stream {
+		c.SetDeadline(time.Time{})
+		run(c)
+	}
 }
 
 func verify(q request, nonce []byte, to string, allow func(string) bool) (string, body, error) {

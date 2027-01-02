@@ -165,8 +165,13 @@ func (s *Server) adminAlerts(add func(kind, level, page, text, fa string), now t
 			add("backup", "warn", "settings", "The scheduled backup is late: see the logs", "پشتیبان خودکار عقب افتاده: گزارش‌ها را ببینید")
 		}
 	}
-	if st, ok := s.M.DNSStatus(); ok && st.LastError != "" {
-		add("server", "warn", "settings", "DNS failover: "+st.LastError, "جابه‌جایی DNS خطا دارد: "+st.LastError)
+	for _, st := range s.M.DNSStatus() {
+		if n := st.Record + " (" + st.Type + ")"; len(st.Person) > 0 {
+			to := strings.Join(st.Person, ", ")
+			add("server", "bad", "dns", "DNS: set "+n+" to "+to+" by hand, then confirm it", "DNS: رکورد "+n+" را روی "+to+" بگذارید و تأیید کنید")
+		} else if st.LastError != "" {
+			add("server", "warn", "dns", "DNS: "+n+": "+st.LastError, "DNS: "+n+" خطا دارد: "+st.LastError)
+		}
 	}
 	s.remotes.mu.Lock()
 	for _, r := range p.Remotes {

@@ -250,6 +250,7 @@ const ICONS = {
   commands: '<path d="m5 8 4 4-4 4M12 17h7"/>',
   terminal: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="m6 9 3 3-3 3M13 15h5"/>',
   servers: '<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/>',
+  dns: '<path d="M4 7h10l3 3-3 3H4zM20 13H10"/><path d="M8 13v8M4 21h8"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
   logs: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/>',
   map: '<circle cx="5" cy="12" r="2.4"/><path d="M7.4 12c5 0 3-6 11.6-6M7.4 12H19M7.4 12c5 0 3 6 11.6 6"/>',
@@ -360,7 +361,7 @@ const S = { ov: null, live: true, page: 'dash', timer: null, drawer: null, modal
 const routeVar = name => { const i = (S.ov?.exits || []).findIndex(e => e.name === name); return `var(--r${(i < 0 ? 0 : i) % 6})`; };
 const exitLabel = e => e?.label || e?.name || '';
 const exitByName = n => (S.ov?.exits || []).find(e => e.name === n);
-const PAGES = ['dash', 'exits', 'ports', 'stats', 'speed', 'servers', 'commands', 'terminal', 'settings', 'logs', 'map', 'health'];
+const PAGES = ['dash', 'exits', 'ports', 'stats', 'speed', 'servers', 'dns', 'commands', 'terminal', 'settings', 'logs', 'map', 'health'];
 const NAVLESS = ['map', 'health']; // reached from the overview, the bell and the menu of the phone
 
 /* ---------------------------------------------------------------- login */
@@ -474,7 +475,7 @@ function shell() {
 function moreSheet() {
   const o = $('#overlay'), admin = (S.ov?.role || 'admin') === 'admin';
   o.innerHTML = `<div class="sheet" id="sh"><div class="in" role="menu">
-    ${['map', 'health', 'speed', ...(admin ? ['servers'] : []), 'commands', ...(admin && S.ov?.terminal ? ['terminal'] : []), 'settings', 'logs'].map(p => `<a href="#/${p}" role="menuitem">${icon(p)}${t(p)}</a>`).join('')}
+    ${['map', 'health', 'speed', ...(admin ? ['servers'] : []), 'dns', 'commands', ...(admin && S.ov?.terminal ? ['terminal'] : []), 'settings', 'logs'].map(p => `<a href="#/${p}" role="menuitem">${icon(p)}${t(p)}</a>`).join('')}
     <button class="row" id="shl">${icon('lang')}${t('lang_switch')}</button>
     <button class="row" id="sht">${icon('sun')}${t('theme')}</button>
     <button class="row" id="sho">${icon('out')}${t('signout')}</button></div></div>`;

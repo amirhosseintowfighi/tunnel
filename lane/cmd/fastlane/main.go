@@ -48,6 +48,7 @@ func usage() {
   fastlane carriers approve|revoke NAME... [-exit NAME]   accept the warning of a risky carrier, or turn it off
   fastlane carriers way ENGINE LINK|off [auto|gre|public] [-exit NAME]   (entry) send frp, backhaul or xray through a link
   fastlane carriers seal NAME           protect an frp or backhaul carrier made by an earlier version (run it on both servers)
+  fastlane dns [-n 10]                  (entry) the records of the DNS failover, their targets and what changed
   fastlane real-ip [on|off] [-c config]   (exit) let the services here see the clients' own addresses (default: off)
   fastlane manage [on|off] [-c config]    (exit) let the entry's panel change the tunnels of this exit (default: off)
   fastlane addon list|fetch|install FILE   programs of the xray, frp and backhaul carriers
@@ -104,6 +105,8 @@ func main() {
 		cmdManage(args)
 	case "carriers":
 		cmdCarriers(args)
+	case "dns":
+		cmdDNS(args)
 	case "restore-config":
 		cmdRestoreConfig(args)
 	case "config-schema": // asked by the updater, see plainFor

@@ -4,7 +4,6 @@ import (
 	"context"
 	"strings"
 	"testing"
-	"time"
 
 	"lane/internal/config"
 	"lane/internal/forward"
@@ -90,7 +89,9 @@ func TestOwnHealthFollowsTheForward(t *testing.T) {
 		m.fwdRoute, m.fwdClosed = map[int]forward.Route{1: {Exit: "de", Peer: peer}}, map[int]string{1: closed}
 		m.lmu.Unlock()
 	}
-	up := func() bool { return m.targetUp(context.Background(), "203.0.113.5", 443, 50*time.Millisecond) }
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // it need not wait for the exit
+	up := func() bool { return m.targetUp(ctx, "203.0.113.5", config.DNSRecord{}) }
 	if set("10.77.1.1", ""); !up() {
 		t.Error("down although the forward works")
 	}

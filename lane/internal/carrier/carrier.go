@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"lane/internal/apiway"
 	"net"
 	"net/netip"
 	"slices"
@@ -450,6 +451,8 @@ func (x *exitServer) requests(ctx context.Context, c config.Carrier, dev, srvIP,
 				}
 			}
 			return x.real.Handle6(d, pin, in, x.s.NAT)
+		case apiway.Op:
+			return apiway.Serve(ctx, pin, in)
 		}
 		if x.ask != nil {
 			if out, known, err := x.ask(c, pin, op, in); known {

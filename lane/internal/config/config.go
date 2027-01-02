@@ -305,23 +305,8 @@ type Client struct {
 	Forwards    []Forward      `json:"forwards,omitempty"`
 	Profiles    []Profile      `json:"profiles,omitempty"` // plans to choose from when selling a port
 	StatusFile  string         `json:"status_file,omitempty"`
-	DNS         *CloudflareDNS `json:"dns,omitempty"` // keep a Cloudflare record on a healthy server
-}
-
-// CloudflareDNS keeps one DNS record pointed at a healthy server. The entry
-// health-checks every target and makes the record resolve to one that is
-// up. It moves to the first healthy target when the current one fails.
-type CloudflareDNS struct {
-	Token       string   `json:"token" secret:"1"`       // API token, Zone.DNS:Edit for the zone
-	Zone        string   `json:"zone"`                   // zone name, e.g. example.com
-	Record      string   `json:"record"`                 // the FQDN to steer, e.g. tunnel.example.com
-	Type        string   `json:"type,omitempty"`         // A (default) or AAAA
-	Targets     []string `json:"targets"`                // candidate server IPs, highest priority first
-	Targets6    []string `json:"targets6,omitempty"`     // the same for an AAAA record of that name, next to the A record
-	CheckPort   int      `json:"check_port,omitempty"`   // TCP port used for the health check, default 443
-	IntervalSec int      `json:"interval_sec,omitempty"` // seconds between checks, default 30
-	TTL         int      `json:"ttl,omitempty"`          // record TTL in seconds, default 60
-	Proxied     bool     `json:"proxied,omitempty"`      // orange-cloud the record
+	DNS         *CloudflareDNS `json:"dns,omitempty"` // up to v1.4.0: one record at Cloudflare, see DNSPlan
+	Names       *DNSPlan       `json:"dns_plan,omitempty"`
 }
 
 type Panel struct {

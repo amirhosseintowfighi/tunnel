@@ -438,5 +438,5 @@ const Term = {
 };
 
 /* ---------------------------------------------------------------- wiring */
-const PAGEFN = { dash: Dash, map: Topo, health: Health, exits: Exits, ports: Ports, stats: Stats, speed: Speed, servers: Servers, commands: Commands, terminal: Term, settings: Settings, logs: Logs };
+const PAGEFN = { dash: Dash, map: Topo, health: Health, exits: Exits, ports: Ports, stats: Stats, speed: Speed, servers: Servers, dns: DNS, commands: Commands, terminal: Term, settings: Settings, logs: Logs };
 start();

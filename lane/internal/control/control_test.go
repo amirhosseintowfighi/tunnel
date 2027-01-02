@@ -140,3 +140,45 @@ func FuzzVerify(f *testing.F) {
 		}
 	})
 }
+
+// A stream goes on after the answer, in both directions, and is refused like any
+// other request.
+func TestStream(t *testing.T) {
+	crt, pin := identity(t)
+	other, _ := identity(t)
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			io.ReadFull(c, make([]byte, 2))
+			Serve(c, "127.0.0.1", func(p string) bool { return p == pin }, func(string, string, json.RawMessage) (any, error) {
+				return Stream(func(c net.Conn) { io.Copy(c, c) }), nil
+			})
+			c.Close()
+		}
+	}()
+	ctx, cancel := context.WithCancel(context.Background())
+	c, err := Open(ctx, l.Addr().String(), crt, "x", struct{}{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancel() // only the opening depends on it
+	for range 3 {
+		c.Write([]byte("hello"))
+		b := make([]byte, 5)
+		if _, err := io.ReadFull(c, b); err != nil || string(b) != "hello" {
+			t.Fatal(string(b), err)
+		}
+	}
+	c.Close()
+	if _, err := Open(context.Background(), l.Addr().String(), other, "x", struct{}{}); err == nil {
+		t.Error("another key was accepted")
+	}
+}

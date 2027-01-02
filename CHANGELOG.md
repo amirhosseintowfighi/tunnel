@@ -24,6 +24,11 @@ Update the exits first; an entry tells you when an exit is too old for this.
 - **More transports for `frp`, `backhaul` and `xray`**: multiplexed TCP, KCP, QUIC, WebSocket, WebSocket or gRPC or XHTTP in TLS,
   Reality with XHTTP or gRPC. Setup and the panel ask *How it travels*; the default stays. FastLane makes and pins the
   certificates. `xray` can go through a CDN with a domain of yours. Both servers need this version.
+- **DNS failover for several records, domains and accounts**, on its own page in the panel: Cloudflare, **ArvanCloud**, a signed webhook, or by
+  hand. Checks by TCP, HTTP, HTTPS, ping or a working tunnel; one server or all healthy ones in a record; a return by hand or automatic;
+  history; `fastlane dns`. When the API is blocked, requests go through the exit (which has to be new too), and another FastLane server can
+  change the record after a signed message, with its own account. An old `dns` setting goes on working; what you save in the panel
+  replaces it, and v1.4.0 does not know the new one.
 - **Only from these networks**: a port can be limited to chosen networks.
 
 - **VPN with L2TP/IPsec, GRE, ESP, AH, ping** and a few other protocols without ports can be forwarded, only from networks that

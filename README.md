@@ -469,14 +469,23 @@ From v1.1.0 the panel is new: Persian and English, dark and light, and it works 
     and the state of the optional **web terminal** (below).
 * **Logs:** the latest log lines.
 
-**Cloudflare DNS failover (optional).** The entry can keep one Cloudflare DNS record pointed at a server that is
-actually up. Give it an API token scoped to *Zone.DNS\:Edit*, the zone, the record (e.g. `tunnel.example.com`) and a
-priority-ordered list of candidate server IPs; the entry health-checks each one (a TCP dial, default `:443`) and
-moves the record to the highest-priority target that answers when the current one drops. It then stays on that target
-as long as it is healthy, even after the first one recovers, so users are not cut off a second time. For its own
-address the entry checks that the forwarded port has a working tunnel. The dashboard shows where the record points.
-Set it up in the entry
-wizard (it verifies the token against the live API before saving), or under `dns` in the config file.
+**DNS failover (optional).** The *DNS* page keeps the names your users connect to on a server that works. Any number of
+records, A and AAAA, in several domains and accounts:
+* **Where the DNS is:** Cloudflare (an API token with *Zone.DNS\:Edit* for that domain only), ArvanCloud (the API key of a
+  machine user that may change that domain only), a signed webhook for a program of your own, or by hand: the panel says where the
+  record should point, and you change it.
+* **The servers:** list their addresses, the most wanted first. Each is checked every 30 seconds by TCP, HTTP, HTTPS, ping or
+  "has a tunnel that works". After 3 failures in a row the record moves to the next healthy server. It stays there when the
+  first one recovers, so that users are not cut off twice; you can choose an automatic return. Or put all healthy servers in the
+  record at once. If all are down, nothing changes.
+* **If the API is blocked from Iran,** the requests go through the tunnel and the exit. The exit sees only encrypted traffic to
+  the provider, never the token. The exit has to be up to date.
+* **If the tunnels are down too,** the record can be changed by another FastLane server: it gets a signed message and uses its own
+  account, only for the addresses you wrote down there. Add this server there under *Servers that may ask*, and put the key and
+  address you get into a provider of the kind *webhook* here.
+
+`fastlane dns` shows the records, their servers and the last changes. The wizard can set up the first record. An old `dns` setting
+goes on working and shows up on the page. Details: [docs/en/phase6.md](docs/en/phase6.md).
 
 **Web terminal (optional, off by default).** A root shell on the entry, in the browser, for when you would otherwise
 reach for SSH. Only root on the server can turn it on, so that someone who gets into the panel does not get the server:
@@ -559,6 +568,7 @@ sudo fastlane panel-passwd && sudo systemctl restart fastlane
 | `fastlane update [-version vX.Y.Z] [-y]` | both | installs a release after checking its `SHA256SUMS` (and signature), restarts the service, and puts the old version back if the new one does not stay up |
 | `fastlane update -file ARCHIVE` | both | the same from a copied file, with `SHA256SUMS` (and `.sig`) next to it |
 | `fastlane update -rollback` | both | puts back the version kept by the last update |
+| `fastlane dns [-n 10]` | entry | records of the DNS failover, their servers, the last changes |
 | `fastlane terminal on [-for 24h]` / `off` / `status` | entry | allows or forbids the panel's web terminal |
 | `fastlane addon list` / `fetch` / `install FILE` | both | the programs of the `xray`, `frp` and `backhaul` tunnels |
 | `fastlane restore-config` | both | goes back to the config that setup replaced |

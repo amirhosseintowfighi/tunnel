@@ -25,7 +25,7 @@ Phase 5 is closed: v1.4.0 is out, the signing key is the owner's (`release.pub`)
 | H7 | A carrier of WebSocket over TLS | absent; **built now** | there was `web-tls` (`internal/web/web.go`); WebSocket served only the terminal | — |
 | H8 | An agent on the server, without SSH | partial | `internal/fleet/tasks.go`, `internal/panel/remotes.go` | extends 5.1 |
 | H9 | Several entries with one leader | absent | — | — |
-| H10 | DNS failover with several providers | partial | Cloudflare and one record only: `internal/dnsfo/dnsfo.go:40` | — |
+| H10 | DNS failover with several providers | partial; **finished now** | Cloudflare and one record only: `internal/dnsfo/dnsfo.go:40` | — |
 | H11 | Abuse guard for the whole server | partial | limits per plan, none for the server | — |
 | H12 | Continuous checks, cause, status page | partial | `internal/panel/alerts.go`, `internal/health` | extends 5.4 |
 | H13 | Tuning and quick repair | partial | `internal/ops/tune.go:15`, `cmd/fastlane/repair.go` | extends 5.4 |
@@ -40,7 +40,7 @@ Phase 5 is closed: v1.4.0 is out, the signing key is the owner's (`release.pub`)
 
 1. **6.1:** H1, H2, H4, H3 and H5 (done)
 2. **6.2:** H6 (done), H7 (done), H19 (done)
-3. **6.3:** H10, H8, H9
+3. **6.3:** H10 (done), H8, H9
 4. **6.4:** H11, H12, H13
 5. **6.5:** H15, and what the owner approves
 
@@ -293,3 +293,47 @@ The carriers that stand alone (`gre`, `6to4`, `4in6`, `vxlan`, `golden-gre`) did
 
 Found and fixed on the way: when a path broke suddenly, the exit took the earlier connection of `backhaul` for alive for minutes and accepted
 no new one. A connection without answers is now closed after about half a minute, also without a link.
+
+## H10: what was built
+
+The page *DNS* in the panel, the command `fastlane dns`, and the DNS step of the wizard.
+
+| Provider | How | What stays after a change |
+|---|---|---|
+| `cloudflare` | API token; one record for each address | comment, tags and proxying of the record |
+| `arvancloud` | API key; one record with a list of addresses | port, weight, country and CDN of the record |
+| `webhook` | a JSON message, signed with HMAC-SHA256 in `X-FastLane-Signature` | the receiver changes the record |
+| `manual` | the panel and an alert say where the record should point | you press *I did it* |
+
+- **Health:** `tcp`, `http`, `https` (needs a valid certificate), `icmp` or `tunnel`. 3 failures or 3 successes in a row change the
+  state; in doubt the checks come every 4 seconds. This server's own address counts as healthy while the tunnel behind that port works.
+- **Choice:** the first healthy server, or all healthy ones together (`spread`). A record stays where it is while its server is
+  healthy. With `failback: auto` it returns when the better server has been healthy for 5 minutes, and at least twice the TTL. A server you chose
+  by hand also stays until it fails. If all are down the record is left alone.
+- **Easy on the API:** the record is read every 5 minutes. Two changes are a TTL apart (a minute at most), unless the record points
+  at a server that is down. After an error the wait grows from 30 seconds to 15 minutes, and `Retry-After` is obeyed.
+- **Addresses of others:** an address in the record that is not on your list stays, unless it is the only one: then it is replaced.
+- **Lasting:** state and history are in `/var/lib/fastlane/dns.json`. After a restart or an outage of the provider it goes on from there.
+
+If the API cannot be reached, there are two other ways:
+
+1. **Through the tunnel.** The exit connects only to `api.cloudflare.com` and `napi.arvancloud.ir` on port 443, with limits on
+   number, size and time. TLS reaches to the provider itself, so the exit does not see the token. *Straight only* turns this off.
+2. **A signed message** to a program, or to another FastLane panel (`/hook/dns`). That panel changes only a record you made there for
+   this sender, only to the addresses of that record, and with its own account. No token travels. A message that is older than
+   5 minutes or comes twice is refused.
+
+An example of the message:
+
+```json
+{"event":"dns","id":"...","at":1767355200000,"name":"t.example.com","zone":"example.com","type":"A","addresses":[{"ip":"192.0.2.10"}],"ttl":60,"why":"health"}
+```
+
+Limits:
+
+- ArvanCloud and Cloudflare were tested only against a copy of their APIs, not with a real account. *Test* shows whether your account
+  works, and changes nothing.
+- DNS failover is not immediate: noticing takes about half a minute, and some carriers ignore the TTL. Open connections do not move.
+- Health is what this server sees, not what the user sees.
+- Two servers must not change one record independently. Let one decide and the other act only when asked.
+- The way through the tunnel needs an exit that is up to date.

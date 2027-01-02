@@ -99,3 +99,7 @@ sudo systemctl restart fastlane
 
 A new invite with `backhaul` does not work for that carrier on an entry with v1.4.0; the others do. Reversed carriers and
 the new transports need this version on both servers, and so do links. Before you go back to v1.4.0, remove them: that version does not know them.
+
+**DNS failover.** An old `dns` setting goes on as it is, with two differences: a server counts as down after 3 failures instead of 2, and
+the API is also tried through the exit. The configuration file does not change until you save something on the page *DNS*. From then on the
+setting is under `dns_plan`, which v1.4.0 does not know: after going back there is no DNS failover until you enter it again.

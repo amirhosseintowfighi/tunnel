@@ -42,6 +42,7 @@ show the client's own IP, protocols without ports, and `lightway`.
 | `forward` | rules of the ports, protocols without ports (`raw.go`), plans, pools and traffic counters, with nftables |
 | `panel` | API, web panel, accounts, bot, backups, probe |
 | `addon`, `update`, `unpack` | pinned downloads, updates, safe unpacking |
+| `dnsfo`, `apiway` | DNS failover: health, choice, providers, state; the way to their APIs through an exit |
 | `bench`, `health` | history and comparison of the measurements; the list of checks and allowed repairs |
 | `ops`, `sysinfo`, `speed`, `metrics` | the system, speed tests, history |
 
@@ -84,6 +85,7 @@ is not killed after a rollback.
 | `/etc/fastlane/config.json` | settings (0600), no secrets |
 | `/etc/fastlane/config.secrets.json` and `.key` | the encrypted secrets and their key (0600) |
 | `/var/lib/fastlane` | history, activity log, backups |
+| `/var/lib/fastlane/dns.json` | state and history of the DNS failover, without tokens |
 | `/run/fastlane` | the current state, for `fastlane status` |
 | `/usr/local/lib/fastlane/bin` | the helper programs of some carriers |
 
@@ -93,5 +95,5 @@ There is no telemetry. FastLane connects only to:
 
 - your own servers, with speed tests inside the tunnels between them;
 - GitHub, for updates and helper programs, when you ask for them;
-- Telegram, a webhook, Cloudflare, Let's Encrypt and other panels, only if you set them up;
+- Telegram, a webhook, Cloudflare, ArvanCloud, Let's Encrypt and other panels, only if you set them up. The APIs of Cloudflare and ArvanCloud may be reached through your exit;
 - the sites you give to `fastlane sni-scan` (a fixed list if you give none).

@@ -10,7 +10,7 @@ As of phase 3, 2026-12-27. This describes the code as it is, not a goal. Identif
 |---|---|---|
 | tunnel keys, invites | `config.secrets.json` (AES-256-GCM, 0600), the text of an invite | connecting as the client; posing as the exit |
 | panel password | bcrypt in `config.json` | offline guessing, realistic only for a weak password |
-| TOTP, bot token, webhook, backup password, tokens of Cloudflare and other panels | `config.secrets.json`, encrypted; key in `config.secrets.key` | direct misuse of that service |
+| TOTP, bot token, webhook, backup password, tokens of DNS providers and other panels, keys of signed DNS messages | `config.secrets.json`, encrypted; key in `config.secrets.key` | direct misuse of that service |
 | API tokens of the panel | HMAC with a pepper; the token itself is 192 random bits | the hash alone is of no use |
 | recovery codes | HMAC with a pepper, 80 bits. Codes from before phase 1 stay 40 bits with SHA-256 until made anew | new: the hash is of no use. Old: can be broken |
 | the users' traffic | on the way | depends on the carrier, see below |
@@ -89,6 +89,16 @@ terms (AUP) of your provider.
   connecting. One cannot use the entry as a proxy or reach its other ports; the tests try this with stolen keys.
 - To a stranger, the port of `xray` shows the borrowed site. That of `frp` can be recognised as frp. That of `backhaul` says nothing.
 - The exit cannot tell the entry to connect anywhere: both ends are fixed.
+
+## DNS failover
+
+- A token is encrypted in `config.secrets.json` and never comes back from the API, nor does it appear in logs, errors or the history. Give it
+  rights for one domain only: whoever has root on the entry can use it.
+- When a request goes through the exit, TLS ends at the provider and its certificate is checked as usual. The exit learns that you
+  use this provider, and when. It can block the request, not read or change it.
+- The exit connects for the entry only to two fixed names on port 443, and never to an internal address. It cannot be used as a proxy.
+- `POST /hook/dns` of the panel needs no login but a signature with a key of its own. With a stolen key one can only move the records of
+  that sender between the addresses that are written down there. Wrong signatures count towards the lock of the login.
 
 ## Invites are untrusted input
 

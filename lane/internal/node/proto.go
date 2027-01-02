@@ -143,8 +143,12 @@ func version(u *UpdateIn) error {
 	return nil
 }
 
-// HasAgent says whether a release can be looked after this way.
+// HasAgent says whether a release can be looked after this way. A build without
+// a number is a newer one.
 func HasAgent(v string) bool {
+	if !fleet.ValidVersion(v) {
+		return true
+	}
 	var major, minor int
 	fmt.Sscanf(v, "v%d.%d", &major, &minor)
 	return major > 1 || major == 1 && minor >= 5
